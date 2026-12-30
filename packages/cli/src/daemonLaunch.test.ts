@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -462,6 +462,19 @@ describe('detached daemon launch failures', () => {
     // Nobody paused.
     expect(stopped.stdout).not.toMatch(/at pause|queue/);
     expect(existsSync(join(home, 'hooks-paused'))).toBe(true);
+  });
+
+  it('stops also when it cannot write that it was stopped, as on a full disk', () => {
+    const home = temporaryHome();
+    expect(start(home, '0').status).toBe(0);
+    const { pid } = JSON.parse(readFileSync(join(home, 'daemon.json'), 'utf8'));
+    // Nothing can be put in the place of a folder that holds something.
+    mkdirSync(join(home, 'hooks-paused', 'taken'), { recursive: true });
+    const stopped = run(home, ['stop'], '0', '7');
+    expect(stopped.stdout).toContain(`stopped daemon (pid ${pid})`);
+    expect(stopped.stderr).toMatch(/could not note that it was stopped: /);
+    expect(stopped.status).toBe(0);
+    expect(processExists(pid)).toBe(false);
   });
 
   it('does not promise at a stop what a pause or a history of 0 days leaves out', () => {

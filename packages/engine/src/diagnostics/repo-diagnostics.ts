@@ -16,7 +16,7 @@ import { type ContextPackResult, packContext } from '../graph/context-pack.ts';
 import { analyzeTransitiveImpact, type ImpactHop } from '../graph/impact.ts';
 import { buildPolyglotStructuralIndex } from '../graph/polyglot.ts';
 import { extractLinks } from '../links/extract.ts';
-import type { WorkspaceLinks } from '../links/resolve.ts';
+import { handlesEvents, isListener, type WorkspaceLinks } from '../links/resolve.ts';
 import type { Endpoint, SourceLinks } from '../links/types.ts';
 import type { PreciseIndex, TierReason } from '../precise/index.ts';
 import { gitSync } from '../repo/git.ts';
@@ -61,7 +61,12 @@ export interface DiagnosticItem {
 }
 
 export interface RepoDiagnosticsSummary {
+  /**
+   * Everything that was found, as in `byCategory` and `bySeverity`. `findings` holds the first ones
+   * of each category, the serious ones before the rest, and `notShown` says how many are missing there.
+   */
   totalFindings: number;
+  notShown: number;
   byCategory: Record<DiagnosticCategory, number>;
   bySeverity: Record<DiagnosticSeverity, number>;
   subsystemsAnalyzed: number;
@@ -226,7 +231,7 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
   // Index declarations by path.
   const declsByPath = new Map<string, Decl[]>();
   for (const d of symbols.decls) {
-    if (d.local) continue;
+    if (d.local || symbols.isOutdated(d)) continue;
     const p = symbols.pathOf(d);
     if (!allowedPath(p, input.prefixes)) continue;
     const list = declsByPath.get(p);
@@ -242,6 +247,24 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
   const churnIncluded = churnMap.size > 0;
 
   const findings: DiagnosticItem[] = [];
+  const byCategory: Record<DiagnosticCategory, number> = {
+    'extension-point': 0,
+    'unmatched-contract': 0,
+    'soundness-hotspot': 0,
+    'complexity-churn-hub': 0,
+    'boundary-test-gap': 0,
+    'unreferenced-export': 0,
+    'boundary-dataflow': 0,
+  };
+  const bySeverity: Record<DiagnosticSeverity, number> = { high: 0, medium: 0, info: 0 };
+  /** Counts all of a category and lists its first ones. The items come sorted, serious ones first. */
+  const report = (items: readonly DiagnosticItem[]): void => {
+    for (const item of items) {
+      byCategory[item.category]++;
+      bySeverity[item.severity]++;
+    }
+    findings.push(...items.slice(0, maxPerCat));
+  };
   let seq = 1;
   const nextId = (prefix: string): string => `${prefix}-${String(seq++).padStart(3, '0')}`;
 
@@ -261,7 +284,8 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
           const read = snapshot.read(f.path);
           fileLines = read ? read.text.split('\n') : [];
         }
-        return fileLines[ln - 1] ?? '';
+        // A whole file can stand in one line, and it is asked for each declaration in it.
+        return (fileLines[ln - 1] ?? '').slice(0, 2_000);
       };
 
       for (const d of decls) {
@@ -373,7 +397,7 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
         b.blastRadius.fanIn - a.blastRadius.fanIn ||
         a.path.localeCompare(b.path),
     );
-    findings.push(...extItems.slice(0, maxPerCat));
+    report(extItems);
   }
 
   // 2. Unmatched cross-service or single-repo contracts + ambiguous candidate links.
@@ -442,10 +466,32 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
       else if (ep.role === 'use') grp.uses.push(ep);
     }
 
+    // The labels of each switch, to tell one that handles events from any other.
+    const labels = new Map<string, Set<string>>();
+    for (const { uses, kind, key } of byKey.values()) {
+      if (kind !== 'bridge' || !key.startsWith('event:')) continue;
+      for (const { group = '' } of uses)
+        labels.set(group, (labels.get(group) ?? new Set()).add(key));
+    }
+    const isEmitted = (key: string): boolean => {
+      const gk = `bridge\u0000${key}`;
+      return matchedWorkspaceKeys.has(gk) || (byKey.get(gk)?.provides.length ?? 0) > 0;
+    };
+    /** A listener for an event, or a case of a switch whose other cases are events. */
+    const waitsForEvent = ({ group = '' }: Endpoint): boolean => {
+      if (isListener(group)) return true;
+      const names = [...(labels.get(group) ?? [])];
+      return handlesEvents(group, names.filter(isEmitted).length, names.length);
+    };
+
     for (const [gk, grp] of [...byKey.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
       if (matchedWorkspaceKeys.has(gk)) continue;
       // 1-sided use with no local provider and no cross-repo match is higher severity than an unconsumed server route.
       if (grp.uses.length > 0 && grp.provides.length === 0) {
+        if (grp.kind === 'bridge' && grp.key.startsWith('event:')) {
+          grp.uses = grp.uses.filter(waitsForEvent);
+          if (grp.uses.length === 0) continue;
+        }
         const ep = grp.uses[0] as Endpoint;
         if (seenContract.has(`use:${gk}`)) continue;
         seenContract.add(`use:${gk}`);
@@ -560,7 +606,7 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
       (a, b) =>
         severityRank(a.severity) - severityRank(b.severity) || a.title.localeCompare(b.title),
     );
-    findings.push(...contractItems.slice(0, maxPerCat));
+    report(contractItems);
   }
 
   // 3. Compiler-unsound hotspots (`PreciseIndex` declarations with `open > 0`).
@@ -611,11 +657,11 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
 
     hotspotItems.sort(
       (a, b) =>
-        b.blastRadius.openSites - a.blastRadius.openSites ||
         severityRank(a.severity) - severityRank(b.severity) ||
+        b.blastRadius.openSites - a.blastRadius.openSites ||
         a.path.localeCompare(b.path),
     );
-    findings.push(...hotspotItems.slice(0, maxPerCat));
+    report(hotspotItems);
   }
 
   // 4. Complexity / fan-in / churn hubs.
@@ -718,7 +764,9 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
 
     hubItems.sort(
       (a, b) =>
-        Number(b.metrics.score ?? 0) - Number(a.metrics.score ?? 0) || a.path.localeCompare(b.path),
+        severityRank(a.severity) - severityRank(b.severity) ||
+        Number(b.metrics.score ?? 0) - Number(a.metrics.score ?? 0) ||
+        a.path.localeCompare(b.path),
     );
     // Enrich top complexity/churn hubs with bounded multi-hop transitive impact paths.
     for (const hub of hubItems.slice(0, Math.min(6, maxPerCat))) {
@@ -734,20 +782,21 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
         sourceLinks,
         workspaceLinks,
         polyglot,
-        ...(topSym ? { symbol: topSym } : { path: hub.path }),
+        ...(topSym ? { symbol: topSym } : {}),
+        path: hub.path,
         direction: 'reverse',
+        onlyCalls: true,
         maxHops: 4,
-        maxVisited: 96,
         maxPaths: 4,
         archDepth: depth,
         prefixes: input.prefixes,
       });
       hub.blastRadius.transitiveCallers = impact.affectedFiles.length;
-      hub.blastRadius.affectedEntrypoints = impact.affectedEntrypoints.length;
+      hub.blastRadius.affectedEntrypoints = impact.affectedEntrypointCount;
       const shortest = impact.affectedEntrypoints[0]?.shortestPath;
       if (shortest && shortest.length > 0) hub.blastRadius.shortestEntrypointPath = shortest;
     }
-    findings.push(...hubItems.slice(0, maxPerCat));
+    report(hubItems);
   }
 
   // 5. Untested boundary handlers (protocol providers or high-fan-in exports with zero test references).
@@ -825,7 +874,7 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
         Number(b.metrics.endpointCount ?? 0) - Number(a.metrics.endpointCount ?? 0) ||
         a.path.localeCompare(b.path),
     );
-    findings.push(...gapItems.slice(0, maxPerCat));
+    report(gapItems);
   }
 
   // 6. Soundness-honest unreferenced-export / dead-code analysis.
@@ -842,7 +891,12 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
       archDepth: depth,
       maxItems: maxPerCat,
     });
-    for (const item of unreferencedExports.items.slice(0, maxPerCat)) {
+    // These two lists come cut, with the totals beside them.
+    byCategory['unreferenced-export'] +=
+      unreferencedExports.provedUnusedCount + unreferencedExports.unprovedCount;
+    bySeverity.medium += unreferencedExports.provedUnusedCount;
+    bySeverity.info += unreferencedExports.unprovedCount;
+    for (const item of unreferencedExports.items) {
       const isProved = item.status === 'proved-unused';
       findings.push({
         id: nextId('UNU'),
@@ -853,7 +907,7 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
           : `Unproved unreferenced export (not flagged dead): ${item.kind} ${item.qualified}`,
         detail: cleanText(
           isProved
-            ? `${item.path}:${item.loc.startLine} is proved unused (PreciseIndex complete=true, buildComplete=true, open=0, zero link/export consumers).`
+            ? `${item.path}:${item.loc.startLine} has no use in this repository: the compiler index is complete, and no framework file, published package or package.json command that Salidium knows gives it out.`
             : `${item.path}:${item.loc.startLine} has zero resolved callers but stays unproved (reasons: ${item.reasons.join(', ')}; open=${item.openSites}; buildComplete=${item.buildComplete}).`,
         ),
         subsystem: item.subsystem,
@@ -887,7 +941,10 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
       archDepth: depth,
       maxFindings: maxPerCat,
     });
-    for (const df of dataflowReport.findings.slice(0, maxPerCat)) {
+    byCategory['boundary-dataflow'] += dataflowReport.summary.totalFindings;
+    bySeverity.high += dataflowReport.summary.bySeverity.high;
+    bySeverity.medium += dataflowReport.summary.bySeverity.medium;
+    for (const df of dataflowReport.findings) {
       findings.push({
         id: df.id,
         category: 'boundary-dataflow',
@@ -922,28 +979,15 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
       a.id.localeCompare(b.id),
   );
 
-  const byCategory: Record<DiagnosticCategory, number> = {
-    'extension-point': 0,
-    'unmatched-contract': 0,
-    'soundness-hotspot': 0,
-    'complexity-churn-hub': 0,
-    'boundary-test-gap': 0,
-    'unreferenced-export': 0,
-    'boundary-dataflow': 0,
-  };
-  const bySeverity: Record<DiagnosticSeverity, number> = { high: 0, medium: 0, info: 0 };
-  for (const item of findings) {
-    byCategory[item.category]++;
-    bySeverity[item.severity]++;
-  }
-
+  const totalFindings = Object.values(bySeverity).reduce((sum, n) => sum + n, 0);
   return {
     sourceId: input.sourceId,
     commit: snapshot.commit,
     generatedAt: Date.now(),
     elapsedMs: Math.round((performance.now() - t0) * 100) / 100,
     summary: {
-      totalFindings: findings.length,
+      totalFindings,
+      notShown: totalFindings - findings.length,
       byCategory,
       bySeverity,
       subsystemsAnalyzed: arch.modules.length,

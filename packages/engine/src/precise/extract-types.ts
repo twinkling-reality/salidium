@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SNAPSHOT_RULES_VERSION } from '@salidium/views';
 import type { Node, SourceFile } from 'typescript/unstable/ast';
 import { resolveSiblingModulePath } from './module-path.ts';
 import type { SnapshotReader, VfsStats } from './vfs.ts';
@@ -20,31 +21,41 @@ export type AnyNode = any;
 
 export const PRECISE_SCHEMA = 3;
 
+/** Files that decide what a stored index holds, or how it is read back. */
+export const ANALYZER_FILES: readonly string[] = [
+  'extract.ts',
+  'extract-types.ts',
+  'extract-ast.ts',
+  'extract-state.ts',
+  'extract-header.ts',
+  'extract-collect.ts',
+  'extract-resolve-flow.ts',
+  'extract-resolve-inst.ts',
+  'extract-resolve-work.ts',
+  'extract-finalize.ts',
+  'extract-incremental.ts',
+  'checkpoint.ts',
+  'projects.ts',
+  'vfs.ts',
+  'extract-parallel.ts',
+  'parallel-worker.ts',
+  'slcp-fast.ts',
+  'pack.ts',
+];
+
 /**
- * Names the analyzer that built a facts file: the schema, the compiler version and a hash of the
- * files that decide what is extracted. A cached file from any other analyzer is rebuilt, so a
- * change to the extraction never serves facts built by the old one.
+ * Names the analyzer that built a facts file: the schema, the version of the rules the text was
+ * cleaned with, the compiler version and a hash of the files that decide what is extracted. A cached
+ * or imported file from any other analyzer is rebuilt, so a change to the extraction never serves
+ * facts built by the old one, and names that older rules let through do not come back.
  */
 export const ANALYZER = (() => {
-  const hash = createHash('sha256').update(`schema ${PRECISE_SCHEMA}\n`);
+  const hash = createHash('sha256')
+    .update(`schema ${PRECISE_SCHEMA}\n`)
+    .update(`rules ${SNAPSHOT_RULES_VERSION}\n`);
   const resolvedSelf = resolveSiblingModulePath(import.meta.url, 'extract-types');
   const preciseDir = resolvedSelf ? dirname(resolvedSelf) : dirname(fileURLToPath(import.meta.url));
-  for (const name of [
-    'extract.ts',
-    'extract-types.ts',
-    'extract-ast.ts',
-    'extract-state.ts',
-    'extract-header.ts',
-    'extract-collect.ts',
-    'extract-resolve-flow.ts',
-    'extract-resolve-inst.ts',
-    'extract-resolve-work.ts',
-    'extract-finalize.ts',
-    'extract-incremental.ts',
-    'checkpoint.ts',
-    'projects.ts',
-    'vfs.ts',
-  ]) {
+  for (const name of ANALYZER_FILES) {
     const jsName = name.replace(/\.ts$/, '.js');
     try {
       hash.update(readFileSync(join(preciseDir, name)));

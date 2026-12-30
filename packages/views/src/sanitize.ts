@@ -3,6 +3,7 @@
  * and verification predicates shared across `@salidium/views` and `@salidium/engine`.
  */
 import { excludeReason } from './exclude.ts';
+import { isEnvTemplate } from './redact.ts';
 
 export const COMMIT = /^[0-9a-f]{40}$/;
 export const MAX_FIELD_CHARS = 16 * 1024;
@@ -223,7 +224,7 @@ function computeOverlaySensitiveEntry(path: string): boolean {
   if (
     OVERLAY_SENSITIVE_AGENT_BASES.has(base) ||
     OVERLAY_SENSITIVE_BASES.has(base) ||
-    base.startsWith('.env.')
+    (base.startsWith('.env.') && !isEnvTemplate(base))
   ) {
     return true;
   }

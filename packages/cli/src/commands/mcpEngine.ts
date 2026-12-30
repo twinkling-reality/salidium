@@ -20,41 +20,55 @@
  * - Zero raw disk path leakage (`scrubPayload` removes repoRoot, home, salidiumHome, tmpdir).
  * - Fail-closed `TrustZone`, `ndaLock`, and `audit` isolation on every cross-repo call.
  */
-import { homedir } from 'node:os';
-import { resolve } from 'node:path';
+import { statSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import {
   analyzeChangeReview,
   analyzeRepoDiagnostics,
   buildComparisonView,
   buildGuidedTour,
   buildSnapshot,
+  type ChangeReviewReport,
   CURATED_OSS_REFERENCES,
-  canMountFromTrustZone,
   type DiagnosticCategory,
   evaluateProposedPatch,
   exportConstraints,
   fetchRemoteSnapshot,
+  gateStatus,
   graphExpand,
   graphImpact,
   graphOverview,
   graphTrace,
   type InvariantRule,
+  identifyRepo,
+  markUncommitted,
+  narrowPolicy,
+  noStartText,
+  notReadList,
   openSnapshot,
-  PortfolioCatalog,
   packContext,
   parseComprehensionLens,
   parseInvariantConfig,
   parseTrustZone,
+  type RepoStanding,
   selectAffectedTests,
+  type TrustZone,
 } from '@salidium/engine';
 import { type Loc, safeRelPath } from '@salidium/views';
 import {
   buildTrustPolicy,
   collectScrubRoots,
   engineDataDirs,
+  indexFields,
   loadRepoContext,
   loadSessionActivityForRepo,
+  NOTHING_STORED,
+  nameInFile,
+  resolveVerifiedRepoRoot,
   scrubPayload,
+  standingsOf,
+  unknownNames,
+  withCatalog,
 } from './engineRuntime.ts';
 
 export interface McpToolDefinition {
@@ -78,6 +92,18 @@ export const ENGINE_MCP_TOOL_NAMES = new Set<string>([
   'catalog_compare',
   'remote_tour',
 ]);
+
+const NARROWER_ZONE = {
+  type: 'string',
+  description:
+    'Can only narrow what is shown. The zone comes from the repository this server was started in.',
+};
+const ASK_FOR_PERSONAL = {
+  type: 'boolean',
+  description: 'Also show personal repositories, if the repository of this server may see them.',
+};
+const PRECISE_ARGUMENT =
+  'Use an index that resolves each call, such as a SCIP index, in place of names. `precise.notes` in the answer says when there is none.';
 
 export const ENGINE_MCP_TOOLS: readonly McpToolDefinition[] = [
   {
@@ -110,7 +136,7 @@ export const ENGINE_MCP_TOOLS: readonly McpToolDefinition[] = [
           items: { type: 'string' },
           description: 'Optional additional local repo paths for cross-service resolveLinks',
         },
-        trustZone: { type: 'string' },
+        trustZone: NARROWER_ZONE,
         ndaLock: { type: 'boolean' },
         lens: {
           type: 'object',
@@ -134,7 +160,7 @@ export const ENGINE_MCP_TOOLS: readonly McpToolDefinition[] = [
         nodeId: { type: 'string', description: 'Node ID returned by graph_overview' },
         cwd: { type: 'string' },
         prefixes: { type: 'array', items: { type: 'string' } },
-        precise: { type: 'boolean', description: 'Opt-in compiler-backed PreciseIndex' },
+        precise: { type: 'boolean', description: PRECISE_ARGUMENT },
         lens: { type: 'object' },
       },
     },
@@ -148,7 +174,11 @@ export const ENGINE_MCP_TOOLS: readonly McpToolDefinition[] = [
       properties: {
         cwd: { type: 'string' },
         symbol: { type: 'string', description: 'Symbol name or Class.method to trace' },
-        file: { type: 'string', description: 'Repo-relative file path to trace' },
+        file: {
+          type: 'string',
+          description:
+            'Repo-relative file path to trace. With `symbol`, the symbol of that name in this file.',
+        },
         line: { type: 'number', description: 'Optional 1-based line number inside file' },
         contractKey: { type: 'string', description: 'Optional HTTP/RPC/package contract key' },
         mode: {
@@ -158,9 +188,9 @@ export const ENGINE_MCP_TOOLS: readonly McpToolDefinition[] = [
         },
         direction: { type: 'string', enum: ['reverse', 'forward', 'both'] },
         maxHops: { type: 'number' },
-        precise: { type: 'boolean', description: 'Opt-in compiler-backed PreciseIndex' },
+        precise: { type: 'boolean', description: PRECISE_ARGUMENT },
         workspaceRepos: { type: 'array', items: { type: 'string' } },
-        trustZone: { type: 'string' },
+        trustZone: NARROWER_ZONE,
         ndaLock: { type: 'boolean' },
       },
     },
@@ -207,18 +237,18 @@ export const ENGINE_MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'change_review',
     description:
-      'Run deterministic structural ChangeReview over uncommitted working-tree edits: risk score, invariant violations, soundness deltas, contract boundary diffs, transitive blast radius, shortest paths to entrypoints, and boundary test gaps.',
+      'Run deterministic structural ChangeReview over uncommitted working-tree edits: risk score, invariant violations, soundness deltas, contract boundary diffs, transitive blast radius, shortest paths to entrypoints, and boundary test gaps. `notRead` names the edits it does not cover.',
     inputSchema: {
       type: 'object',
       properties: {
         cwd: { type: 'string' },
         prefixes: { type: 'array', items: { type: 'string' } },
         invariants: { type: 'array', description: 'Optional inline invariant rule definitions' },
-        precise: { type: 'boolean', description: 'Opt-in compiler-backed PreciseIndex' },
+        precise: { type: 'boolean', description: PRECISE_ARGUMENT },
         baseRef: { type: 'string', description: 'Optional base git ref for commit-range review' },
         headRef: { type: 'string', description: 'Optional head git ref for commit-range review' },
         workspaceRepos: { type: 'array', items: { type: 'string' } },
-        trustZone: { type: 'string' },
+        trustZone: NARROWER_ZONE,
         ndaLock: { type: 'boolean' },
       },
     },
@@ -242,7 +272,7 @@ export const ENGINE_MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'repo_diagnostics',
     description:
-      'Run all 7 verified RepoDiagnostics families (extension-point, unmatched-contract, soundness-hotspot, complexity-churn-hub, boundary-test-gap, soundness-honest unreferenced-export, and AST/CFG boundary-dataflow).',
+      'Run all 7 RepoDiagnostics families (extension-point, unmatched-contract, soundness-hotspot, complexity-churn-hub, boundary-test-gap, unreferenced-export, and boundary-dataflow). boundary-dataflow is a search by name and no proof: `summary.scope` says what it knows, and a flow can be missing.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -255,7 +285,7 @@ export const ENGINE_MCP_TOOLS: readonly McpToolDefinition[] = [
           description: 'Opt-in compiler-backed PreciseIndex for proved-unused diagnostics',
         },
         workspaceRepos: { type: 'array', items: { type: 'string' } },
-        trustZone: { type: 'string' },
+        trustZone: NARROWER_ZONE,
         ndaLock: { type: 'boolean' },
       },
     },
@@ -263,13 +293,13 @@ export const ENGINE_MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'catalog_recall',
     description:
-      'Search opt-in cataloged repositories under strict fail-closed TrustZone, ndaLock, and audit isolation (default: workspace + oss-reference only). Returns opaque catalog IDs with zero raw disk paths.',
+      'Search opt-in cataloged repositories under strict fail-closed TrustZone, ndaLock, and audit isolation (the zone of the repository this server was started in, and oss-reference). Returns opaque catalog IDs with zero raw disk paths.',
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string' },
-        trustZone: { type: 'string' },
-        allowPersonal: { type: 'boolean' },
+        trustZone: NARROWER_ZONE,
+        allowPersonal: ASK_FOR_PERSONAL,
         ndaLock: { type: 'boolean' },
         audit: { type: 'boolean' },
         limit: { type: 'number' },
@@ -290,8 +320,8 @@ export const ENGINE_MCP_TOOLS: readonly McpToolDefinition[] = [
         },
         cwd: { type: 'string' },
         topic: { type: 'string' },
-        trustZone: { type: 'string' },
-        allowPersonal: { type: 'boolean' },
+        trustZone: NARROWER_ZONE,
+        allowPersonal: ASK_FOR_PERSONAL,
         ndaLock: { type: 'boolean' },
         audit: { type: 'boolean' },
       },
@@ -320,7 +350,7 @@ export const ENGINE_MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'affected_tests',
     description:
-      'Select minimal affected tests for uncommitted edits or a base..head commit range using transitive reverse impact, distinguishing proved-affected tests, heuristic-affected tests, and changed entrypoints with zero test coverage. Strictly read-only (never runs tests).',
+      'Select minimal affected tests for uncommitted edits or a base..head commit range using transitive reverse impact, distinguishing proved-affected tests, heuristic-affected tests, and changed entrypoints no test was found for. `gaps` names what could not be followed, `notRead` the edits that were not looked at: with any, a test can be missing from the list. Strictly read-only (never runs tests).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -339,14 +369,15 @@ export const ENGINE_MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'check_patch',
     description:
-      'Strictly read-only pre-write guardrail: evaluates a proposed unified diff purely in memory over the current WorkingTreeOverlay against InvariantRegistry, ChangeReview, BoundaryDataflow, and minimal affected test selection BEFORE writing files to disk.',
+      'Strictly read-only pre-write guardrail: evaluates a proposed unified diff purely in memory over the current WorkingTreeOverlay against InvariantRegistry, ChangeReview, BoundaryDataflow, and minimal affected test selection BEFORE writing files to disk. Takes what `git diff` writes, with renames, modes and binary notices. `notRead` names what the patch does to files that cannot be judged (binary, links, submodules), and edits in the folder that it did not check against.',
     inputSchema: {
       type: 'object',
       required: ['patch'],
       properties: {
         patch: {
           type: 'string',
-          description: 'Proposed unified diff string (max 512 KB, relative paths only)',
+          description:
+            'Proposed unified diff, as `git diff` writes it (max 512 KB, relative paths only)',
         },
         cwd: { type: 'string' },
         prefixes: { type: 'array', items: { type: 'string' } },
@@ -361,7 +392,7 @@ export const ENGINE_MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'verify_change',
     description:
-      'Strictly read-only unified deterministic verification combining ChangeReview, InvariantRegistry, AST/CFG BoundaryDataflow, and minimal AffectedTests (proved vs heuristic + uncovered entrypoints). Optionally evaluates an in-memory unified diff via "patch" without touching disk and never executes test binaries.',
+      'Strictly read-only unified deterministic verification combining ChangeReview, InvariantRegistry, the search for data flows (by name, no proof), and AffectedTests (proved vs heuristic + uncovered entrypoints). Optionally evaluates an in-memory unified diff via "patch" without touching disk and never executes test binaries. `status` is pass, fail, or incomplete. Incomplete is not a pass: `notRead` names the edits and the rules that were not looked at. Without a failOn argument it fails when a must rule is broken; `gates.ran` names what it was judged by.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -377,8 +408,11 @@ export const ENGINE_MCP_TOOLS: readonly McpToolDefinition[] = [
           type: 'object',
           description: 'Optional extra invariant rules JSON object',
         },
-        precise: { type: 'boolean', description: 'Opt-in compiler/SCIP PreciseIndex' },
-        failOnInvariant: { type: 'boolean' },
+        precise: { type: 'boolean', description: PRECISE_ARGUMENT },
+        failOnInvariant: {
+          type: 'boolean',
+          description: 'Fail on every broken rule, should rules too',
+        },
         failOnDataflow: { type: 'boolean' },
         failOnRisk: { type: 'string', enum: ['medium', 'high'] },
         maxHops: { type: 'number', description: 'Max impact hops (1..8, default 5)' },
@@ -396,6 +430,29 @@ const VALID_CATEGORIES = new Set<DiagnosticCategory>([
   'unreferenced-export',
   'boundary-dataflow',
 ]);
+
+/** The tools that an agent asks whether a change is fine. */
+const CHECKS = new Set(['change_review', 'check_patch', 'verify_change']);
+
+/**
+ * What is wrong with the arguments of a tool that checks, or undefined. With `base` in place of `baseRef`,
+ * or "true" in place of true, it would check something else, and say pass.
+ */
+function wrongArgument(toolName: string, args: Record<string, unknown>): string | undefined {
+  const tool = ENGINE_MCP_TOOLS.find((t) => t.name === toolName);
+  if (!tool || !CHECKS.has(toolName)) return undefined;
+  const known = tool.inputSchema.properties as Record<string, { type?: string }>;
+  for (const [name, value] of Object.entries(args)) {
+    if (value === undefined || value === null) continue;
+    if (!Object.hasOwn(known, name))
+      return `${toolName} has no argument "${name}". It has: ${Object.keys(known).join(', ')}.`;
+    const type = known[name]?.type;
+    if (type === 'boolean' && typeof value !== 'boolean')
+      return `"${name}" has to be true or false.`;
+    if (type === 'string' && typeof value !== 'string') return `"${name}" has to be a text.`;
+  }
+  return undefined;
+}
 
 function validatePrefixes(raw: unknown): string[] | undefined {
   if (raw === undefined) return undefined;
@@ -519,6 +576,124 @@ function validateWorkspaceRepos(raw: unknown): string[] | undefined {
   return out.length > 0 ? out : undefined;
 }
 
+interface PolicyRequest {
+  trustZone?: TrustZone;
+  allowPersonal: boolean;
+  ndaLock: boolean;
+  audit: boolean;
+}
+
+function policyRequest(rawArgs: Record<string, unknown>): PolicyRequest {
+  const policy = buildTrustPolicy({
+    trustZone: rawArgs.trustZone,
+    allowPersonal: rawArgs.allowPersonal,
+  });
+  const trustZone = parseTrustZone(policy.workspaceTrustZone);
+  return {
+    ...(trustZone ? { trustZone } : {}),
+    allowPersonal: policy.allowPersonalRecall === true,
+    ndaLock: rawArgs.ndaLock === true,
+    audit: rawArgs.audit === true,
+  };
+}
+
+/** A folder that somebody works in: its repository, if it has one, and what is stored about that. */
+interface Workplace {
+  root: string | null;
+  standing: RepoStanding;
+}
+
+async function workplaceAt(path: string, home: string): Promise<Workplace> {
+  let root: string | null = null;
+  try {
+    root = resolveVerifiedRepoRoot(path, []);
+  } catch {
+    // Not in a repository, so nothing is stored.
+  }
+  const [standing = NOTHING_STORED] = await standingsOf(home, root === null ? [] : [root]);
+  return { root, standing };
+}
+
+/** An agent may go to another folder of its own repository, but not to one that is locked or another client's. */
+function mayWorkIn(there: Workplace, server: Workplace): boolean {
+  if (there.root === null || server.root === null || there.root === server.root) return true;
+  const { ndaLock, zones } = there.standing;
+  const otherClient = zones.some((z) => z.startsWith('client:') && z !== server.standing.trustZone);
+  if (!ndaLock && !otherClient) return true;
+  const common = identifyRepo(there.root)?.common;
+  return common !== undefined && common === identifyRepo(server.root)?.common;
+}
+
+export const NOT_FOR_THIS_AGENT =
+  'The repository in cwd belongs to another client than the one this server was started in, or is under an NDA lock. Start the agent in that repository to work on it.';
+
+/** Whether an agent may be told about a folder or a file, and whether that lies in a repository. */
+export type ToldAbout = (path: string) => Promise<{ told: boolean; inRepository: boolean }>;
+
+/** What an agent may be told about, whose server was started in `startedIn`. */
+export function toldFrom(startedIn: string, home: string): ToldAbout {
+  let server: Workplace | undefined;
+  const known = new Map<string, { told: boolean; inRepository: boolean }>();
+  return async (path) => {
+    server ??= await workplaceAt(startedIn, home);
+    if (server.root === null) return { told: true, inRepository: false };
+    // A file may be planned, or gone, and so may the folder of a session.
+    const missing: string[] = [];
+    let folder = resolve(path);
+    while (!isFolder(folder) && dirname(folder) !== folder) {
+      missing.push(folder);
+      folder = dirname(folder);
+    }
+    const before = known.get(folder);
+    if (before?.inRepository) return before;
+    const there = before ? null : await workplaceAt(folder, home);
+    if (there && there.root !== null) {
+      const answer = { told: mayWorkIn(there, server), inRepository: true };
+      known.set(folder, answer);
+      return answer;
+    }
+    known.set(folder, { told: true, inRepository: false });
+    const client = server.standing.trustZone;
+    const gone = await standingsOf(home, missing);
+    const told = gone.every(
+      ({ ndaLock, zones }) =>
+        !ndaLock && zones.every((z) => !z.startsWith('client:') || z === client),
+    );
+    return { told, inRepository: false };
+  };
+}
+
+function isFolder(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** What to do when a zone was asked for that the repository does not have. */
+function zoneNote(
+  { trustZone, allowPersonalRecall, ndaLock, zones }: RepoStanding,
+  request: PolicyRequest,
+  found: number,
+): string | null {
+  if (ndaLock) return null;
+  if (trustZone === null && zones.length > 0) {
+    return 'Only open code (oss-reference) is shown, because more than one client has a claim to the repository this server was started in. The person sees which, and how to choose its zone, with: npx salidium catalog rescan.';
+  }
+  if (trustZone === null) {
+    return found > 0 && !request.trustZone && !request.allowPersonal
+      ? null
+      : 'Only open code (oss-reference) is shown, because no trust zone is stored for the repository this server was started in. The person can give it one with: npx salidium catalog add <its folder> --trust-zone=personal, or client:<id>.';
+  }
+  const otherZone =
+    request.trustZone && request.trustZone !== trustZone && request.trustZone !== 'oss-reference';
+  const noPersonal = request.allowPersonal && trustZone !== 'personal' && !allowPersonalRecall;
+  return otherZone || noPersonal
+    ? `The zone comes from the repository this server was started in (${trustZone}). A request can only narrow it.`
+    : null;
+}
+
 export async function handleEngineMcpToolCall(
   id: string | number | null | undefined,
   toolName: string,
@@ -533,31 +708,45 @@ export async function handleEngineMcpToolCall(
   const baseScrub = collectScrubRoots(home, effectiveCwd);
   const precise = rawArgs.precise === true;
 
+  // The zone of an agent is that of the repository its server was started in, never one that it names.
+  let started: Workplace | undefined;
+  const startedIn = async () => {
+    started ??= await workplaceAt(defaultCwd, home);
+    return started;
+  };
+
   try {
+    const wrong = wrongArgument(toolName, rawArgs);
+    if (wrong !== undefined) return errResult(id, wrong, baseScrub);
+    let asking: RepoStanding = NOTHING_STORED;
+    if (effectiveCwd !== resolve(defaultCwd)) {
+      const here = await workplaceAt(effectiveCwd, home);
+      const server = await startedIn();
+      if (server.root !== null && !mayWorkIn(here, server)) {
+        return errResult(id, NOT_FOR_THIS_AGENT, baseScrub);
+      }
+      // Outside any repository no zone is stored, but the lock of the one that is asked about counts.
+      asking = { ...NOTHING_STORED, ndaLock: here.standing.ndaLock };
+    }
+    const catalogPolicy = async (request: PolicyRequest) => {
+      const server = await startedIn();
+      return narrowPolicy(server.root === null ? asking : server.standing, request);
+    };
     switch (toolName) {
       case 'graph_overview': {
         const depth = rawArgs.depth === 0 ? 0 : 1;
         const prefixes = validatePrefixes(rawArgs.prefixes);
         const attachRepos = validateWorkspaceRepos(rawArgs.workspaceRepos);
-        const policy = buildTrustPolicy({
-          trustZone: rawArgs.trustZone,
-          allowPersonal: rawArgs.allowPersonal,
-          ndaLock: rawArgs.ndaLock,
-          audit: rawArgs.audit,
-        });
+        const request = policyRequest(rawArgs);
         const lens = rawArgs.lens !== undefined ? normalizeMcpLens(rawArgs.lens, depth) : null;
         const ctx = await loadRepoContext(effectiveCwd, home, {
           includeWorkingTree: true,
           prefixes,
           precise,
-          ...(attachRepos ? { attachRepos } : {}),
-          ...(() => {
-            const tz = parseTrustZone(policy.workspaceTrustZone);
-            return tz ? { trustZone: tz } : {};
-          })(),
-          allowPersonal: policy.allowPersonalRecall === true,
-          ndaLock: policy.ndaLock === true,
-          audit: policy.roomKind === 'audit',
+          ...(attachRepos
+            ? { attachRepos, ceiling: narrowPolicy((await startedIn()).standing, request) }
+            : {}),
+          ...request,
         });
         try {
           const overview = graphOverview(ctx.graph, {
@@ -569,9 +758,9 @@ export async function handleEngineMcpToolCall(
             id,
             {
               repo: ctx.displayLabel,
-              ...(ctx.preciseTelemetry ? { precise: ctx.preciseTelemetry } : {}),
+              ...indexFields(ctx),
               ...(ctx.attachedRepos.length > 0 ? { attachedRepos: ctx.attachedRepos } : {}),
-              overview,
+              overview: markUncommitted(overview, ctx.overlay),
             },
             ctx.scrubRoots,
           );
@@ -602,8 +791,8 @@ export async function handleEngineMcpToolCall(
             id,
             {
               repo: ctx.displayLabel,
-              ...(ctx.preciseTelemetry ? { precise: ctx.preciseTelemetry } : {}),
-              expanded,
+              ...indexFields(ctx),
+              expanded: markUncommitted(expanded, ctx.overlay),
             },
             ctx.scrubRoots,
           );
@@ -640,25 +829,22 @@ export async function handleEngineMcpToolCall(
         const mode = rawArgs.mode === 'impact' ? 'impact' : 'trace';
         const maxHops = clampInt(rawArgs.maxHops, mode === 'impact' ? 5 : 6, 1, 16);
         const attachRepos = validateWorkspaceRepos(rawArgs.workspaceRepos);
-        const policy = buildTrustPolicy({
-          trustZone: rawArgs.trustZone,
-          allowPersonal: rawArgs.allowPersonal,
-          ndaLock: rawArgs.ndaLock,
-          audit: rawArgs.audit,
-        });
+        const request = policyRequest(rawArgs);
         const ctx = await loadRepoContext(effectiveCwd, home, {
           includeWorkingTree: true,
           precise,
-          ...(attachRepos ? { attachRepos } : {}),
-          ...(() => {
-            const tz = parseTrustZone(policy.workspaceTrustZone);
-            return tz ? { trustZone: tz } : {};
-          })(),
-          allowPersonal: policy.allowPersonalRecall === true,
-          ndaLock: policy.ndaLock === true,
-          audit: policy.roomKind === 'audit',
+          ...(attachRepos
+            ? { attachRepos, ceiling: narrowPolicy((await startedIn()).standing, request) }
+            : {}),
+          ...request,
         });
         try {
+          const start = { symbol, path: fileRaw ?? undefined, contractKey };
+          const named =
+            symbol && fileRaw && line === undefined
+              ? nameInFile(ctx.graph, symbol, fileRaw)
+              : undefined;
+          if (named && 'error' in named) return errResult(id, named.error, ctx.scrubRoots);
           if (mode === 'impact') {
             const direction =
               rawArgs.direction === 'forward' || rawArgs.direction === 'both'
@@ -666,37 +852,42 @@ export async function handleEngineMcpToolCall(
                 : 'reverse';
             const impact = graphImpact(ctx.graph, {
               ...(symbol ? { symbol } : {}),
-              ...(fileRaw ? { file: fileRaw } : {}),
+              ...(fileRaw ? { path: fileRaw } : {}),
               ...(line !== undefined ? { line } : {}),
               ...(contractKey ? { contractKey } : {}),
               direction,
               maxHops: Math.min(8, maxHops),
             });
+            if (impact.seeds.length === 0)
+              return errResult(id, noStartText(ctx.graph, start), ctx.scrubRoots);
             return okResult(
               id,
               {
                 repo: ctx.displayLabel,
                 mode: 'impact',
-                ...(ctx.preciseTelemetry ? { precise: ctx.preciseTelemetry } : {}),
-                impact,
+                ...indexFields(ctx),
+                impact: markUncommitted(impact, ctx.overlay),
               },
               ctx.scrubRoots,
             );
           }
+          const at = named?.line ?? line;
           const trace = graphTrace(ctx.graph, {
-            ...(symbol ? { symbol } : {}),
-            ...(fileRaw ? { file: fileRaw } : {}),
-            ...(line !== undefined ? { line } : {}),
+            ...(symbol && !(fileRaw && line) ? { symbol } : {}),
+            ...(fileRaw ? { path: fileRaw } : {}),
+            ...(at !== undefined ? { line: at } : {}),
             ...(contractKey ? { contractKey } : {}),
             maxHops,
           });
+          if (trace.hops.length === 0)
+            return errResult(id, noStartText(ctx.graph, start), ctx.scrubRoots);
           return okResult(
             id,
             {
               repo: ctx.displayLabel,
               mode: 'trace',
-              ...(ctx.preciseTelemetry ? { precise: ctx.preciseTelemetry } : {}),
-              trace,
+              ...indexFields(ctx),
+              trace: markUncommitted(trace, ctx.overlay),
             },
             ctx.scrubRoots,
           );
@@ -736,7 +927,18 @@ export async function handleEngineMcpToolCall(
             ...(prefixes ? { prefixes } : {}),
             budgetTokens,
           });
-          return okResult(id, { repo: ctx.displayLabel, pack: packed }, ctx.scrubRoots);
+          const pack = markUncommitted(packed, ctx.overlay);
+          const notes = unknownNames(ctx, symbolNames ?? []);
+          return okResult(
+            id,
+            {
+              repo: ctx.displayLabel,
+              ...indexFields(ctx),
+              ...(notes.length > 0 ? { notes } : {}),
+              pack,
+            },
+            ctx.scrubRoots,
+          );
         } finally {
           ctx.dispose();
         }
@@ -762,26 +964,17 @@ export async function handleEngineMcpToolCall(
             ? rawArgs.headRef.trim()
             : undefined;
         const attachRepos = validateWorkspaceRepos(rawArgs.workspaceRepos);
-        const policy = buildTrustPolicy({
-          trustZone: rawArgs.trustZone,
-          allowPersonal: rawArgs.allowPersonal,
-          ndaLock: rawArgs.ndaLock,
-          audit: rawArgs.audit,
-        });
+        const request = policyRequest(rawArgs);
         const ctx = await loadRepoContext(effectiveCwd, home, {
           includeWorkingTree: !baseRef && !headRef,
           prefixes,
           precise,
           ...(baseRef ? { baseRef } : {}),
           ...(headRef ? { headRef } : {}),
-          ...(attachRepos ? { attachRepos } : {}),
-          ...(() => {
-            const tz = parseTrustZone(policy.workspaceTrustZone);
-            return tz ? { trustZone: tz } : {};
-          })(),
-          allowPersonal: policy.allowPersonalRecall === true,
-          ndaLock: policy.ndaLock === true,
-          audit: policy.roomKind === 'audit',
+          ...(attachRepos
+            ? { attachRepos, ceiling: narrowPolicy((await startedIn()).standing, request) }
+            : {}),
+          ...request,
         });
         try {
           const sessions = loadSessionActivityForRepo(home, ctx.repoRoot);
@@ -801,6 +994,7 @@ export async function handleEngineMcpToolCall(
             sessions,
             ...(prefixes ? { prefixes } : {}),
             ...(customInvariants ? { invariants: customInvariants } : {}),
+            rulesNotSeen: ctx.rulesNotSeen,
             ...(baseRef ? { baseRef } : {}),
             ...(headRef ? { headRef } : {}),
           });
@@ -810,7 +1004,7 @@ export async function handleEngineMcpToolCall(
               id,
               {
                 repo: ctx.displayLabel,
-                ...(ctx.preciseTelemetry ? { precise: ctx.preciseTelemetry } : {}),
+                ...indexFields(ctx),
                 constraints,
               },
               ctx.scrubRoots,
@@ -820,7 +1014,7 @@ export async function handleEngineMcpToolCall(
             id,
             {
               repo: ctx.displayLabel,
-              ...(ctx.preciseTelemetry ? { precise: ctx.preciseTelemetry } : {}),
+              ...indexFields(ctx),
               ...(ctx.attachedRepos.length > 0 ? { attachedRepos: ctx.attachedRepos } : {}),
               review,
             },
@@ -852,24 +1046,15 @@ export async function handleEngineMcpToolCall(
         }
         const maxPerCategory = clampInt(rawArgs.maxPerCategory, 12, 1, 50);
         const attachRepos = validateWorkspaceRepos(rawArgs.workspaceRepos);
-        const policy = buildTrustPolicy({
-          trustZone: rawArgs.trustZone,
-          allowPersonal: rawArgs.allowPersonal,
-          ndaLock: rawArgs.ndaLock,
-          audit: rawArgs.audit,
-        });
+        const request = policyRequest(rawArgs);
         const ctx = await loadRepoContext(effectiveCwd, home, {
           includeWorkingTree: true,
           prefixes,
           precise,
-          ...(attachRepos ? { attachRepos } : {}),
-          ...(() => {
-            const tz = parseTrustZone(policy.workspaceTrustZone);
-            return tz ? { trustZone: tz } : {};
-          })(),
-          allowPersonal: policy.allowPersonalRecall === true,
-          ndaLock: policy.ndaLock === true,
-          audit: policy.roomKind === 'audit',
+          ...(attachRepos
+            ? { attachRepos, ceiling: narrowPolicy((await startedIn()).standing, request) }
+            : {}),
+          ...request,
         });
         try {
           const diagnostics = analyzeRepoDiagnostics({
@@ -888,9 +1073,9 @@ export async function handleEngineMcpToolCall(
             id,
             {
               repo: ctx.displayLabel,
-              ...(ctx.preciseTelemetry ? { precise: ctx.preciseTelemetry } : {}),
+              ...indexFields(ctx),
               ...(ctx.attachedRepos.length > 0 ? { attachedRepos: ctx.attachedRepos } : {}),
-              diagnostics,
+              diagnostics: markUncommitted(diagnostics, ctx.overlay),
             },
             ctx.scrubRoots,
           );
@@ -900,22 +1085,16 @@ export async function handleEngineMcpToolCall(
       }
 
       case 'catalog_recall': {
-        const dirs = engineDataDirs(home);
-        const policy = buildTrustPolicy({
-          trustZone: rawArgs.trustZone,
-          allowPersonal: rawArgs.allowPersonal,
-          ndaLock: rawArgs.ndaLock,
-          audit: rawArgs.audit,
-        });
+        const request = policyRequest(rawArgs);
+        const policy = await catalogPolicy(request);
         const query = typeof rawArgs.query === 'string' ? rawArgs.query.slice(0, 240) : '';
         const limit = clampInt(rawArgs.limit, 10, 1, 50);
-        const catalog = PortfolioCatalog.open({ dataDir: dirs.catalogDir, home: homedir() });
-        try {
-          const result = catalog.recall({ query, limit }, policy);
-          return okResult(id, result, baseScrub);
-        } finally {
-          catalog.close();
-        }
+        // How many are held back is for the person: an agent is not told that there are others.
+        const { heldBack: _, ...result } = await withCatalog(home, (catalog) =>
+          catalog.recall({ query, limit }, policy),
+        );
+        const note = zoneNote((await startedIn()).standing, request, result.candidates.length);
+        return okResult(id, { ...result, ...(note ? { note } : {}) }, baseScrub);
       }
 
       case 'catalog_compare': {
@@ -928,31 +1107,25 @@ export async function handleEngineMcpToolCall(
             baseScrub,
           );
         }
-        const policy = buildTrustPolicy({
-          trustZone: rawArgs.trustZone,
-          allowPersonal: rawArgs.allowPersonal,
-          ndaLock: rawArgs.ndaLock,
-          audit: rawArgs.audit,
-        });
+        const request = policyRequest(rawArgs);
         const topic =
           typeof rawArgs.topic === 'string' && rawArgs.topic.trim().length > 0
             ? rawArgs.topic.trim().slice(0, 120)
             : undefined;
-        const dirs = engineDataDirs(home);
-        const catalog = PortfolioCatalog.open({ dataDir: dirs.catalogDir, home: homedir() });
-        try {
+        const policy = await catalogPolicy(request);
+        if (policy.ndaLock) {
+          return errResult(
+            id,
+            'This repository is under an NDA lock, so it is not compared with another one.',
+            baseScrub,
+          );
+        }
+        return withCatalog(home, async (catalog, dirs) => {
           const refMeta = catalog.getRepo(referenceCatalogId, policy);
           if (!refMeta) {
             return errResult(
               id,
               `Reference repository ${referenceCatalogId} is not accessible under the active TrustZone policy.`,
-              baseScrub,
-            );
-          }
-          if (!canMountFromTrustZone(refMeta.trustZone, policy)) {
-            return errResult(
-              id,
-              `TrustZone mount refused for zone ${refMeta.trustZone}.`,
               baseScrub,
             );
           }
@@ -1013,9 +1186,7 @@ export async function handleEngineMcpToolCall(
             },
             allScrub,
           );
-        } finally {
-          catalog.close();
-        }
+        });
       }
 
       case 'remote_tour': {
@@ -1127,6 +1298,7 @@ export async function handleEngineMcpToolCall(
           includeWorkingTree: true,
           prefixes,
           precise: false,
+          gate: true,
         });
         try {
           const result = evaluateProposedPatch({
@@ -1136,6 +1308,7 @@ export async function handleEngineMcpToolCall(
             workingTree: ctx.overlay,
             baseSymbols: ctx.symbols,
             invariants: extraInvariants,
+            rulesNotSeen: ctx.rulesNotSeen,
             prefixes,
             maxHops,
           });
@@ -1211,6 +1384,24 @@ export async function handleEngineMcpToolCall(
         if (rawFailOnRisk !== null && rawFailOnRisk !== 'medium' && rawFailOnRisk !== 'high') {
           return errResult(id, 'failOnRisk must be "medium" or "high".', baseScrub);
         }
+        const asked = [rawArgs.failOnInvariant, rawArgs.failOnDataflow, rawArgs.failOnRisk].some(
+          (gate) => gate !== undefined && gate !== null,
+        );
+        const gates = {
+          ran: [
+            ...(failOnInvariant ? ['rules'] : asked ? [] : ['must rules']),
+            ...(failOnDataflow ? ['data flows'] : []),
+            ...(rawFailOnRisk ? ['risk'] : []),
+          ],
+          asked,
+        };
+        /** Whether a gate stops this review. Without one in the call, a broken must rule does. */
+        const stops = (review: ChangeReviewReport): boolean =>
+          (!asked && (review.invariantReport?.mustFailed ?? 0) > 0) ||
+          (failOnInvariant && review.summary.invariantViolationsCount > 0) ||
+          (failOnDataflow && (review.dataflowFindings ?? []).length > 0) ||
+          (rawFailOnRisk !== null && review.summary.riskLevel === 'high') ||
+          (rawFailOnRisk === 'medium' && review.summary.riskLevel === 'medium');
         let extraInvariants: InvariantRule[] = [];
         if (rawArgs.invariants !== undefined) {
           const parsed = parseInvariantConfig(rawArgs.invariants);
@@ -1236,6 +1427,7 @@ export async function handleEngineMcpToolCall(
           includeWorkingTree: !baseRef && !headRef,
           prefixes,
           precise: patchStr ? false : precise,
+          gate: true,
           ...(baseRef ? { baseRef } : {}),
           ...(headRef ? { headRef } : {}),
         });
@@ -1249,25 +1441,29 @@ export async function handleEngineMcpToolCall(
               baseSymbols: ctx.symbols,
               basePrecise: ctx.basePrecise,
               invariants: extraInvariants,
+              rulesNotSeen: ctx.rulesNotSeen,
               prefixes,
               maxHops,
             });
             const invCount = patchResult.review?.summary.invariantViolationsCount ?? 0;
             const dfFindings = patchResult.review?.dataflowFindings ?? [];
             const risk = patchResult.review?.summary.riskLevel ?? 'low';
-            const ok =
-              patchResult.ok &&
-              (!failOnInvariant || invCount === 0) &&
-              (!failOnDataflow || dfFindings.length === 0) &&
-              (rawFailOnRisk === 'high'
-                ? risk !== 'high'
-                : rawFailOnRisk === 'medium'
-                  ? risk === 'low'
-                  : true);
+            const broken =
+              patchResult.verdict === 'block' ||
+              (patchResult.review !== undefined && stops(patchResult.review));
+            const notRead = notReadList([
+              ...patchResult.notRead,
+              ...(patchResult.review?.notRead ?? []),
+              ...(failOnDataflow ? (patchResult.review?.dataflowNotRead ?? []) : []),
+            ]);
+            const status = gateStatus(broken, notRead);
             return okResult(
               id,
               {
-                ok,
+                ok: status === 'pass',
+                status,
+                notRead,
+                gates: { ...gates, ran: ['patch', ...gates.ran] },
                 readOnly: true,
                 mode: 'patch',
                 displayLabel: ctx.displayLabel,
@@ -1276,7 +1472,8 @@ export async function handleEngineMcpToolCall(
                 summary: {
                   changedFiles: patchResult.appliedFiles.length,
                   invariantViolations: invCount,
-                  dataflowFindings: dfFindings.length,
+                  dataflowFindings:
+                    patchResult.review?.summary.dataflowFindingsCount ?? dfFindings.length,
                   provedTestsCount: patchResult.affectedTests?.provedTests.length ?? 0,
                   heuristicTestsCount: patchResult.affectedTests?.heuristicTests.length ?? 0,
                   uncoveredEntrypointsCount:
@@ -1291,25 +1488,6 @@ export async function handleEngineMcpToolCall(
           }
 
           const sessions = loadSessionActivityForRepo(home, ctx.repoRoot);
-          const review = analyzeChangeReview({
-            sourceId: ctx.sourceId,
-            baseSnapshot: ctx.baseSnapshot,
-            ...(ctx.overlay ? { workingTree: ctx.overlay } : {}),
-            ...(!ctx.overlay && ctx.activeSnapshot !== ctx.baseSnapshot
-              ? { afterSnapshot: ctx.activeSnapshot }
-              : {}),
-            baseSymbols: ctx.baseSymbols,
-            afterSymbols: ctx.symbols,
-            baseLinks: ctx.baseLinks,
-            afterLinks: ctx.sourceLinks,
-            basePrecise: ctx.basePrecise,
-            afterPrecise: ctx.afterPrecise,
-            ...(baseRef ? { baseRef } : {}),
-            ...(headRef ? { headRef } : {}),
-            invariants: extraInvariants,
-            sessions,
-            prefixes,
-          });
           const affectedTests = selectAffectedTests({
             sourceId: ctx.sourceId,
             baseSnapshot: ctx.baseSnapshot,
@@ -1325,21 +1503,42 @@ export async function handleEngineMcpToolCall(
             ...(baseRef ? { baseRef } : {}),
             ...(headRef ? { headRef } : {}),
           });
+          const review = analyzeChangeReview({
+            affectedTests,
+            sourceId: ctx.sourceId,
+            baseSnapshot: ctx.baseSnapshot,
+            ...(ctx.overlay ? { workingTree: ctx.overlay } : {}),
+            ...(!ctx.overlay && ctx.activeSnapshot !== ctx.baseSnapshot
+              ? { afterSnapshot: ctx.activeSnapshot }
+              : {}),
+            baseSymbols: ctx.baseSymbols,
+            afterSymbols: ctx.symbols,
+            baseLinks: ctx.baseLinks,
+            afterLinks: ctx.sourceLinks,
+            basePrecise: ctx.basePrecise,
+            afterPrecise: ctx.afterPrecise,
+            ...(baseRef ? { baseRef } : {}),
+            ...(headRef ? { headRef } : {}),
+            invariants: extraInvariants,
+            rulesNotSeen: ctx.rulesNotSeen,
+            sessions,
+            prefixes,
+          });
           const invCount = review.summary.invariantViolationsCount;
           const dfFindings = review.dataflowFindings ?? [];
           const risk = review.summary.riskLevel;
-          const ok =
-            (!failOnInvariant || invCount === 0) &&
-            (!failOnDataflow || dfFindings.length === 0) &&
-            (rawFailOnRisk === 'high'
-              ? risk !== 'high'
-              : rawFailOnRisk === 'medium'
-                ? risk === 'low'
-                : true);
+          const notRead = notReadList([
+            ...review.notRead,
+            ...(failOnDataflow ? review.dataflowNotRead : []),
+          ]);
+          const status = gateStatus(stops(review), notRead);
           return okResult(
             id,
             {
-              ok,
+              ok: status === 'pass',
+              status,
+              notRead,
+              gates,
               readOnly: true,
               mode: review.diffKind,
               displayLabel: ctx.displayLabel,
@@ -1349,7 +1548,7 @@ export async function handleEngineMcpToolCall(
               summary: {
                 changedFiles: review.summary.changedFiles,
                 invariantViolations: invCount,
-                dataflowFindings: dfFindings.length,
+                dataflowFindings: review.summary.dataflowFindingsCount ?? dfFindings.length,
                 provedTestsCount: affectedTests.provedTests.length,
                 heuristicTestsCount: affectedTests.heuristicTests.length,
                 uncoveredEntrypointsCount: affectedTests.uncoveredEntrypoints.length,

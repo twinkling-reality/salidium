@@ -169,6 +169,12 @@ export function checkText(
       ? [note.replace(/\.$/, `${named(say, sessionIds, sessionIds.length, shorten, 'session')}.`)]
       : [],
   ];
+  const missing = result.missing ?? [];
+  if (missing.length > 0)
+    sections.push([
+      'More files may import the changed ones than are named here:',
+      ...missing.map((why) => `- ${why}`),
+    ]);
   return sections
     .filter((lines) => lines.length > 0)
     .map((lines) => lines.map(plainLine).join('\n'))

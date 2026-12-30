@@ -39,6 +39,44 @@ export function isClientTrustZone(zone: TrustZone): zone is ClientTrustZone {
   return zone.startsWith('client:');
 }
 
+/**
+ * What the Explorer of 0.10.0 gave to every repository that was marked as a client's. It names no client,
+ * so two that have it may belong to two.
+ */
+export const UNNAMED_CLIENT: ClientTrustZone = 'client:default';
+
+/**
+ * The zone of a client by the name a person gives it. Null when it cannot be a zone: a letter that is
+ * left out or changed could make two clients one.
+ */
+export function clientZoneOf(name: string): ClientTrustZone | null {
+  const zone = `client:${name.trim().toLowerCase().replace(/\s+/g, '-')}` as const;
+  return isTrustZone(zone) ? zone : null;
+}
+
+/** A name for the client of a repository, from its folder. Never one that is in use as a zone. */
+export function suggestClient(realRoot: string, inUse: ReadonlySet<string>): string {
+  const [name = '', around = ''] = realRoot
+    .split(/[\\/]/)
+    .filter((part) => part !== '')
+    .reverse()
+    .map((part) =>
+      part
+        .toLowerCase()
+        .replace(/[^a-z0-9_]+/g, '-')
+        .replace(/^[-_]+/, '')
+        .slice(0, 30)
+        .replace(/-+$/, ''),
+    );
+  const free = (one: string) => one !== 'default' && !inUse.has(`client:${one}`);
+  const own = name || 'client';
+  if (free(own)) return own;
+  if (around !== '' && free(`${around}-${own}`)) return `${around}-${own}`;
+  let n = 2;
+  while (!free(`${own}-${n}`)) n++;
+  return `${own}-${n}`;
+}
+
 export interface WorkspaceTrustPolicy {
   /** Workspace TrustZone classification; absent means default strict workspace-only + oss-reference. */
   trustZone?: TrustZone;
@@ -154,4 +192,39 @@ export function canMountFromTrustZone(candidateZone: unknown, policy: RecallPoli
   if (!isTrustZone(candidateZone)) return false;
   const decision = resolveAllowedRecallZones(policy);
   return decision.allowed && decision.allowedZones.includes(candidateZone);
+}
+
+/** What a repository may see, as the person set it. */
+export interface StoredPolicy {
+  /** Null when nobody chose a zone: then only open code is shown. */
+  trustZone: TrustZone | null;
+  ndaLock: boolean;
+  allowPersonalRecall: boolean;
+}
+
+/**
+ * The policy for a request from a repository. The zone and the lock are what is stored for it, and the
+ * request can only narrow them: another zone in it leaves what the two have in common.
+ */
+export function narrowPolicy(
+  stored: StoredPolicy,
+  request: { trustZone?: TrustZone; allowPersonal?: boolean; ndaLock?: boolean; audit?: boolean },
+): RecallPolicyInput {
+  const allowPersonalRecall =
+    request.allowPersonal === true &&
+    (stored.trustZone === 'personal' || stored.allowPersonalRecall);
+  return {
+    ...(stored.trustZone ? { workspaceTrustZone: stored.trustZone } : {}),
+    allowPersonalRecall,
+    ndaLock: stored.ndaLock || request.ndaLock === true,
+    ...(request.audit === true ? { roomKind: 'audit' } : {}),
+    ...(request.trustZone
+      ? {
+          requestedZones: resolveAllowedRecallZones({
+            workspaceTrustZone: request.trustZone,
+            allowPersonalRecall,
+          }).allowedZones,
+        }
+      : {}),
+  };
 }

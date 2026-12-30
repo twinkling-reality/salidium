@@ -143,6 +143,7 @@ export function ChangeReviewPanel({
   if (!review) return null;
 
   const s = review.summary;
+  const notRead = review.notRead ?? [];
   const testGapsCount =
     s.testGapsCount ?? s.boundaryTestGapsCount ?? review.boundaryTestGaps.length;
 
@@ -174,7 +175,7 @@ export function ChangeReviewPanel({
           {testGapsCount > 0
             ? `, ${testGapsCount} test ${testGapsCount === 1 ? 'gap' : 'gaps'}`
             : ''}
-          .{' '}
+          {notRead.length > 0 ? `, ${notRead.length} not read to the end` : ''}.{' '}
           <span className="ex-inline-unit">
             Use&nbsp;
             <ActionSquircle
@@ -222,6 +223,27 @@ export function ChangeReviewPanel({
         </p>
       )}
 
+      {notRead.length > 0 && (
+        <section className="ex-section-block" aria-label="Not read to the end">
+          <div className="ex-section-bar">
+            <h3 className="ex-section-label">Not read to the end ({notRead.length})</h3>
+          </div>
+          <p className="ex-row-desc">This page can miss what is in them or depends on them.</p>
+          <div className="ex-hairline-list" data-testid="review-not-read">
+            {notRead.map((edit) => (
+              <div key={`${edit.path ?? ''}:${edit.reason}`} className="ex-list-row">
+                <div className="ex-list-main">
+                  <div className="ex-list-headline mono">
+                    <span className="ex-row-title">{edit.path ?? 'The folder'}</span>
+                  </div>
+                  <p className="ex-row-desc">{edit.reason}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Exported constraints preview */}
       {showConstraints && constraints && (
         <section
@@ -238,7 +260,11 @@ export function ChangeReviewPanel({
             </button>
           </div>
           {constraints.constraints.length === 0 ? (
-            <p className="ex-quiet">No blocking constraints for this diff.</p>
+            <p className="ex-quiet">
+              {notRead.length === 0
+                ? 'No blocking constraints for this diff.'
+                : 'No blocking constraints in the edits that were read.'}
+            </p>
           ) : (
             <div className="ex-hairline-list">
               {constraints.constraints.map((c) => (
@@ -359,6 +385,12 @@ export function ChangeReviewPanel({
             </div>
           )}
 
+          {affectedTests.gaps && affectedTests.gaps.length > 0 && (
+            <p className="ex-row-desc">
+              A test can be missing from this list. {affectedTests.gaps.join(' ')}
+            </p>
+          )}
+
           {(affectedTests.uncoveredEntrypoints.length > 0 ||
             affectedTests.provedTests.length > 0 ||
             affectedTests.heuristicTests.length > 0) && (
@@ -423,9 +455,11 @@ export function ChangeReviewPanel({
       )}
 
       {/* Boundary Dataflow in diff */}
-      {review.dataflowFindings && review.dataflowFindings.length > 0 && (
+      {(review.dataflowFindings?.length || review.summary.dataflowScope) && (
         <DataflowTraceExplorer
-          findings={review.dataflowFindings}
+          findings={review.dataflowFindings ?? []}
+          total={review.summary.dataflowFindingsCount}
+          scope={review.summary.dataflowScope}
           heading="Boundary dataflow in diff"
           onOpenPack={onOpenPack}
         />
@@ -511,6 +545,12 @@ export function ChangeReviewPanel({
         </section>
       )}
 
+      {(review.blastRadius.notes ?? []).map((note) => (
+        <p key={note} className="ex-quiet" data-testid="review-impact-note">
+          {note}
+        </p>
+      ))}
+
       {/* Impact paths */}
       {(() => {
         const paths: ImpactPathDto[] =
@@ -556,13 +596,52 @@ export function ChangeReviewPanel({
         );
       })()}
 
+      {/* Deleted files and removed names that something still uses */}
+      {review.blastRadius.stillUsed && review.blastRadius.stillUsed.length > 0 && (
+        <section className="ex-section-block" aria-label="Gone but still used">
+          <div className="ex-section-bar">
+            <h3 className="ex-section-label">
+              Gone but still used ({review.blastRadius.stillUsed.length})
+            </h3>
+          </div>
+          <div className="ex-hairline-list">
+            {review.blastRadius.stillUsed.slice(0, 12).map((gone) => (
+              <div key={`${gone.path}:${gone.name}`} className="ex-list-row is-gap">
+                <div className="ex-list-main">
+                  <span className="mono ex-row-title">
+                    {gone.name === gone.path ? gone.path : `${gone.name} of ${gone.path}`}
+                  </span>
+                  <p className="ex-row-desc">
+                    Used in{' '}
+                    {gone.uses
+                      .slice(0, 20)
+                      .map((l) => l.path)
+                      .join(', ')}
+                    {gone.uses.length > 20 && `, and ${gone.uses.length - 20} more`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="ex-loc-link mono"
+                  onClick={() => onOpenPack({ title: gone.name, locs: gone.uses.slice(0, 6) })}
+                >
+                  {gone.uses[0] ? formatLocShort(gone.uses[0]) : 'View'}
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Changed files */}
       <section className="ex-section-block" aria-label="Changed files">
         <div className="ex-section-bar">
           <h3 className="ex-section-label">Changed files ({review.changedFiles.length})</h3>
         </div>
         {review.changedFiles.length === 0 ? (
-          <p className="ex-quiet">Working tree matches committed HEAD.</p>
+          <p className="ex-quiet">
+            {!review.dirty ? 'Working tree matches committed HEAD.' : 'No edit that could be read.'}
+          </p>
         ) : (
           <div className="ex-hairline-list">
             {review.changedFiles.slice(0, 40).map((cf) => (

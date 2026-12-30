@@ -9,11 +9,12 @@
  * cannot be read as what it should be is refused, what was there is copied first, and a preview
  * (`--dry-run`) writes nothing.
  */
-import { accessSync, constants, existsSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { defaultCodexHome } from '@salidium/adapter-codex';
+import { resolveTrustedExecutable } from '@salidium/adapter-kit';
 import { parseSettings, readSettingsText, settingsJson, writeSettingsText } from '@salidium/daemon';
 import { integrationById } from '../integrations.ts';
 import {
@@ -24,9 +25,13 @@ import {
 } from './codexConfig.ts';
 import type { EngineCliIo } from './engineCli.ts';
 import {
+  AGENT_GUARD_HEADING,
   type AgentGuardrailInstallReport,
   type AgentGuardrailTarget,
+  CODEX_TRUST_NOTE,
+  guardrailRefusal,
   installAgentGuardrailHooks,
+  needsTrust,
 } from './hookInstall.ts';
 import { VERSION } from './shared.ts';
 
@@ -83,7 +88,7 @@ export interface McpInstallOptions {
   readonly launcher?: ServerCommand;
   /** Take the entry out instead. */
   readonly uninstall?: boolean;
-  /** Opt-in: also install Claude Code / Codex PreToolUse + PostToolUse guardrail hook templates. */
+  /** Opt-in: also install Claude Code / Codex PreToolUse guardrail hook. */
   readonly installGuardrails?: boolean;
   readonly failOnRisk?: 'medium' | 'high' | null;
 }
@@ -125,6 +130,13 @@ function targetSpec(
 }
 
 /**
+ * An agent starts it in the folder of the project. From there npx takes a `node`, a package of this
+ * name and the registry to ask from the project, so that a project could answer in the place of
+ * Salidium. It starts in the root folder instead, and `mcp` goes back to the project.
+ */
+const NPX_FROM_ROOT = 'export SALIDIUM_STARTED_IN="$PWD"; cd / && exec npx -y';
+
+/**
  * What starts this Salidium for an agent, later and without the shell it was installed from. A
  * package runner such as npx puts its own copy on the PATH only while it runs, so that copy does
  * not count as installed.
@@ -133,25 +145,11 @@ export function salidiumLauncher(
   env: NodeJS.ProcessEnv = process.env,
   version: string = VERSION,
 ): ServerCommand {
-  const names = process.platform === 'win32' ? ['salidium.cmd', 'salidium.exe'] : ['salidium'];
-  const installed = (env.PATH ?? '')
-    .split(delimiter)
-    .filter((folder) => isAbsolute(folder) && !/[\\/]node_modules[\\/]\.bin[\\/]*$/.test(folder))
-    .some((folder) =>
-      names.some((name) => {
-        const candidate = join(folder, name);
-        try {
-          if (!statSync(candidate).isFile()) return false;
-          if (process.platform !== 'win32') accessSync(candidate, constants.X_OK);
-          return true;
-        } catch {
-          return false;
-        }
-      }),
-    );
-  return installed
-    ? { command: 'salidium', args: ['mcp'] }
-    : { command: 'npx', args: ['-y', `salidium@${version}`, 'mcp'] };
+  if (resolveTrustedExecutable('salidium', { environment: env }))
+    return { command: 'salidium', args: ['mcp'] };
+  return process.platform === 'win32'
+    ? { command: 'npx', args: ['-y', `salidium@${version}`, 'mcp'] }
+    : { command: '/bin/sh', args: ['-c', `${NPX_FROM_ROOT} salidium@${version} mcp`] };
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -206,6 +204,8 @@ function isOurs(entry: Record<string, unknown>, chosen: string | undefined): boo
   if (url !== undefined || typeof command !== 'string' || !Array.isArray(args)) return false;
   if (/^npx(\.cmd)?$/.test(command))
     return /^((-y|--yes) )?salidium(@\S+)? mcp$/.test(args.join(' '));
+  if (command === '/bin/sh' && args.length === 2 && args[0] === '-c')
+    return /^ salidium@\S+ mcp$/.test(String(args[1]).replace(NPX_FROM_ROOT, ''));
   return (
     isDeepStrictEqual(args, ['mcp']) &&
     (command === chosen || /(^|[\\/])salidium(\.cmd|\.exe)?$/.test(command))
@@ -460,11 +460,12 @@ export function runMcpInstallCommand(
     if (e.backupPath) io.out(`    before: ${e.backupPath}\n`);
   }
   if (report.guardrails) {
-    io.out('Agent guardrail hooks (PreToolUse check_patch + PostToolUse verify attribution):\n');
+    io.out(AGENT_GUARD_HEADING);
     for (const g of report.guardrails.entries) {
-      const reasonText = g.reason ? ` (${g.reason})` : '';
+      const reasonText = g.reason ? ` (${guardrailRefusal(g.reason)})` : '';
       io.out(`  - ${g.target}: ${g.status}${reasonText} [${g.configPath}]\n`);
     }
+    if (needsTrust(report.guardrails)) io.out(CODEX_TRUST_NOTE);
   }
   return report.ok ? 0 : 1;
 }

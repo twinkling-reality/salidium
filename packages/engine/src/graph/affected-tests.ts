@@ -10,6 +10,7 @@
  *   or basename/sibling naming proximity.
  * - `uncoveredEntrypoints`: changed non-test entrypoints or exported boundary files with zero
  *   proved or heuristic test coverage.
+ * - `reach`: for each changed file by itself, whether a test stands behind it.
  *
  * Strictly read-only: never executes tests or shells out.
  */
@@ -19,7 +20,9 @@ import {
   excludeReason,
   inPrefixes,
   isTestLikePath,
+  isTestPath,
   type Loc,
+  langOf,
   overlaySensitiveEntry,
   safeRelPath,
 } from '@salidium/views';
@@ -27,9 +30,12 @@ import { extractLinks } from '../links/extract.ts';
 import type { Endpoint, SourceLinks } from '../links/types.ts';
 import type { PreciseIndex } from '../precise/index.ts';
 import type { OpenSnapshot } from '../repo/snapshot.ts';
-import { isOverlaidSnapshot, type WorkingTreeOverlay } from '../repo/working-tree.ts';
-import { SymbolIndex } from '../symbols/symbols.ts';
+import { isOverlaidSnapshot, notReadIn, type WorkingTreeOverlay } from '../repo/working-tree.ts';
+import { mayHoldCode, type NotRead, notReadList } from '../review/notRead.ts';
+import { snapshotChanges } from '../review/snapshotChanges.ts';
+import { cutShort, SymbolIndex } from '../symbols/symbols.ts';
 import { analyzeTransitiveImpact } from './impact.ts';
+import { importersIn, type NotFollowed } from './importers.ts';
 
 export type AffectedTestTier = 'proved' | 'heuristic';
 
@@ -54,15 +60,31 @@ export interface UncoveredEntrypointEntry {
   readonly loc: Loc;
 }
 
+/** How tests reach one changed file, whatever they reach of the other changed files. */
+export interface ChangedFileReach {
+  readonly path: string;
+  /**
+   * `sure`: every step to a test is a resolved import or call. `by-name`: a step on each way, or the
+   * name of the test alone, only points there. `own`: Rust, a test in a source file that loads it.
+   */
+  readonly by: 'sure' | 'by-name' | 'own' | 'none';
+  /** The first of the tests, the sure ones when there are any, and how many there are. */
+  readonly tests: readonly string[];
+  readonly testCount: number;
+}
+
 export interface AffectedTestsSummary {
   readonly totalTestFiles: number;
   readonly selectedTestFiles: number;
   readonly provedCount: number;
   readonly heuristicCount: number;
   readonly uncoveredEntrypointsCount: number;
+  /** The part of the tests that need not run. 0 when an edit that may hold code was not read. */
   readonly reductionRatio: number;
   readonly compilerBacked: boolean;
   readonly compilerBuildComplete: boolean | null;
+  /** Whether no test can be missing from the list, as far as the code shows; `gaps` says why not. */
+  readonly complete: boolean;
 }
 
 export interface AffectedTestsReport {
@@ -78,7 +100,12 @@ export interface AffectedTestsReport {
   readonly provedTests: readonly AffectedTestEntry[];
   readonly heuristicTests: readonly AffectedTestEntry[];
   readonly uncoveredEntrypoints: readonly UncoveredEntrypointEntry[];
+  readonly reach: readonly ChangedFileReach[];
+  /** The edits that were not read. Tests that they affect are missing here. */
+  readonly notRead: readonly NotRead[];
   readonly summary: AffectedTestsSummary;
+  /** What was not followed, in sentences: a test can be missing from the list because of it. */
+  readonly gaps: readonly string[];
   readonly suggestedCommand: string | null;
   readonly elapsedMs: number;
 }
@@ -98,26 +125,29 @@ export interface SelectAffectedTestsInput {
   readonly archDepth?: number;
   readonly baseRef?: string;
   readonly headRef?: string;
+  /** Time for the index of names, when it has to be made here. A gate gives `GATE_INDEX_MS`. */
+  readonly indexMs?: number;
 }
 
 const DEFAULT_MAX_HOPS = 5;
 const HARD_MAX_HOPS = 8;
+const MAX_REACHED = 20_000;
+/** Tests that are named for each changed file. */
+const MAX_NAMED = 5;
 const ENTRYPOINT_BASENAME_RE =
   /^(?:main|index|server|app|cli|router|routes|handler|handlers|lib)\.[a-z0-9]+$/i;
-const RESOLVE_EXTS = [
-  '',
-  '.ts',
-  '.tsx',
-  '.mts',
-  '.cts',
-  '.js',
-  '.jsx',
-  '.mjs',
-  '.cjs',
-  '.py',
-  '.go',
-  '.rs',
-];
+/** Files that no code loads. */
+const NOT_CODE_RE =
+  /\.(?:md|mdx|markdown|rst|txt|adoc|png|jpe?g|gif|svg|webp|ico|pdf|lock)$|(?:^|\/)(?:LICENSE|NOTICE|CODEOWNERS|\.gitignore)$/i;
+/** Languages whose imports lead to all that uses a file. Java, for one, needs none inside a package. */
+const FOLLOWED_RE = /\.(?:[cm]?[jt]sx?|vue|svelte|py|go|rs)$/i;
+const RUST_TEST_RE = /#\[(?:cfg\(test\)|(?:\w+::)*test)\]/;
+/** Languages that hold tests and that `langOf` does not know. */
+const OTHER_TEST_RE = /\.(?:vue|svelte|rb|php|exs?|scala|groovy|dart|lua|pl|t|sh|bats|ps1)$/i;
+
+/** A test, or a helper beside the tests. Prose, data and examples are none. */
+const isTestCode = (path: string): boolean =>
+  isTestPath(path) && (langOf(path) !== null || OTHER_TEST_RE.test(path));
 
 function subsystemOfPath(path: string, depth: number): string {
   const parts = path.split('/').filter(Boolean);
@@ -158,71 +188,59 @@ function stemOfPath(path: string): string {
     .toLowerCase();
 }
 
-function resolveImportToFile(
-  fromPath: string,
-  spec: string,
-  allPaths: ReadonlySet<string>,
-): string | null {
-  if (!spec || spec.includes('\0')) return null;
-  if (spec.startsWith('.')) {
-    const dir = posix.dirname(fromPath);
-    const joined = posix.normalize(dir === '.' ? spec : `${dir}/${spec}`);
-    const strippedJs = joined.replace(/\.(?:[cm]?js|jsx)$/, '');
-    const candidates = [joined, strippedJs];
-    for (const base of candidates) {
-      for (const ext of RESOLVE_EXTS) {
-        const c = `${base}${ext}`;
-        if (allPaths.has(c)) return c;
-      }
-      for (const idxExt of ['.ts', '.tsx', '.js', '.jsx', '.py']) {
-        const idx = `${base}/index${idxExt}`;
-        if (allPaths.has(idx)) return idx;
-      }
-    }
-  }
-  // Python dotted module or Rust `crate::mod` resolution (best-effort suffix lookup).
-  if (spec.startsWith('crate::')) {
-    const segs = spec.slice(7).split('::').filter(Boolean);
-    if (segs.length > 0) {
-      const modRel = segs.slice(0, Math.min(2, segs.length)).join('/');
-      for (const p of allPaths) {
-        if (
-          p.endsWith(`/${modRel}.rs`) ||
-          p === `${modRel}.rs` ||
-          p.endsWith(`/${modRel}/mod.rs`)
-        ) {
-          return p;
-        }
-      }
-    }
-  }
-  return null;
-}
+const listed = (items: readonly string[], max = 3): string =>
+  items.slice(0, max).join(', ') + (items.length > max ? `, and ${items.length - max} more` : '');
 
+/** Every selected test in one line, with one command for each language. */
 function buildSuggestedCommand(
   selectedPaths: readonly string[],
   snapshot: OpenSnapshot,
 ): string | null {
-  if (selectedPaths.length === 0) return null;
-  const bounded = selectedPaths.slice(0, 12);
-  const firstExt = extname(bounded[0] ?? '').toLowerCase();
-  if (firstExt === '.py') {
-    return `pytest ${bounded.join(' ')}`;
+  const word = (path: string): string =>
+    /^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;
+  const byRunner = new Map<string, string[]>();
+  for (const path of selectedPaths) {
+    const ext = extname(path).toLowerCase();
+    const runner = ['.py', '.go', '.rs'].includes(ext) ? ext : '';
+    byRunner.set(runner, [...(byRunner.get(runner) ?? []), word(path)]);
   }
-  if (firstExt === '.go') {
-    const pkgs = [...new Set(bounded.map((p) => `./${posix.dirname(p)}`))].sort();
-    return `go test ${pkgs.join(' ')}`;
+  const commands = [...byRunner].map(([runner, words]) => {
+    if (runner === '.py') return `pytest ${words.join(' ')}`;
+    if (runner === '.go') {
+      const folders = selectedPaths.filter((p) => p.endsWith('.go')).map((p) => posix.dirname(p));
+      return `go test ${[...new Set(folders.map((dir) => word(`./${dir}`)))].sort().join(' ')}`;
+    }
+    if (runner === '.rs') return 'cargo test';
+    // Detect vitest vs node:test from root/workspace package.json.
+    const vitest = snapshot.read('package.json')?.text.includes('vitest') ?? false;
+    return `${vitest ? 'pnpm vitest run' : 'node --test'} ${words.join(' ')}`;
+  });
+  return commands.length > 0 ? commands.join(' && ') : null;
+}
+
+/**
+ * Whether a test loads this file, itself or over others. Then `selectAffectedTests` finds a sure test for
+ * it, so a caller that wants to know no more than that need not wait for the whole search.
+ */
+export function isLoadedByTest(
+  snapshot: OpenSnapshot,
+  path: string,
+  { maxHops = DEFAULT_MAX_HOPS, prefixes }: { maxHops?: number; prefixes?: readonly string[] } = {},
+): boolean {
+  const { into } = importersIn(snapshot);
+  const seen = new Set([path]);
+  let step = [path];
+  for (let hop = 0; hop < Math.min(HARD_MAX_HOPS, maxHops) && step.length > 0; hop++) {
+    const next: string[] = [];
+    for (const { path: user } of step.flatMap((p) => into.get(p) ?? [])) {
+      if (seen.has(user) || !isAllowedPath(user, prefixes)) continue;
+      if (isTestCode(user)) return true;
+      seen.add(user);
+      next.push(user);
+    }
+    step = next;
   }
-  if (firstExt === '.rs') {
-    return 'cargo test';
-  }
-  // Detect vitest vs node:test from root/workspace package.json.
-  const pkgRead = snapshot.read('package.json');
-  const pkgText = pkgRead?.text ?? '';
-  if (pkgText.includes('vitest')) {
-    return `pnpm vitest run ${bounded.join(' ')}`;
-  }
-  return `node --test ${bounded.join(' ')}`;
+  return false;
 }
 
 /**
@@ -257,7 +275,12 @@ export function selectAffectedTests(input: SelectAffectedTestsInput): AffectedTe
     diffKind = 'working-tree';
   }
 
-  const symbols = input.afterSymbols ?? SymbolIndex.build(afterSnapshot);
+  const symbols =
+    input.afterSymbols ??
+    SymbolIndex.build(
+      afterSnapshot,
+      input.indexMs === undefined ? {} : { deadlineMs: input.indexMs },
+    );
   const precise = input.afterPrecise ?? null;
   const sourceLinks =
     input.afterLinks ?? extractLinks(input.sourceId, afterSnapshot, { deadlineMs: 1_500 });
@@ -269,10 +292,12 @@ export function selectAffectedTests(input: SelectAffectedTestsInput): AffectedTe
     if (!isAllowedPath(mf.path, input.prefixes)) continue;
     allPaths.add(mf.path);
     lineCounts.set(mf.path, Math.max(1, mf.lines));
-    if (isTestLikePath(mf.path)) allTestPaths.push(mf.path);
+    if (isTestCode(mf.path)) allTestPaths.push(mf.path);
   }
   allTestPaths.sort();
   const testPathSet = new Set(allTestPaths);
+
+  let notRead: readonly NotRead[] = [];
 
   // Determine changed paths.
   const changedSet = new Set<string>();
@@ -285,22 +310,15 @@ export function selectAffectedTests(input: SelectAffectedTestsInput): AffectedTe
     for (const entry of workingTree.summary().files) {
       if (isAllowedPath(entry.path, input.prefixes)) changedSet.add(entry.path);
     }
+    notRead = notReadIn(workingTree, input.prefixes);
   } else if (afterSnapshot !== baseSnapshot) {
-    const baseSha = new Map<string, string>();
-    for (const mf of baseSnapshot.manifest.files) baseSha.set(mf.path, mf.sha256);
-    const afterSha = new Map<string, string>();
-    for (const mf of afterSnapshot.manifest.files) {
-      afterSha.set(mf.path, mf.sha256);
-      if (baseSha.get(mf.path) !== mf.sha256 && isAllowedPath(mf.path, input.prefixes)) {
-        changedSet.add(mf.path);
-      }
-    }
-    for (const mf of baseSnapshot.manifest.files) {
-      if (!afterSha.has(mf.path) && isAllowedPath(mf.path, input.prefixes)) {
-        changedSet.add(mf.path);
-      }
-    }
+    const pair = snapshotChanges(baseSnapshot, afterSnapshot, (p) =>
+      isAllowedPath(p, input.prefixes),
+    );
+    for (const path of pair.paths) changedSet.add(path);
+    notRead = pair.notRead;
   }
+  notRead = notReadList([...notRead, ...cutShort(symbols)]);
 
   const changedFiles = [...changedSet].sort();
   const changedTestFiles = changedFiles.filter((p) => testPathSet.has(p));
@@ -311,7 +329,8 @@ export function selectAffectedTests(input: SelectAffectedTestsInput): AffectedTe
     backend: AffectedTestEntry['backend'];
     minHops: number;
     reasons: Set<string>;
-    reachedFrom: Set<string>;
+    /** The files that the test uses itself, and whether that is sure. */
+    uses: Map<string, boolean>;
   }
   const testAcc = new Map<string, AccTest>();
 
@@ -321,7 +340,7 @@ export function selectAffectedTests(input: SelectAffectedTestsInput): AffectedTe
     backend: AffectedTestEntry['backend'],
     hops: number,
     reason: string,
-    origin: string,
+    used: string,
   ): void => {
     if (!testPathSet.has(testPath)) return;
     const prev = testAcc.get(testPath);
@@ -331,7 +350,7 @@ export function selectAffectedTests(input: SelectAffectedTestsInput): AffectedTe
         backend,
         minHops: hops,
         reasons: new Set([reason]),
-        reachedFrom: new Set([origin]),
+        uses: new Map([[used, tier === 'proved']]),
       });
       return;
     }
@@ -346,7 +365,22 @@ export function selectAffectedTests(input: SelectAffectedTestsInput): AffectedTe
       }
     }
     prev.reasons.add(reason);
-    prev.reachedFrom.add(origin);
+    if (tier === 'proved' || !prev.uses.has(used)) prev.uses.set(used, tier === 'proved');
+  };
+
+  /** A test that is in the list already, and what a name in it points to besides. */
+  const pointsTo = (testPath: string, used: string): void => {
+    const known = testAcc.get(testPath);
+    if (known && !known.uses.has(used)) known.uses.set(used, false);
+  };
+
+  /** From each file to the ones that use it, and whether that is sure. */
+  const usedBy = new Map<string, Map<string, boolean>>();
+  const step = (from: string, to: string, sure: boolean): void => {
+    if (from === to) return;
+    const known = usedBy.get(from);
+    if (!known) usedBy.set(from, new Map([[to, sure]]));
+    else if (sure || !known.has(to)) known.set(to, sure);
   };
 
   // 1. Directly modified test files are always proved (0 hops).
@@ -355,10 +389,8 @@ export function selectAffectedTests(input: SelectAffectedTestsInput): AffectedTe
   }
 
   // 2. Transitive reverse production impact from changed non-test files.
-  const prodHop = new Map<string, { hops: number; origin: string }>();
-  for (const p of changedNonTestFiles) {
-    prodHop.set(p, { hops: 0, origin: p });
-  }
+  const prodHop = new Map<string, number>();
+  for (const p of changedNonTestFiles) prodHop.set(p, 0);
 
   if (changedNonTestFiles.length > 0) {
     const impact = analyzeTransitiveImpact({
@@ -372,72 +404,72 @@ export function selectAffectedTests(input: SelectAffectedTestsInput): AffectedTe
       maxHops,
       archDepth,
       prefixes: input.prefixes,
+      onStep: step,
     });
-    for (const p of impact.affectedFiles) {
-      if (!prodHop.has(p)) {
-        prodHop.set(p, { hops: 1, origin: changedNonTestFiles[0] ?? p });
-      }
-    }
-    for (const pathObj of impact.shortestPaths) {
-      for (const hop of pathObj.hops) {
-        const existing = prodHop.get(hop.path);
-        const seedOrigin = pathObj.hops[0]?.path ?? hop.path;
-        if (!existing || hop.step < existing.hops) {
-          prodHop.set(hop.path, { hops: hop.step, origin: seedOrigin });
-        }
-      }
-    }
+    for (const p of impact.affectedFiles) if (!prodHop.has(p)) prodHop.set(p, 1);
+    for (const { hops } of impact.shortestPaths)
+      for (const hop of hops)
+        if (hop.step < (prodHop.get(hop.path) ?? Number.POSITIVE_INFINITY))
+          prodHop.set(hop.path, hop.step);
   }
 
-  // 3. Build reverse static import graph across ALL files (including test files and test helpers).
-  const importersOf = new Map<string, string[]>();
-  for (const sf of symbols.files) {
-    if (!allPaths.has(sf.path)) continue;
-    for (const imp of sf.imports) {
-      const target = resolveImportToFile(sf.path, imp.from, allPaths);
-      if (!target || target === sf.path) continue;
-      const list = importersOf.get(target);
-      if (list) {
-        if (!list.includes(sf.path)) list.push(sf.path);
-      } else {
-        importersOf.set(target, [sf.path]);
-      }
-    }
-  }
-
-  // Reverse BFS from changed non-test files through resolved import edges to test files.
-  if (changedNonTestFiles.length > 0) {
-    const queue: Array<{ path: string; hops: number; origin: string }> = [];
+  // 3. Every file that loads a changed file, also one that is gone, up to the tests.
+  const gone = changedFiles.filter((p) => !allPaths.has(p));
+  const importers = importersIn(afterSnapshot, gone);
+  const reached = new Set(changedFiles);
+  /** Rust files with tests inside that load a changed file or are one. */
+  const rustTests = new Set<string>();
+  let stoppedEarly = false;
+  if (changedFiles.length > 0) {
+    const queue: Array<{ path: string; hops: number }> = [];
     const seen = new Map<string, number>();
-    for (const [p, info] of prodHop.entries()) {
-      queue.push({ path: p, hops: info.hops, origin: info.origin });
-      seen.set(p, info.hops);
+    for (const [path, hops] of [
+      ...prodHop.entries(),
+      ...changedTestFiles.map((p) => [p, 0] as const),
+    ]) {
+      queue.push({ path, hops });
+      seen.set(path, hops);
+      reached.add(path);
     }
     let qi = 0;
-    while (qi < queue.length && qi < 4_000) {
-      const cur = queue[qi++] as { path: string; hops: number; origin: string };
-      if (cur.hops >= maxHops) continue;
-      const importers = importersOf.get(cur.path) ?? [];
-      for (const impPath of importers) {
+    while (qi < queue.length) {
+      if (qi >= MAX_REACHED) {
+        stoppedEarly = true;
+        break;
+      }
+      const cur = queue[qi++] as { path: string; hops: number };
+      if (
+        cur.path.endsWith('.rs') &&
+        !testPathSet.has(cur.path) &&
+        RUST_TEST_RE.test(afterSnapshot.read(cur.path)?.text ?? '')
+      ) {
+        rustTests.add(cur.path);
+      }
+      const loadedBy = (importers.into.get(cur.path) ?? []).filter((u) => allPaths.has(u.path));
+      if (cur.hops >= maxHops) {
+        if (loadedBy.some((u) => !seen.has(u.path))) stoppedEarly = true;
+        continue;
+      }
+      for (const { path: impPath } of loadedBy) {
         const nextHops = cur.hops + 1;
+        step(cur.path, impPath, true);
         if (testPathSet.has(impPath)) {
-          recordTest(impPath, 'proved', 'syntax', nextHops, `imports:${cur.path}`, cur.origin);
+          recordTest(impPath, 'proved', 'syntax', nextHops, `imports:${cur.path}`, cur.path);
         }
         const prevHops = seen.get(impPath);
         if (prevHops === undefined || nextHops < prevHops) {
           seen.set(impPath, nextHops);
-          queue.push({ path: impPath, hops: nextHops, origin: cur.origin });
+          reached.add(impPath);
+          queue.push({ path: impPath, hops: nextHops });
         }
       }
     }
   }
 
   // 4. Compiler-proved (`PreciseIndex`) & syntax-resolved (`SymbolIndex`) test callers / references.
-  const impactedProdPaths = [...prodHop.keys()];
-  const possibleCallerFiles = new Map<string, Array<{ sym: string; origin: string }>>();
+  const possibleCallerFiles = new Map<string, Array<{ sym: string; used: string }>>();
 
-  for (const prodPath of impactedProdPaths) {
-    const info = prodHop.get(prodPath) as { hops: number; origin: string };
+  for (const [prodPath, hops] of prodHop) {
     if (precise) {
       for (const pd of precise.declsInFile(prodPath)) {
         if (pd.overload) continue;
@@ -448,22 +480,15 @@ export function selectAffectedTests(input: SelectAffectedTestsInput): AffectedTe
               s.path,
               'proved',
               'compiler',
-              info.hops + 1,
+              hops + 1,
               `compiler-call:${pd.name}`,
-              info.origin,
+              prodPath,
             );
           }
         }
         for (const r of precise.references(pd.id)) {
           if (testPathSet.has(r.path)) {
-            recordTest(
-              r.path,
-              'proved',
-              'compiler',
-              info.hops + 1,
-              `compiler-ref:${pd.name}`,
-              info.origin,
-            );
+            recordTest(r.path, 'proved', 'compiler', hops + 1, `compiler-ref:${pd.name}`, prodPath);
           }
         }
       }
@@ -474,21 +499,14 @@ export function selectAffectedTests(input: SelectAffectedTestsInput): AffectedTe
       const callers = symbols.callers(d.id);
       for (const c of callers.resolved) {
         if (testPathSet.has(c.path)) {
-          recordTest(
-            c.path,
-            'proved',
-            'syntax',
-            info.hops + 1,
-            `resolved-call:${d.name}`,
-            info.origin,
-          );
+          recordTest(c.path, 'proved', 'syntax', hops + 1, `resolved-call:${d.name}`, prodPath);
         }
       }
       for (const c of callers.possible) {
         if (testPathSet.has(c.path)) {
           const list = possibleCallerFiles.get(c.path);
-          if (list) list.push({ sym: d.name, origin: info.origin });
-          else possibleCallerFiles.set(c.path, [{ sym: d.name, origin: info.origin }]);
+          if (list) list.push({ sym: d.name, used: prodPath });
+          else possibleCallerFiles.set(c.path, [{ sym: d.name, used: prodPath }]);
         }
       }
     }
@@ -497,25 +515,22 @@ export function selectAffectedTests(input: SelectAffectedTestsInput): AffectedTe
   // 5. Heuristic matches: ambiguous/possible calls, contract consumers, and stem proximity.
   for (const [tp, hits] of possibleCallerFiles.entries()) {
     for (const h of hits.slice(0, 4)) {
-      recordTest(tp, 'heuristic', 'syntax', 2, `possible-call:${h.sym}`, h.origin);
+      recordTest(tp, 'heuristic', 'syntax', 2, `possible-call:${h.sym}`, h.used);
     }
+    for (const h of hits.slice(4)) pointsTo(tp, h.used);
   }
 
   // Contract endpoints provided by impacted prod files -> test files using same contract key.
-  const providedKeysByOrigin = new Map<string, string>();
+  const providersOf = new Map<string, Set<string>>();
   for (const ep of sourceLinks.endpoints) {
-    if (ep.role === 'provide' && prodHop.has(ep.path)) {
-      const origin = prodHop.get(ep.path)?.origin ?? ep.path;
-      providedKeysByOrigin.set(ep.key, origin);
-    }
+    if (ep.role === 'provide' && prodHop.has(ep.path))
+      providersOf.set(ep.key, (providersOf.get(ep.key) ?? new Set()).add(ep.path));
   }
-  if (providedKeysByOrigin.size > 0) {
+  if (providersOf.size > 0) {
     for (const ep of sourceLinks.endpoints) {
       if (ep.role === 'use' && testPathSet.has(ep.path)) {
-        const origin = providedKeysByOrigin.get(ep.key);
-        if (origin) {
-          recordTest(ep.path, 'heuristic', 'links', 2, `contract-consumer:${ep.key}`, origin);
-        }
+        for (const provider of providersOf.get(ep.key) ?? [])
+          recordTest(ep.path, 'heuristic', 'links', 2, `contract-consumer:${ep.key}`, provider);
       }
     }
   }
@@ -533,18 +548,56 @@ export function selectAffectedTests(input: SelectAffectedTestsInput): AffectedTe
       continue;
     }
     for (const tp of allTestPaths) {
-      if (testAcc.get(tp)?.tier === 'proved') continue;
-      if (stemOfPath(tp) === stem) {
+      if (stemOfPath(tp) !== stem) continue;
+      if (testAcc.get(tp)?.tier === 'proved') pointsTo(tp, changedPath);
+      else {
         recordTest(tp, 'heuristic', 'stem', 1, `stem-match:${changedPath}`, changedPath);
       }
     }
   }
+
+  // Which changed files stand before each file on the way, and so before each test. One bit for each
+  // of them, for the ways of many files come together after a step or two.
+  const changedBefore = (onlySure: boolean): Map<string, bigint> => {
+    const before = new Map(changedFiles.map((p, i) => [p, 1n << BigInt(i)]));
+    const queue = new Set(changedFiles);
+    for (const path of queue) {
+      queue.delete(path);
+      const mine = before.get(path) ?? 0n;
+      for (const [to, sure] of usedBy.get(path) ?? []) {
+        if (onlySure && !sure) continue;
+        const had = before.get(to) ?? 0n;
+        if ((had | mine) === had) continue;
+        before.set(to, had | mine);
+        queue.add(to);
+      }
+    }
+    return before;
+  };
+  const before = { sure: changedBefore(true), any: changedBefore(false) };
+  const changedOf = (uses: Iterable<string>, way: Map<string, bigint>): string[] => {
+    let bits = 0n;
+    for (const path of uses) bits |= way.get(path) ?? 0n;
+    return bits === 0n ? [] : changedFiles.filter((_, i) => (bits >> BigInt(i)) & 1n);
+  };
+  const testsOf = { sure: new Map<string, string[]>(), any: new Map<string, string[]>() };
 
   const provedTests: AffectedTestEntry[] = [];
   const heuristicTests: AffectedTestEntry[] = [];
   for (const [tp, acc] of [...testAcc.entries()].sort(
     (a, b) => a[1].minHops - b[1].minHops || a[0].localeCompare(b[0]),
   )) {
+    const surely = [...acc.uses].filter(([, sure]) => sure).map(([path]) => path);
+    const from = changedOf(acc.uses.keys(), before.any);
+    for (const [to, changed] of [
+      [testsOf.sure, changedOf(surely, before.sure)],
+      [testsOf.any, from],
+    ] as const)
+      for (const path of changed) {
+        const tests = to.get(path);
+        if (tests) tests.push(tp);
+        else to.set(path, [tp]);
+      }
     const entry: AffectedTestEntry = {
       path: tp,
       subsystem: subsystemOfPath(tp, archDepth),
@@ -552,18 +605,70 @@ export function selectAffectedTests(input: SelectAffectedTestsInput): AffectedTe
       backend: acc.backend,
       minHops: acc.minHops,
       reasons: [...acc.reasons].sort().slice(0, 6),
-      reachedFrom: [...acc.reachedFrom].sort().slice(0, 8),
+      reachedFrom: from.slice(0, 8),
       loc: makeLoc(input.sourceId, afterSnapshot.commit, tp, 1, 1, lineCounts.get(tp) ?? 1),
     };
     if (acc.tier === 'proved') provedTests.push(entry);
     else heuristicTests.push(entry);
   }
 
-  // 6. Identify changed non-test entrypoints with 0 proved or heuristic test coverage.
-  const coveredOrigins = new Set<string>();
-  for (const t of [...provedTests, ...heuristicTests]) {
-    for (const o of t.reachedFrom) coveredOrigins.add(o);
+  // 6. What can hide a test: imports that lead nowhere in the tests and in all they load, and files
+  //    whose users the code does not show.
+  const gaps: string[] = [];
+  if (changedFiles.length > 0) {
+    const loaded = new Set(allTestPaths);
+    const lost: NotFollowed[] = [];
+    for (const p of loaded) {
+      for (const to of importers.out.get(p) ?? []) loaded.add(to);
+      lost.push(...(importers.notFollowed.get(p) ?? []));
+    }
+    const nowhere = lost.filter((l) => l.spec !== null);
+    const runtime = lost.filter((l) => l.spec === null);
+    if (nowhere.length > 0)
+      gaps.push(
+        `Imports in tests, or in code that tests load, that lead to no file: ${listed(nowhere.map((l) => `${l.path}:${l.line} (${l.spec})`))}.`,
+      );
+    if (runtime.length > 0)
+      gaps.push(
+        `Tests, or code that tests load, take a file by a name made at run time: ${listed(runtime.map((l) => `${l.path}:${l.line}`))}.`,
+      );
+    const unread = allTestPaths.filter((p) => !FOLLOWED_RE.test(p));
+    if (unread.length > 0) gaps.push(`Tests whose imports are not followed: ${listed(unread)}.`);
+    const usersUnknown = changedNonTestFiles.filter(
+      (p) =>
+        !isTestLikePath(p) &&
+        !NOT_CODE_RE.test(p) &&
+        // Python runs the `__init__.py` of a package for every module in it.
+        (!FOLLOWED_RE.test(p) || p.endsWith('/__init__.py')),
+    );
+    if (usersUnknown.length > 0)
+      gaps.push(`Changed files whose users the imports do not show: ${listed(usersUnknown)}.`);
+    const fixtures = [...reached].filter((p) => /(?:^|\/)conftest\.py$/.test(p)).sort();
+    if (fixtures.length > 0)
+      gaps.push(`pytest gives fixtures to tests that do not import them: ${listed(fixtures)}.`);
+    if (rustTests.size > 0)
+      gaps.push(
+        `Tests that stand in a source file are not listed: ${listed([...rustTests].sort())}.`,
+      );
+    if (stoppedEarly)
+      gaps.push(
+        `Files that load the change were followed for ${maxHops} steps and there are more.`,
+      );
+    if (importers.notRead > 0)
+      gaps.push(`The time was used up before the imports of ${importers.notRead} files were read.`);
   }
+
+  // 7. Identify changed non-test entrypoints with 0 proved or heuristic test coverage.
+  const own = new Set(changedOf(rustTests, before.any));
+  const reach = changedNonTestFiles
+    .filter((path) => allPaths.has(path))
+    .map((path): ChangedFileReach => {
+      const sure = testsOf.sure.get(path);
+      const tests = sure ?? testsOf.any.get(path) ?? [];
+      const by = sure ? 'sure' : own.has(path) ? 'own' : tests.length > 0 ? 'by-name' : 'none';
+      return { path, by, tests: tests.slice(0, MAX_NAMED), testCount: tests.length };
+    });
+  const uncovered = new Set(reach.filter((r) => r.by === 'none').map((r) => r.path));
   const providersByPath = new Map<string, Endpoint[]>();
   for (const ep of sourceLinks.endpoints) {
     if (ep.role !== 'provide') continue;
@@ -574,8 +679,7 @@ export function selectAffectedTests(input: SelectAffectedTestsInput): AffectedTe
 
   const uncoveredEntrypoints: UncoveredEntrypointEntry[] = [];
   for (const p of changedNonTestFiles) {
-    if (!allPaths.has(p)) continue; // deleted file
-    if (coveredOrigins.has(p)) continue;
+    if (!uncovered.has(p) || isTestLikePath(p)) continue;
     const eps = providersByPath.get(p) ?? [];
     const exportedDecls = symbols.declsInFile(p).filter((d) => !d.local && d.exported);
     const base = p.split('/').pop() ?? '';
@@ -584,12 +688,16 @@ export function selectAffectedTests(input: SelectAffectedTestsInput): AffectedTe
 
     const kind: UncoveredEntrypointEntry['kind'] =
       eps.length > 0 ? 'contract-provider' : isEntry ? 'entrypoint-file' : 'exported-boundary';
-    const reason =
+    const what =
       kind === 'contract-provider'
-        ? `Changed contract provider (${eps.length} endpoint(s)) has 0 affected tests covering it.`
+        ? `contract provider (${eps.length} endpoint(s))`
         : kind === 'entrypoint-file'
-          ? `Changed entrypoint file has 0 affected tests covering it.`
-          : `Changed exported module (${exportedDecls.length} export(s)) has 0 affected tests covering it.`;
+          ? `entrypoint file`
+          : `exported module (${exportedDecls.length} export(s))`;
+    const reason =
+      gaps.length === 0
+        ? `Changed ${what} has 0 affected tests covering it.`
+        : `No affected test was found for this changed ${what}. One can be missing: not everything could be followed.`;
     const firstLine = eps[0]?.line ?? exportedDecls[0]?.line ?? 1;
     uncoveredEntrypoints.push({
       path: p,
@@ -612,7 +720,7 @@ export function selectAffectedTests(input: SelectAffectedTestsInput): AffectedTe
   const selectedCount = provedTests.length + heuristicTests.length;
   const totalTestFiles = allTestPaths.length;
   const reductionRatio =
-    totalTestFiles > 0
+    totalTestFiles > 0 && !notRead.some(mayHoldCode)
       ? Math.round(((totalTestFiles - selectedCount) / totalTestFiles) * 1000) / 1000
       : 0;
 
@@ -631,6 +739,8 @@ export function selectAffectedTests(input: SelectAffectedTestsInput): AffectedTe
     provedTests,
     heuristicTests,
     uncoveredEntrypoints,
+    reach,
+    notRead,
     summary: {
       totalTestFiles,
       selectedTestFiles: selectedCount,
@@ -640,7 +750,9 @@ export function selectAffectedTests(input: SelectAffectedTestsInput): AffectedTe
       reductionRatio,
       compilerBacked: precise !== null,
       compilerBuildComplete: precise ? precise.buildComplete : null,
+      complete: gaps.length === 0,
     },
+    gaps,
     suggestedCommand: buildSuggestedCommand(orderedSelected, afterSnapshot),
     elapsedMs: Math.round((performance.now() - started) * 100) / 100,
   };

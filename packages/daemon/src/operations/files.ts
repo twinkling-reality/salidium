@@ -2,10 +2,12 @@ import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
   closeSync,
+  type Dirent,
   existsSync,
   fsyncSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   renameSync,
   statSync,
@@ -109,6 +111,26 @@ export function storeFileSizes(
   if (databaseBytes === undefined) return undefined;
   const walBytes = size('salidium.db-wal') ?? 0;
   return { databaseBytes, walBytes, totalBytes: databaseBytes + walBytes };
+}
+
+/** The size of the copies of source code, which `storage forget` deletes. */
+export function codeCopiesSize(home: string): number {
+  let bytes = 0;
+  for (const folder of ['snapshots', 'remote']) {
+    const at = join(home, 'engine', folder);
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(at, { recursive: true, withFileTypes: true });
+    } catch {
+      // There is none, or a program is just writing it anew.
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      bytes += statSync(join(entry.parentPath, entry.name), { throwIfNoEntry: false })?.size ?? 0;
+    }
+  }
+  return bytes;
 }
 
 export function readJsonFile(path: string): unknown {

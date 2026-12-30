@@ -1,9 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { createInitialState } from '@salidium/core';
+import { examplePages } from '@salidium/core/testing/examplePages';
 import { allowRepository, DaemonProjectMapService } from '@salidium/daemon';
 import { afterEach, describe, expect, it } from 'vitest';
+import { evaluateSessionDrift, resolveLocalSessionUnderstanding } from './checkSession.ts';
+import { checkText } from './checkText.ts';
 import { computeFileImpactSync } from './mcp.ts';
 
 const made: string[] = [];
@@ -52,7 +56,7 @@ async function project(files: Record<string, string>) {
     if (!report) throw new Error('no report');
     return report;
   };
-  return { root, impact, commit };
+  return { home, root, impact, commit };
 }
 
 const NONE_FOUND =
@@ -243,6 +247,60 @@ describe('file impact', () => {
     expect(impact(PRICES).dependents?.map((d) => d.path)).toEqual(['web/cart.py']);
     write(root, Object.fromEntries(names(70).map((name) => [`new/${name}.py`, ''])));
     expect(impact(PRICES).missing).toContain('8 changed files were not read again.');
+  });
+
+  it('is complete only when every changed file was read', async () => {
+    const { impact, root } = await project({ ...SHOP, 'shop/late.py': 'x = 1\n' });
+    const uses = 'from shop import prices\n';
+    const found = () => impact(PRICES).dependents?.map((d) => d.path) ?? [];
+    const before = found();
+
+    // A folder with the name of a build is searched too, unless git leaves it out.
+    write(root, { 'shop/build/plan.py': uses, 'dist/made.py': uses });
+    expect(found()).toEqual([...before, 'dist/made.py', 'shop/build/plan.py'].sort());
+    write(root, { '.gitignore': '/dist/*\n' });
+    expect(found()).toEqual([...before, 'shop/build/plan.py'].sort());
+    const { missing } = impact(PRICES);
+    expect(missing).toEqual([
+      'No test that imports it was found, which does not prove that there is none.',
+    ]);
+
+    write(root, { 'shop/late.py': `${uses}${'# made up\n'.repeat(60_000)}` });
+    expect(impact(PRICES)).toMatchObject({
+      answer: 'incomplete',
+      missing: ['1 changed file could not be read: shop/late.py.', ...missing],
+    });
+    rmSync(join(root, 'shop/late.py'));
+    symlinkSync('prices.py', join(root, 'shop/late.py'));
+    symlinkSync('../shop', join(root, 'dist/shop'));
+    symlinkSync('shop', join(root, 'market'));
+    expect(impact(PRICES).missing).toEqual([
+      '2 changed files could not be read: shop/late.py, market.',
+      ...missing,
+    ]);
+  });
+
+  it('a check of a session says when more changed than it read', async () => {
+    const { home, root } = await project(SHOP);
+    const state = createInitialState({
+      sessionId: 'claude-code:made-up',
+      provider: 'claude-code',
+      providerSessionId: 'made-up',
+    });
+    Object.assign(state, { cwd: root, repoRoot: root });
+    const { page } = examplePages.passed;
+    const answer = () => {
+      const { result } = evaluateSessionDrift(state, resolveLocalSessionUnderstanding(home, state));
+      const outcome = { drift: 'Exit code 2', none: 'Exit code 0' };
+      return { missing: result.missing, text: checkText(page, result, { outcome }) };
+    };
+    expect(answer().missing).toBeUndefined();
+    expect(answer().text).not.toContain('More files may');
+    write(root, Object.fromEntries(names(70).map((name) => [`new/${name}.py`, ''])));
+    expect(answer().missing).toEqual(['6 changed files were not read again.']);
+    expect(answer().text).toContain(
+      'More files may import the changed ones than are named here:\n- 6 changed files were not read again.',
+    );
   });
 
   it('reads an unsaved change in a file whose name holds dots', async () => {

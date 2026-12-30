@@ -152,22 +152,24 @@ export function inspectHooks(
   try {
     const existing = readHookMap(readProviderSettings(path), path);
     const isOurs = salidiumPredicate(provider);
-    const plan = mergeHookGroups(existing, ours, isOurs);
     const ownedEvents = new Set<string>();
     for (const [event, groups] of Object.entries(existing)) {
       if (groups.some((group) => group.hooks.some(isOurs))) ownedEvents.add(event);
     }
     const incompleteEvents = new Set<string>();
     for (const event of new Set([...Object.keys(existing), ...events])) {
-      const current = (existing[event] ?? []).flatMap((group) => group.hooks.filter(isOurs));
-      const desired = (ours[event] ?? []).flatMap((group) => group.hooks);
-      if (!isDeepStrictEqual(current, desired)) incompleteEvents.add(event);
+      // Where they stand among the hooks of others makes no difference: all of them run.
+      const current = (existing[event] ?? [])
+        .map((group) => ({ ...group, hooks: group.hooks.filter(isOurs) }))
+        .filter((group) => group.hooks.length > 0);
+      if (!isDeepStrictEqual(current, ours[event] ?? [])) incompleteEvents.add(event);
     }
-    let status: HookConfigurationStatus = plan.changed
-      ? ownedEvents.size > 0
-        ? 'partial'
-        : 'not-configured'
-      : 'configured';
+    let status: HookConfigurationStatus =
+      incompleteEvents.size === 0
+        ? 'configured'
+        : ownedEvents.size > 0
+          ? 'partial'
+          : 'not-configured';
     const relay = inspectRelayScript(salidiumHome);
     if (ownedEvents.size > 0 && !relay.healthy) status = 'partial';
     return {

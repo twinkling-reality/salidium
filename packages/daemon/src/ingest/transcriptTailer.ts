@@ -20,6 +20,7 @@ import type { SessionRegistry } from '../sessions/sessionRegistry.ts';
 import type { SalidiumStore } from '../storage/salidiumStore.ts';
 import { storeDamage } from '../storage/storeDamage.ts';
 import { MAX_INGEST_PAYLOAD_BYTES } from './limits.ts';
+import { FolderWatch } from './watchFolders.ts';
 
 interface TrackedSource {
   path: string;
@@ -47,6 +48,13 @@ const CHUNK = 256 * 1024;
 /** So long may files be read before other work has a turn, also when each of them is small. */
 const HOLD_MS = 15;
 const NEWLINE = 0x0a;
+/** These two watch everything below a folder themselves. */
+const WATCHES_BELOW = process.platform === 'darwin' || process.platform === 'win32';
+/** What Linux calls the two limits that a watch can meet. */
+const WATCH_LIMITS: Partial<Record<string, string>> = {
+  ENOSPC: 'fs.inotify.max_user_watches',
+  EMFILE: 'fs.inotify.max_user_instances',
+};
 export const SOURCE_IDLE_EVICT_MS = 60 * 60_000;
 
 /** How long a file waits after the store turned out to be damaged. It is read from its start again. */
@@ -118,10 +126,10 @@ export class TranscriptTailer {
   private readonly rootDiscoveryIntervalMs: number;
   private readonly sweepIntervalMs: number;
   private readonly sourceIdleMs: number;
-  private readonly watchRoot: typeof watch;
+  private readonly watchRoot: typeof watch | undefined;
   private readonly storeProviders: ReadonlySet<string>;
   private readonly sources = new Map<string, TrackedSource>();
-  private readonly watchers = new Map<string, FSWatcher>();
+  private readonly watchers = new Map<string, FSWatcher | FolderWatch>();
   private readonly watcherRetryAfter = new Map<string, number>();
   private readonly discoveredRoots = new Set<string>();
   private readonly pokeTimers = new Map<string, NodeJS.Timeout>();
@@ -131,6 +139,8 @@ export class TranscriptTailer {
   private roots: string[] = [];
   private scanInFlight: Promise<void> | undefined;
   private sweepInFlight = false;
+  /** Why something new can come late, or nothing when every folder is watched. */
+  unwatched: string | undefined;
   private stopped = false;
   private paused = false;
   /** When other work last had a turn. */
@@ -165,7 +175,7 @@ export class TranscriptTailer {
     this.rootDiscoveryIntervalMs = args.rootDiscoveryIntervalMs ?? 1000;
     this.sweepIntervalMs = args.sweepIntervalMs ?? 2000;
     this.sourceIdleMs = args.sourceIdleMs ?? SOURCE_IDLE_EVICT_MS;
-    this.watchRoot = args.watchRoot ?? watch;
+    this.watchRoot = args.watchRoot ?? (WATCHES_BELOW ? watch : undefined);
     this.storeProviders = new Set(args.storeProviders ?? []);
   }
 
@@ -304,26 +314,42 @@ export class TranscriptTailer {
       if (this.watchers.has(root) || !existsSync(root)) continue;
       if ((this.watcherRetryAfter.get(root) ?? 0) > Date.now()) continue;
       try {
-        const watcher = this.watchRoot(root, { recursive: true }, (_event, filename) => {
-          if (!filename || this.stopped || this.paused) return;
-          const path = join(root, filename.toString());
-          if (this.adapters.some((adapter) => adapter.matchSessionFile(path))) this.poke(path);
-        });
-        watcher.on('error', (err) => {
-          this.log.warn('fs.watch error', { root, err: String(err) });
-          watcher.close();
-          this.watchers.delete(root);
-          this.watcherRetryAfter.set(root, Date.now() + 60_000);
-        });
-        this.watchers.set(root, watcher);
+        this.watchers.set(root, this.watcherOf(root));
         this.watcherRetryAfter.delete(root);
         needsScan = true;
       } catch (err) {
-        this.log.warn('fs.watch failed; relying on periodic sweeps', { root, err: String(err) });
+        this.sayUnwatched(root, err);
         this.watcherRetryAfter.set(root, Date.now() + 60_000);
       }
     }
     return needsScan;
+  }
+
+  private watcherOf(root: string): FSWatcher | FolderWatch {
+    const onFile = (path: string) => {
+      if (this.stopped || this.paused) return;
+      if (this.adapters.some((adapter) => adapter.matchSessionFile(path))) this.poke(path);
+    };
+    if (!this.watchRoot)
+      return new FolderWatch(root, { onFile, onFailure: (err) => this.sayUnwatched(root, err) });
+    const watcher = this.watchRoot(root, { recursive: true }, (_event, filename) => {
+      if (filename) onFile(join(root, filename.toString()));
+    });
+    watcher.on('error', (err) => {
+      this.sayUnwatched(root, err);
+      watcher.close();
+      this.watchers.delete(root);
+      this.watcherRetryAfter.set(root, Date.now() + 60_000);
+    });
+    return watcher;
+  }
+
+  /** Once, and not for each of the folders that the limit of the system leaves out. */
+  private sayUnwatched(root: string, err: unknown): void {
+    if (this.unwatched) return;
+    const limit = WATCH_LIMITS[(err as NodeJS.ErrnoException | null)?.code ?? ''];
+    this.unwatched = `not every folder of the agents can be watched, so what is new there can come a minute late${limit ? `. This computer allows no more: raise ${limit} with sysctl` : ''}`;
+    this.log.warn(this.unwatched, { root, err: String(err) });
   }
 
   /** Ensures a specific file is tracked and read now (e.g. from a hook's transcript_path). */
@@ -740,6 +766,13 @@ export class TranscriptTailer {
   private async performScan(historyDays: number, initial: boolean): Promise<void> {
     if (this.paused) return;
     this.ensureRootWatchers();
+    let isWhole = this.roots.every((root) => this.watchers.has(root) || !existsSync(root));
+    for (const watcher of this.watchers.values()) {
+      if (!(watcher instanceof FolderWatch)) continue;
+      watcher.tryAgain();
+      isWhole &&= watcher.isWhole;
+    }
+    if (isWhole) this.unwatched = undefined;
     const cutoff = Math.max(0, Date.now() - historyDays * 24 * 60 * 60_000);
     const found: Array<{ path: string; mtime: number }> = [];
     for (const root of this.roots) {

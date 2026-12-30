@@ -318,7 +318,10 @@ export function StorageCompositionView({ now, store }: { now: number; store?: St
       const result = await deleteStorage(pendingScope, preview.sessions);
       keep();
       setStatusNotice(
-        `Deleted ${result.removedSessions.toLocaleString()} ${result.removedSessions === 1 ? 'session' : 'sessions'} (${formatBytes(result.removedBytes)}).`,
+        [
+          `Deleted ${result.removedSessions.toLocaleString()} ${result.removedSessions === 1 ? 'session' : 'sessions'} (${formatBytes(result.removedBytes)}).`,
+          ...(result.notes ?? []),
+        ].join(' '),
       );
       void start();
       // The button that asked may have gone with what it deleted.

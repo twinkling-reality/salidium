@@ -1,7 +1,7 @@
 {
   "name": "salidium-monorepo",
   "private": true,
-  "version": "0.10.1",
+  "version": "0.10.2",
   "description": "One page for each session of Claude Code or Codex: what you asked, what the agent answered, which checks ran, and which files changed afterwards.",
   "license": "MIT",
   "type": "module",

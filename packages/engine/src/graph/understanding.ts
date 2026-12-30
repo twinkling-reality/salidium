@@ -13,6 +13,7 @@ import { performance } from 'node:perf_hooks';
 import {
   type ArchitectureView,
   excludeReason,
+  inPrefixes,
   isTestLikePath,
   type Loc,
   overlaySensitiveEntry,
@@ -29,8 +30,12 @@ import {
 import { extractLinks } from '../links/extract.ts';
 import type { WorkspaceLinks } from '../links/resolve.ts';
 import type { Endpoint, Evidence, LinkKind, SourceLinks } from '../links/types.ts';
+import { unreadEdits, unreadIn } from '../precise/coverage.ts';
+import type { PreciseDecl } from '../precise/extract-types.ts';
 import type { PreciseIndex, TierReason } from '../precise/index.ts';
+import { firstNames, unreadNames } from '../precise/notes.ts';
 import type { OpenSnapshot } from '../repo/snapshot.ts';
+import { isOverlaidSnapshot } from '../repo/working-tree.ts';
 import type { Decl, SymbolIndex } from '../symbols/symbols.ts';
 import {
   analyzeTransitiveImpact,
@@ -138,6 +143,15 @@ export interface GraphEdge {
   sampleLocs: Loc[];
 }
 
+/** Files of the repository that no number of an overview counts. */
+export interface LeftOut {
+  /** How many of them may hold code. */
+  codeFiles: number;
+  /** Pictures, settings, keys and the like. */
+  otherFiles: number;
+  text: string;
+}
+
 export interface UnderstandingGraph {
   readonly sourceId: string;
   readonly commit: string;
@@ -157,6 +171,7 @@ export interface UnderstandingGraph {
   readonly workspaceLinks: WorkspaceLinks | null;
   readonly polyglot: PolyglotStructuralIndex;
   readonly snapshot: OpenSnapshot;
+  readonly leftOut?: LeftOut;
 }
 
 export interface BuildUnderstandingGraphInput {
@@ -179,6 +194,7 @@ export interface GraphOverviewResult {
   edges: readonly GraphEdge[];
   projected?: DualBoundLabel[];
   architectureView?: ArchitectureView;
+  leftOut?: LeftOut;
   elapsedMs: number;
 }
 
@@ -209,6 +225,7 @@ export interface GraphTraceQuery {
   symbol?: string;
   path?: string;
   line?: number;
+  contractKey?: string;
   nodeId?: string;
   maxHops?: number;
   includeCrossService?: boolean;
@@ -231,7 +248,10 @@ export interface TraceBranchPoint {
   atStep: number;
   label: string;
   loc: Loc;
+  /** The first of them, each one once. */
   alternatives: { label: string; loc: Loc }[];
+  /** How many more there are. */
+  notNamed?: number;
 }
 
 export interface GraphTraceResult {
@@ -240,6 +260,8 @@ export interface GraphTraceResult {
   entry: { label: string; loc: Loc } | null;
   hops: TraceHop[];
   branches: TraceBranchPoint[];
+  /** What a person has to know about this trace: what is beside it and what is behind it. */
+  notes: string[];
   soundness: {
     backend: 'compiler' | 'syntax';
     complete: boolean;
@@ -432,6 +454,41 @@ export function parseComprehensionLens(raw: unknown): ComprehensionLens | null {
   };
 }
 
+/** What was not read of the folders asked for, so that nobody takes a total for the whole. */
+function leftOutOf(
+  snapshot: OpenSnapshot,
+  prefixes: readonly string[] | undefined,
+): LeftOut | undefined {
+  const { files, dropped } = snapshot.manifest;
+  const read = new Set(files.map((f) => f.path));
+  const asked = (path: string): boolean => !prefixes?.length || inPrefixes(path, prefixes);
+  const gone = dropped.filter(({ path }) => !read.has(path) && asked(path));
+  const known = new Set(gone.map((d) => d.path));
+  const edits = isOverlaidSnapshot(snapshot)
+    ? snapshot.workingTree
+        .summary()
+        .notRead.filter((e) => e.path === null || (!known.has(e.path) && asked(e.path)))
+    : [];
+  const code = [...unreadIn({ files: [], dropped: gone }), ...unreadEdits(edits)];
+  const otherFiles = gone.length + edits.length - code.length;
+  if (code.length + otherFiles === 0) return undefined;
+  const count = (n: number, one: string): string =>
+    `${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : 's'}`;
+  const parts = [
+    ...(code.length > 0
+      ? [`${count(code.length, 'file')} that may hold code (${unreadNames(code)})`]
+      : []),
+    ...(otherFiles > 0
+      ? [`${count(otherFiles, 'other file')}, such as pictures and settings`]
+      : []),
+  ];
+  return {
+    codeFiles: code.length,
+    otherFiles,
+    text: `Not read, and in none of these numbers: ${parts.join(' and ')}.`,
+  };
+}
+
 /**
  * Builds the commit-pinned, zero-LLM `UnderstandingGraph` IR from verified engine structures.
  * Pre-indexes every concept, subsystem, file, and edge in O(1) lookup maps for `< 15 ms` expand/trace.
@@ -446,6 +503,7 @@ export function buildUnderstandingGraph(input: BuildUnderstandingGraphInput): Un
   const sourceLinks =
     input.sourceLinks ?? extractLinks(input.sourceId, input.snapshot, { deadlineMs: 2_000 });
   const precise = input.precise ?? null;
+  const leftOut = leftOutOf(input.snapshot, input.prefixes);
   const polyglot = buildPolyglotStructuralIndex({
     sourceId: input.sourceId,
     snapshot: input.snapshot,
@@ -465,7 +523,7 @@ export function buildUnderstandingGraph(input: BuildUnderstandingGraphInput): Un
   // Group declarations by path from SymbolIndex + compiler soundness from PreciseIndex when warm.
   const declsByPath = new Map<string, Decl[]>();
   for (const d of input.symbols.decls) {
-    if (d.local) continue;
+    if (d.local || input.symbols.isOutdated(d)) continue;
     const p = input.symbols.pathOf(d);
     if (!isAllowedPath(p, input.prefixes)) continue;
     const list = declsByPath.get(p);
@@ -482,7 +540,7 @@ export function buildUnderstandingGraph(input: BuildUnderstandingGraphInput): Un
     const subName = moduleIdOfPath(mf.path, depth);
     const subId = `sub:${subName}`;
     const maxLines = Math.max(1, mf.lines);
-    const fileDecls = (declsByPath.get(mf.path) ?? []).slice(0, 64).map((d) => {
+    const fileDecls = (declsByPath.get(mf.path) ?? []).slice(0, MAX_FILE_DECLARATIONS).map((d) => {
       const symCallers = input.symbols.callers(d.id);
       let fanIn = symCallers.resolved.length + symCallers.possible.length;
       let complete = false;
@@ -588,7 +646,7 @@ export function buildUnderstandingGraph(input: BuildUnderstandingGraphInput): Un
       to: toId,
       kind: 'import',
       evidence: 'syntax',
-      label: `imports (${ae.count})`,
+      label: `${ae.lang ? `${ae.lang} ` : ''}imports (${ae.count})`,
       weight: ae.count,
       sampleLocs,
     });
@@ -754,7 +812,9 @@ export function buildUnderstandingGraph(input: BuildUnderstandingGraphInput): Un
     }
     if (precise) {
       invariants.push(
-        openSoundnessSites === 0 && precise.buildComplete
+        openSoundnessSites === 0 &&
+          precise.buildComplete &&
+          subFiles.every((f) => f.declarations.length === 0 || precise.covers(f.path))
           ? 'Compiler call-graph complete for indexed declarations'
           : `${openSoundnessSites} open compiler site(s) requiring attention`,
       );
@@ -844,6 +904,7 @@ export function buildUnderstandingGraph(input: BuildUnderstandingGraphInput): Un
     workspaceLinks: input.workspaceLinks ?? null,
     polyglot,
     snapshot: input.snapshot,
+    ...(leftOut ? { leftOut } : {}),
   };
 }
 
@@ -985,7 +1046,39 @@ export function graphOverview(
     edges: graph.edges,
     ...(projected ? { projected } : {}),
     ...(architectureView ? { architectureView } : {}),
+    ...(graph.leftOut ? { leftOut: graph.leftOut } : {}),
     elapsedMs: Math.round((performance.now() - started) * 100) / 100,
+  };
+}
+
+/** Most declarations kept for one file in the graph. */
+const MAX_FILE_DECLARATIONS = 64;
+
+function filesOf(graph: UnderstandingGraph, sub: GraphSubsystemNode): GraphFileNode[] {
+  return sub.filePaths
+    .map((p) => graph.fileByPath.get(p))
+    .filter((f): f is GraphFileNode => f !== undefined);
+}
+
+/**
+ * What the compiler index says about these files together. It says nothing about a file in another
+ * language, and a node holds only the first declarations of a long file.
+ */
+function soundnessOfFiles(
+  graph: UnderstandingGraph,
+  files: readonly GraphFileNode[],
+  openSites: number,
+): GraphExpandResult['soundness'] {
+  const precise = graph.precise;
+  const withNames = files.filter((f) => f.declarations.length > 0);
+  const covered = withNames.filter((f) => precise?.covers(f.path));
+  return {
+    backend: precise && (covered.length > 0 || withNames.length === 0) ? 'compiler' : 'syntax',
+    buildComplete:
+      (precise?.buildComplete ?? false) &&
+      covered.length === withNames.length &&
+      withNames.every((f) => f.declarations.length < MAX_FILE_DECLARATIONS),
+    openSites,
   };
 }
 
@@ -1021,11 +1114,11 @@ export function graphExpand(
       inboundEdges,
       outboundEdges,
       endpoints: [],
-      soundness: {
-        backend: graph.precise ? 'compiler' : 'syntax',
-        buildComplete: graph.precise?.buildComplete ?? false,
+      soundness: soundnessOfFiles(
+        graph,
+        childSubsystems.flatMap((s) => filesOf(graph, s)),
         openSites,
-      },
+      ),
       ...(projected ? { projected } : {}),
       contextPackHints: {
         locs: concept.evidenceRefs,
@@ -1037,9 +1130,7 @@ export function graphExpand(
 
   const sub = graph.subsystemById.get(nodeId);
   if (sub) {
-    const allChildFiles = sub.filePaths
-      .map((p) => graph.fileByPath.get(p))
-      .filter((f): f is GraphFileNode => f !== undefined);
+    const allChildFiles = filesOf(graph, sub);
     const totalChildFiles = allChildFiles.length;
     const childFiles =
       totalChildFiles <= 64
@@ -1086,11 +1177,7 @@ export function graphExpand(
       inboundEdges,
       outboundEdges,
       endpoints,
-      soundness: {
-        backend: graph.precise ? 'compiler' : 'syntax',
-        buildComplete: graph.precise?.buildComplete ?? false,
-        openSites: sub.metrics.openSoundnessSites,
-      },
+      soundness: soundnessOfFiles(graph, allChildFiles, sub.metrics.openSoundnessSites),
       ...(projected ? { projected } : {}),
       contextPackHints: {
         locs: sub.evidenceRefs,
@@ -1115,11 +1202,7 @@ export function graphExpand(
       inboundEdges,
       outboundEdges,
       endpoints: file.endpoints,
-      soundness: {
-        backend: graph.precise ? 'compiler' : 'syntax',
-        buildComplete: graph.precise?.buildComplete ?? false,
-        openSites,
-      },
+      soundness: soundnessOfFiles(graph, [file], openSites),
       contextPackHints: {
         locs: [file.loc],
         symbolNames: file.declarations.slice(0, 8).map((d) => d.name),
@@ -1130,6 +1213,44 @@ export function graphExpand(
 
   return null;
 }
+
+const isConstructor = (d: Decl): boolean =>
+  d.member && ['constructor', '__init__', 'initialize'].includes(d.name);
+
+/**
+ * The calls that a declaration makes when it runs. A call whose result is kept in a constant belongs to
+ * that constant in the index. What stands in a function or class inside runs only when that is called.
+ */
+function callsMade<C extends { caller: number | null; targets: readonly number[] }>(
+  from: number,
+  calls: readonly C[],
+  about: (id: number) => { container: number | null; runsLater: boolean } | null,
+): Set<C> {
+  const running = new Set([from]);
+  const runs = (caller: number | null): boolean => {
+    for (let at = caller, up = 0; at !== null && up < 64; up++) {
+      if (running.has(at)) return true;
+      const d = about(at);
+      if (!d || d.runsLater) return false;
+      at = d.container;
+    }
+    return false;
+  };
+  const made = new Set<C>();
+  // A call that starts a function inside can stand below the calls that this function makes.
+  for (let before = -1; before < running.size; ) {
+    before = running.size;
+    for (const c of calls) {
+      if (made.has(c) || !runs(c.caller)) continue;
+      made.add(c);
+      for (const target of c.targets) running.add(target);
+    }
+  }
+  return made;
+}
+
+/** How many targets a branch names. The first one is the way that is shown. */
+const MAX_ALTERNATIVES = 6;
 
 /**
  * Deterministic multi-hop local + cross-service execution trace (`graph.trace`).
@@ -1147,12 +1268,29 @@ export function graphTrace(graph: UnderstandingGraph, query: GraphTraceQuery): G
   let usedCompiler = false;
 
   const precise = graph.precise;
+  /** Calls beside the way that is shown, and calls behind its last step. */
+  const besides = new Set<string>();
+  const holdsFunction = (path: string, name: string, line: number): boolean =>
+    graph.symbols.declsOfFile(path).some((d) => d.name === name && d.line === line && d.callable);
+  const behind = new Set<string>();
   const fileMaxLines = (p: string): number => Math.max(1, graph.fileByPath.get(p)?.lines ?? 1000);
+  const left = (targets: number): { notNamed?: number } =>
+    targets > MAX_ALTERNATIVES ? { notNamed: targets - MAX_ALTERNATIVES } : {};
 
   // Resolve starting symbol/location from query.
   let startPath: string | undefined = query.path;
   let startLine: number | undefined = query.line;
-  const startSymbol: string | undefined = query.symbol?.trim();
+  const asked = query.symbol?.trim();
+  // A name with its place starts there. The name then tells what else could have been meant.
+  const startSymbol = startPath && startLine !== undefined ? undefined : asked;
+  if (!startSymbol && !startPath && query.contractKey) {
+    const ends = graph.sourceLinks.endpoints.filter((ep) => ep.key === query.contractKey);
+    const start = ends.find((ep) => ep.role === 'provide') ?? ends[0];
+    startPath = start?.path;
+    startLine = start?.line;
+  }
+  if (startPath && startLine === undefined)
+    startLine = graph.fileByPath.get(startPath)?.declarations[0]?.loc.startLine ?? 1;
 
   if (!startSymbol && !startPath && query.nodeId) {
     const sub = graph.subsystemById.get(query.nodeId);
@@ -1168,11 +1306,14 @@ export function graphTrace(graph: UnderstandingGraph, query: GraphTraceQuery): G
 
   // 1. Compiler-backed tracing via PreciseIndex when available.
   if (precise) {
+    const outer = (d: PreciseDecl | null | undefined) => (d ? precise.outer(d.id) : undefined);
+    const named = startSymbol
+      ? precise.defs(startSymbol).filter((d) => !d.overload && outer(d)?.id === d.id)
+      : [];
     const startDecl = startSymbol
-      ? (precise.defs(startSymbol).find((d) => !d.overload && !isTestLikePath(d.path)) ??
-        precise.defs(startSymbol)[0])
+      ? (named.find((d) => !isTestLikePath(d.path)) ?? named[0])
       : startPath && startLine
-        ? (precise.declAt(startPath, startLine) ?? precise.declsInFile(startPath)[0])
+        ? outer(precise.declAt(startPath, startLine) ?? precise.declsInFile(startPath)[0])
         : undefined;
 
     if (startDecl) {
@@ -1183,9 +1324,19 @@ export function graphTrace(graph: UnderstandingGraph, query: GraphTraceQuery): G
       for (let step = 0; step < maxHops && current; step++) {
         visited.add(current.id);
         const { tier } = precise.callers(current.id);
-        if (!tier.complete) allComplete = false;
-        totalOpen += tier.open;
-        for (const r of tier.reasons) reasonSet.add(r);
+        const calls = precise.callsWithin(current.id);
+        const unknownCalls = calls.filter((c) => c.how === 'unresolved' || c.how === 'local');
+        // An interface or a type runs nothing. What it stands for is not told by the calls in it.
+        const runs = current.kind !== 'interface' && current.kind !== 'class';
+        const complete = tier.complete && unknownCalls.length === 0 && runs;
+        const openSites = tier.open + unknownCalls.length;
+        const reasons: TierReason[] = [...tier.reasons];
+        if (unknownCalls.length > 0 && !reasons.includes('unresolved-same-name'))
+          reasons.push('unresolved-same-name');
+        if (!runs) reasons.push('not-only-called');
+        if (!complete) allComplete = false;
+        totalOpen += openSites;
+        for (const r of reasons) reasonSet.add(r);
         const loc = makeLoc(
           graph.sourceId,
           graph.commit,
@@ -1201,15 +1352,26 @@ export function graphTrace(graph: UnderstandingGraph, query: GraphTraceQuery): G
           symbolName: current.name,
           loc,
           backend: 'compiler',
-          complete: tier.complete,
-          openSites: tier.open,
-          reasons: tier.reasons,
+          complete,
+          openSites,
+          reasons,
         });
 
-        // Follow compiler-resolved callees inside current declaration.
-        const callees = precise
-          .callees(current.id)
-          .flatMap((c) => c.targets.map((tid) => precise.decl(tid)))
+        // Follow compiler-resolved callees that the current declaration calls.
+        const made = callsMade(current.id, calls, (id) => {
+          const d = precise.decl(id);
+          if (!d) return null;
+          const runsLater =
+            d.kind === 'variable' || d.kind === 'property'
+              ? holdsFunction(d.path, d.name, d.line)
+              : d.kind !== 'constructor';
+          return { container: d.container, runsLater };
+        });
+        for (const c of calls)
+          if (!made.has(c) && current.kind !== 'class')
+            for (const tid of c.targets) besides.add(precise.outer(tid)?.name ?? c.name);
+        const callees = [...made]
+          .flatMap((c) => c.targets.map((tid) => precise.outer(tid)))
           .filter((d): d is NonNullable<typeof d> =>
             Boolean(d && !visited.has(d.id) && !isTestLikePath(d.path)),
           );
@@ -1218,13 +1380,15 @@ export function graphTrace(graph: UnderstandingGraph, query: GraphTraceQuery): G
           .implementations(current.id)
           .filter((d) => !visited.has(d.id) && !isTestLikePath(d.path));
 
-        const nextCandidates = [...callees, ...impls];
+        const nextCandidates = [
+          ...new Map([...callees, ...impls].map((d) => [d.id, d] as const)).values(),
+        ];
         if (nextCandidates.length > 1) {
           branches.push({
             atStep: step,
             label: `${current.name} branches to ${nextCandidates.length} targets`,
             loc,
-            alternatives: nextCandidates.slice(0, 6).map((d) => ({
+            alternatives: nextCandidates.slice(0, MAX_ALTERNATIVES).map((d) => ({
               label: `${d.kind} ${d.name}`,
               loc: makeLoc(
                 graph.sourceId,
@@ -1235,10 +1399,13 @@ export function graphTrace(graph: UnderstandingGraph, query: GraphTraceQuery): G
                 fileMaxLines(d.path),
               ),
             })),
+            ...left(nextCandidates.length),
           });
         }
         const next = nextCandidates[0];
         if (!next) break;
+        for (const d of nextCandidates.slice(1)) besides.add(d.name);
+        if (step + 1 >= maxHops) behind.add(next.name);
         current = next;
       }
     }
@@ -1247,12 +1414,21 @@ export function graphTrace(graph: UnderstandingGraph, query: GraphTraceQuery): G
   // 2. Fallback or non-TS tracing via SymbolIndex (explicitly `backend: 'syntax', complete: false`).
   if (hops.length === 0) {
     allComplete = false;
-    const startDecl = startSymbol
+    /** On its first line, the innermost declaration of a function is its parameter. */
+    const outerAt = (path: string, line: number): Decl | null => {
+      let d = graph.symbols.declAt(path, line);
+      while (d?.local && d.container !== null) d = graph.symbols.decls[d.container] ?? null;
+      return d;
+    };
+    const startDecl: Decl | null | undefined = startSymbol
       ? (graph.symbols.defs(startSymbol).find((d) => !d.local && !graph.symbols.isTestDecl(d)) ??
         graph.symbols.defs(startSymbol)[0])
       : startPath && startLine
-        ? (graph.symbols.declAt(startPath, startLine) ??
-          graph.symbols.decls.find((d) => graph.symbols.pathOf(d) === startPath && !d.local))
+        ? (outerAt(startPath, startLine) ??
+          graph.symbols.decls.find(
+            (d) =>
+              graph.symbols.pathOf(d) === startPath && !d.local && !graph.symbols.isOutdated(d),
+          ))
         : undefined;
 
     if (startDecl) {
@@ -1281,28 +1457,41 @@ export function graphTrace(graph: UnderstandingGraph, query: GraphTraceQuery): G
           reasons: ['build-partial'],
         });
 
-        const sites = graph.symbols.sitesIn(curPath, current.line, current.endLine);
-        const targets: Array<{ decl: Decl; hopKind: 'call' | 'implementation' }> = [];
+        const sites = graph.symbols
+          .sitesIn(curPath, current.line, current.endLine)
+          .map((s) => ({ caller: s.caller, targets: s.target === null ? [] : [s.target] }));
+        const made = callsMade(current.id, sites, (id) => {
+          const d = graph.symbols.decls[id];
+          const isClass = d?.kind === 'class' || d?.kind === 'interface';
+          return d
+            ? { container: d.container, runsLater: isClass || (d.callable && !isConstructor(d)) }
+            : null;
+        });
+        const calledAt: Array<{ decl: Decl; hopKind: 'call' | 'implementation' }> = [];
         for (const s of sites) {
-          if (s.target === null || visited.has(s.target)) continue;
-          const target = graph.symbols.decls[s.target];
-          if (target && !graph.symbols.isTestDecl(target))
-            targets.push({ decl: target, hopKind: 'call' });
+          const target = graph.symbols.decls[s.targets[0] ?? -1];
+          if (!target || visited.has(target.id) || graph.symbols.isTestDecl(target)) continue;
+          if (made.has(s)) calledAt.push({ decl: target, hopKind: 'call' });
+          else if (current.kind !== 'class') besides.add(target.name);
         }
         // Follow polyglot Rust trait / Python Protocol/ABC / Go interface concrete implementations.
         for (const impl of graph.polyglot.implementationsByInterfaceId.get(current.id) ?? []) {
           if (visited.has(impl.declId)) continue;
           const implDecl = graph.symbols.decls[impl.declId];
           if (implDecl && !graph.symbols.isTestDecl(implDecl)) {
-            targets.push({ decl: implDecl, hopKind: 'implementation' });
+            calledAt.push({ decl: implDecl, hopKind: 'implementation' });
           }
         }
+        // The same function is often called from several lines.
+        const targets = calledAt.filter(
+          (t, i) => calledAt.findIndex((other) => other.decl.id === t.decl.id) === i,
+        );
         if (targets.length > 1) {
           branches.push({
             atStep: step,
             label: `${current.qualified} branches to ${targets.length} resolved targets`,
             loc,
-            alternatives: targets.slice(0, 6).map((t) => ({
+            alternatives: targets.slice(0, MAX_ALTERNATIVES).map((t) => ({
               label: `${t.decl.kind} ${t.decl.qualified}`,
               loc: makeLoc(
                 graph.sourceId,
@@ -1313,10 +1502,14 @@ export function graphTrace(graph: UnderstandingGraph, query: GraphTraceQuery): G
                 fileMaxLines(graph.symbols.pathOf(t.decl)),
               ),
             })),
+            ...left(targets.length),
           });
         }
         const picked = targets[0];
         if (!picked) break;
+        for (const t of targets.slice(1))
+          if (t.decl.id !== picked.decl.id) besides.add(t.decl.name);
+        if (step + 1 >= maxHops) behind.add(picked.decl.name);
         if (picked.hopKind === 'implementation' && step + 1 < maxHops) {
           visited.add(picked.decl.id);
           const implPath = graph.symbols.pathOf(picked.decl);
@@ -1424,15 +1617,43 @@ export function graphTrace(graph: UnderstandingGraph, query: GraphTraceQuery): G
   }
 
   const entry = hops[0] ? { label: hops[0].label, loc: hops[0].loc } : null;
+  for (const hop of hops) besides.delete(hop.symbolName);
+  const notes: string[] = [];
+  if (behind.size > 0)
+    notes.push(`Salidium followed ${maxHops} steps and stopped before ${firstNames([...behind])}.`);
+  if (besides.size > 0)
+    notes.push(
+      `This is one way through the code. The calls to ${firstNames([...besides])} beside it are not followed.`,
+    );
+  if (notes.length > 0) {
+    allComplete = false;
+    reasonSet.add('cut');
+  }
+  // No cut: all of what was asked for is here, only it may not be the one that was meant.
+  const start = hops[0]?.loc;
+  const others = asked
+    ? graph.symbols
+        .defs(asked)
+        .filter((d) => !d.local && !graph.symbols.isTestDecl(d))
+        .map((d) => ({ path: graph.symbols.pathOf(d), line: d.line }))
+        .filter((at) => !query.path || at.path === query.path)
+        .filter((at) => at.path !== start?.path || at.line !== start.startLine)
+        .map((at) => `${at.path}:${at.line}`)
+    : [];
+  if (start && others.length > 0)
+    notes.unshift(
+      `${asked} is declared in ${others.length + 1} places. This starts from ${start.path}:${start.startLine}, not from ${firstNames(others)}. Name the file, and the line if need be, to start from another one.`,
+    );
   return {
     sourceId: graph.sourceId,
     commit: graph.commit,
     entry,
     hops,
     branches,
+    notes,
     soundness: {
       backend: usedCompiler ? 'compiler' : 'syntax',
-      complete: usedCompiler && allComplete && totalOpen === 0,
+      complete: usedCompiler && !graph.symbols.stats.partial && allComplete && totalOpen === 0,
       buildComplete: precise?.buildComplete ?? false,
       openSites: totalOpen,
       reasons: [...reasonSet],
@@ -1475,4 +1696,70 @@ export function graphImpact(
     ...(query.maxHops !== undefined ? { maxHops: query.maxHops } : {}),
     ...(query.maxPaths !== undefined ? { maxPaths: query.maxPaths } : {}),
   });
+}
+
+/** At most five names that a person may have meant, the closest first. */
+function closeNames(wanted: string, names: Iterable<string>): string[] {
+  const want = wanted.toLowerCase();
+  const allowed = Math.max(1, Math.floor(want.length / 3));
+  const found = new Map<string, number>();
+  for (const name of names) {
+    if (found.has(name)) continue;
+    const have = name.toLowerCase();
+    const [short, long] = want.length < have.length ? [want, have] : [have, want];
+    if (short.length >= 3 && short.length * 2 >= long.length && long.includes(short)) {
+      found.set(name, Math.abs(have.length - want.length) / 100);
+      continue;
+    }
+    if (Math.abs(have.length - want.length) > allowed) continue;
+    let row = Array.from({ length: have.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= want.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= have.length; j++)
+        next.push(
+          Math.min(
+            (row[j] as number) + 1,
+            (next[j - 1] as number) + 1,
+            (row[j - 1] as number) + (want[i - 1] === have[j - 1] ? 0 : 1),
+          ),
+        );
+      row = next;
+    }
+    const distance = row[have.length] as number;
+    if (distance <= allowed) found.set(name, distance);
+  }
+  return [...found]
+    .sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]))
+    .slice(0, 5)
+    .map(([name]) => name);
+}
+
+/** Why a trace or an impact list has no start, and what may have been meant. */
+export function noStartText(
+  graph: UnderstandingGraph,
+  query: Partial<Record<'symbol' | 'path' | 'contractKey', string | undefined>>,
+): string {
+  const did = (close: string[]): string =>
+    close.length > 0 ? ` Close to it: ${close.join(', ')}.` : '';
+  const { symbol, path, contractKey } = query;
+  if (symbol) {
+    const known = graph.symbols.defs(symbol).filter((d) => !d.local);
+    if (known.length > 0)
+      return `${symbol} is only in files that are left out here, such as tests (${graph.symbols.pathOf(known[0] as Decl)}).`;
+    const names = graph.symbols.decls
+      .filter((d) => !d.local && !graph.symbols.isOutdated(d))
+      .map((d) => (symbol.includes('.') ? d.qualified : d.name));
+    return `Salidium knows no ${symbol} in this repository.${did(closeNames(symbol, names))}`;
+  }
+  if (path) {
+    const files = graph.snapshot.manifest.files.map((f) => f.path);
+    if (files.includes(path)) return `${path} is left out here, as tests are.`;
+    const dropped = graph.snapshot.manifest.dropped.find((d) => d.path === path);
+    if (dropped) return `Salidium did not read ${path} (${dropped.reason.replaceAll('-', ' ')}).`;
+    const base = path.split('/').pop() ?? path;
+    const same = files.filter((f) => f === base || f.endsWith(`/${base}`)).slice(0, 5);
+    return `Salidium knows no file ${path} in this repository.${did(same.length > 0 ? same : closeNames(path, files))}`;
+  }
+  const keys = graph.sourceLinks.endpoints.map((ep) => ep.key);
+  return `Salidium knows no contract ${contractKey ?? ''} in this repository.${did(closeNames(contractKey ?? '', keys))}`;
 }

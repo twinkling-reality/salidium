@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -6,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -16,6 +18,15 @@ import { afterEach, describe, expect, it } from 'vitest';
 import * as installer from './mcpInstall.ts';
 
 const { installMcpClientConfigs, runMcpInstallCommand } = installer;
+
+/** What is registered when there is no `salidium` command, for version 9.8.7. */
+const withNpx =
+  process.platform === 'win32'
+    ? { command: 'npx', args: ['-y', 'salidium@9.8.7', 'mcp'] }
+    : {
+        command: '/bin/sh',
+        args: ['-c', 'export SALIDIUM_STARTED_IN="$PWD"; cd / && exec npx -y salidium@9.8.7 mcp'],
+      };
 
 const homes: string[] = [];
 
@@ -199,6 +210,23 @@ describe('mcp install and the files it changes', () => {
 
 describe('the command mcp install registers', () => {
   const version = '9.8.7';
+  // An agent starts it in the folder of a project, where npx takes a package of the same name and
+  // version, the node beside it and the registry to ask from.
+  it.skipIf(process.platform === 'win32')('starts npx outside the project', () => {
+    const home = makeHome({
+      'project/file': '',
+      'bin/npx': '#!/bin/sh\necho "$PWD|$SALIDIUM_STARTED_IN|$*"\n',
+    });
+    chmodSync(join(home, 'bin/npx'), 0o755);
+    const { command, args } = installer.salidiumLauncher({ PATH: '' }, version);
+    const project = realpathSync(join(home, 'project'));
+    const said = execFileSync(command, [...args], {
+      cwd: project,
+      encoding: 'utf8',
+      env: { PATH: `${join(home, 'bin')}:/usr/bin:/bin` },
+    });
+    expect(said).toBe(`/|${project}|-y salidium@9.8.7 mcp\n`);
+  });
 
   it('is salidium where it is installed, and npx with this version where it is not', () => {
     const home = makeHome({
@@ -214,14 +242,11 @@ describe('the command mcp install registers', () => {
       args: ['mcp'],
     });
     for (const PATH of [npxCache, `${npxCache}/`, '', join(home, 'missing')])
-      expect(salidiumLauncher({ PATH }, version)).toEqual({
-        command: 'npx',
-        args: ['-y', 'salidium@9.8.7', 'mcp'],
-      });
+      expect(salidiumLauncher({ PATH }, version)).toEqual(withNpx);
   });
 
   it('replaces a name npx users do not have, and leaves a path that was chosen', () => {
-    const npx = { command: 'npx', args: ['-y', 'salidium@9.8.7', 'mcp'] };
+    const old = { command: 'npx', args: ['-y', 'salidium@9.8.7', 'mcp'] };
     const entry = (command: string, args = ['mcp']) => {
       const home = makeHome({
         '.cursor/mcp.json': JSON.stringify({ mcpServers: { salidium: { command, args } } }),
@@ -230,7 +255,7 @@ describe('the command mcp install registers', () => {
       const { entries } = installMcpClientConfigs({
         baseDir: home,
         targets: ['cursor', 'codex'],
-        launcher: npx,
+        launcher: withNpx,
       });
       const { command: now, args: nowArgs } = JSON.parse(
         readFileSync(join(home, '.cursor/mcp.json'), 'utf8'),
@@ -238,13 +263,15 @@ describe('the command mcp install registers', () => {
       expect(readFileSync(join(home, TOML), 'utf8')).toContain(`command = "${now}"`);
       return { statuses: entries.map((e) => e.status), now: [now, ...nowArgs].join(' ') };
     };
-    expect(entry('salidium').now).toBe('npx -y salidium@9.8.7 mcp');
-    expect(entry('npx', ['-y', 'salidium@1.0.0', 'mcp']).now).toBe('npx -y salidium@9.8.7 mcp');
+    const now = [withNpx.command, ...withNpx.args].join(' ');
+    expect(entry('salidium').now).toBe(now);
+    expect(entry(old.command, old.args).now).toBe(now);
+    expect(entry('npx', ['-y', 'salidium@1.0.0', 'mcp']).now).toBe(now);
     expect(entry('/opt/homebrew/bin/salidium')).toEqual({
       statuses: ['unchanged', 'unchanged'],
       now: '/opt/homebrew/bin/salidium mcp',
     });
-    expect(entry(npx.command, npx.args).statuses).toEqual(['unchanged', 'unchanged']);
+    expect(entry(withNpx.command, withNpx.args).statuses).toEqual(['unchanged', 'unchanged']);
   });
 });
 
@@ -377,10 +404,20 @@ describe('mcp uninstall', () => {
     [['mcp'], 'C:\\npm\\salidium.cmd'],
     [['-y', 'salidium@0.8.3', 'mcp'], 'npx'],
     [['salidium', 'mcp'], 'npx'],
+    [
+      ['-c', 'export SALIDIUM_STARTED_IN="$PWD"; cd / && exec npx -y salidium@9.8.7 mcp'],
+      '/bin/sh',
+    ],
   ])('takes out %j of %s, with what a person added to it', (args, command) => {
     const home = makeHome({ '.cursor/mcp.json': json({ command, args, env: { A: '1' } }) });
     expect(run(['uninstall', `--config-dir=${home}`]).out).toContain('cursor: removed');
     expect(readFileSync(join(home, '.cursor/mcp.json'), 'utf8')).not.toContain('salidium');
+  });
+
+  it('leaves another command of the shell, which is not its own', () => {
+    const args = ['-c', 'npx -y salidium@9.8.7 mcp; echo mine'];
+    const home = makeHome({ '.cursor/mcp.json': json({ command: '/bin/sh', args }) });
+    expect(run(['uninstall', `--config-dir=${home}`]).out).toContain('cursor: kept');
   });
 
   it('takes out a command that was chosen when it is named again', () => {
@@ -447,16 +484,10 @@ describe('mcp uninstall', () => {
   it('ignores directories and non-executable files in salidiumLauncher', () => {
     const dirBin = makeHome();
     mkdirSync(join(dirBin, 'salidium'), { recursive: true });
-    expect(installer.salidiumLauncher({ PATH: dirBin }, '9.8.7')).toEqual({
-      command: 'npx',
-      args: ['-y', 'salidium@9.8.7', 'mcp'],
-    });
+    expect(installer.salidiumLauncher({ PATH: dirBin }, '9.8.7')).toEqual(withNpx);
 
     const nonExecBin = makeHome({ salidium: '#!/bin/sh\n' });
     chmodSync(join(nonExecBin, 'salidium'), 0o644);
-    expect(installer.salidiumLauncher({ PATH: nonExecBin }, '9.8.7')).toEqual({
-      command: 'npx',
-      args: ['-y', 'salidium@9.8.7', 'mcp'],
-    });
+    expect(installer.salidiumLauncher({ PATH: nonExecBin }, '9.8.7')).toEqual(withNpx);
   });
 });

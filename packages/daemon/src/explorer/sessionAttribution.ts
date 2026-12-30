@@ -29,7 +29,6 @@ import {
   type ArchitectureDriftStore,
   analyzeChangeReview,
   type ChangeReviewReport,
-  loadRepoInvariants,
   type OpenSnapshot,
   type PreciseIndex,
   type SourceLinks,
@@ -401,7 +400,6 @@ export function computeAndRecordSessionAttribution(input: {
       afterLinks: repo.sourceLinks,
       basePrecise: repo.basePrecise,
       afterPrecise: repo.afterPrecise,
-      invariants: loadRepoInvariants(repo.activeSnapshot),
     });
 
   // Determine the effective changed files attributed to this session:
@@ -621,7 +619,6 @@ export function syncRepoSessionAttributions(input: {
             afterLinks: repo.sourceLinks,
             basePrecise: repo.basePrecise,
             afterPrecise: repo.afterPrecise,
-            invariants: loadRepoInvariants(repo.activeSnapshot),
           });
         for (const s of matching) {
           computeAndRecordSessionAttribution({

@@ -313,15 +313,21 @@ it('takes at most two and a half times as long for twice as many lines and steps
     lines: LINES.flatMap((line) => Array.from({ length: count }, (_, i) => `${line}${i}`)),
     tree: readShell('rm a.ts$i; cd a; ls *.a1; '.repeat(count)),
   });
-  const [short, twice] = [inputs(300), inputs(600)];
+  const [short, twice] = [inputs(3000), inputs(6000)];
+  /** The least processor time of several runs: other work on the machine only ever adds to it. */
   const timeFor = ({ lines, tree }: typeof short) => {
-    const from = process.cpuUsage();
-    blame(tree, complaintsIn(lines).slice(0, 100));
-    const { user, system } = process.cpuUsage(from);
-    return user + system;
+    const times = Array.from({ length: 10 }, () => {
+      const from = process.cpuUsage();
+      blame(tree, complaintsIn(lines).slice(0, 100));
+      const { user, system } = process.cpuUsage(from);
+      return user + system;
+    });
+    return Math.min(...times);
   };
   timeFor(short);
-  // The middle of several pairs, because whatever else the computer does slows both of a pair.
-  const pairs = Array.from({ length: 15 }, () => timeFor(twice) / timeFor(short));
-  expect(pairs.sort((a, b) => a - b)[7]).toBeLessThan(2.5);
+  // A time that grows with the square is four times as long, however often it is measured.
+  const ratios: number[] = [];
+  while (ratios.length < 3 && !((ratios.at(-1) ?? 9) < 2.5))
+    ratios.push(timeFor(twice) / timeFor(short));
+  expect(Math.min(...ratios)).toBeLessThan(2.5);
 });

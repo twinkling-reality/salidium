@@ -7,7 +7,7 @@
  * - Open architectural dot-grid spatial canvas showing real internal folder/file structure inside each module.
  */
 import type { Loc } from '@salidium/views';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import '../../styles/explorer.css';
 import {
   type ChangeReviewDto,
@@ -17,6 +17,7 @@ import {
   ExplorerClient,
   type ExplorerRepoSummary,
   type ExplorerSearchHitDto,
+  findingsToLookAt,
   type GraphExpandDto,
   type GraphOverviewDto,
   type GraphTraceDto,
@@ -53,8 +54,11 @@ import type { ExplorerMapLens, HighlightedSessionOverlay } from './LayeredArchit
 import { buildModuleNeighbors, ModuleInspectorPane } from './ModuleInspectorPane.tsx';
 import { buildModuleCopyMap, buildSheetHeadline, isToolingSubsystem } from './moduleCopy.ts';
 import { UnderstandPanel } from './UnderstandPanel.tsx';
+import { SharedClientNote, shortZone, useZoneChoice, zoneText } from './zoneChoice.tsx';
 
 export type ExplorerTabId = 'overview' | 'changes';
+
+const PACK_NOT_READ_AGAIN = 'The code may have changed since, and could not be read again.';
 
 const DRAWER_LABELS: Record<ExplorerDrawerTab, string> = {
   edits: 'Local edits',
@@ -170,9 +174,12 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
   const [repoMenuOpen, setRepoMenuOpen] = useState<boolean>(false);
   const [showRegister, setShowRegister] = useState<boolean>(false);
   const [regPath, setRegPath] = useState<string>('');
-  const [regTrustZone, setRegTrustZone] = useState<string>('personal');
+  const regZone = useZoneChoice(regPath, 'field');
   const [regNdaLock, setRegNdaLock] = useState<boolean>(false);
   const [registering, setRegistering] = useState<boolean>(false);
+  const [zoneNote, setZoneNote] = useState<string | null>(null);
+  /** What the person was asked about, because it opens a repository. The same input again means yes. */
+  const askedAbout = useRef('');
   const repoTriggerRef = useRef<HTMLButtonElement>(null);
   const closeRepoMenu = useCallback(() => {
     setRepoMenuOpen(false);
@@ -215,7 +222,13 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
     symbolNames?: string[];
     query?: string;
     shown: Loc[];
-  }>({ shown: [] });
+    /** What was on show before the present part, for reading that part again. */
+    before: Loc[];
+  }>({ shown: [], before: [] });
+  const [packChanged, setPackChanged] = useState<string | null>(null);
+  /** Counts what was asked for, so that a late answer does not take the place of a newer one. */
+  const packAskRef = useRef(0);
+  const packSeenRef = useRef(0);
 
   const updatePrefs = useCallback((patch: Partial<ExplorerPreferences>) => {
     setPrefs((prev) => {
@@ -301,9 +314,13 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
     };
   }, [client, selectedRepoId, activeLens, attachedRepoIds, refreshNonce]);
 
-  // Reset selection, trace, lens, and pulse baseline when switching repositories
+  // Reset what was read, selection, trace, lens, and pulse baseline when switching repositories. The
+  // new one may take long to open, or not open at all, and what is shown then stands under its name.
   useEffect(() => {
     void selectedRepoId;
+    setOverview(null);
+    setChangeReview(null);
+    setError(null);
     setSelectedNodeId(null);
     setExpandedNode(null);
     setSelectedFolderPrefix(null);
@@ -648,7 +665,11 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
       },
       onWorkingTreeChanged: (payload) => {
         setRepos((prev) =>
-          prev.map((r) => (r.repoId === payload.repoId ? { ...r, dirty: payload.dirty } : r)),
+          prev.map((r) =>
+            r.repoId === payload.repoId
+              ? { ...r, dirty: payload.dirty, commit: payload.commit ?? r.commit }
+              : r,
+          ),
         );
         setRefreshNonce((n) => n + 1);
       },
@@ -663,11 +684,28 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
                   compilerBuildComplete: payload.buildComplete,
                   compilerOpenSites: payload.openSites,
                   checkpointHit: payload.checkpointHit,
+                  preciseNotes: payload.notes ?? [],
                 }
               : r,
           ),
         );
         setRefreshNonce((n) => n + 1);
+      },
+      onPreciseStatus: (payload) => {
+        setRepos((prev) =>
+          prev.map((r) =>
+            r.repoId === payload.repoId
+              ? {
+                  ...r,
+                  preciseStatus: payload.preciseStatus,
+                  preciseNotes: payload.notes,
+                  compilerBacked: false,
+                  compilerBuildComplete: null,
+                  compilerOpenSites: null,
+                }
+              : r,
+          ),
+        );
       },
     });
     return stop;
@@ -680,6 +718,7 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
     return repos.filter(
       (r) =>
         r.repoId !== activeRepo.repoId &&
+        !r.ndaLock &&
         (r.trustZone === activeRepo.trustZone || r.trustZone === 'oss-reference'),
     );
   }, [repos, activeRepo]);
@@ -702,20 +741,33 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
     async (input: RegisterRepoInput): Promise<boolean> => {
       if (!input.path.trim()) return false;
       setRegistering(true);
+      const asked = JSON.stringify(input);
+      // Closing the form takes the question away, and with it the yes.
+      const confirmed =
+        askedAbout.current === asked && useExplorerNavStore.getState().registerError !== null;
+      askedAbout.current = '';
       setError(null);
       setNavRegisterError(null);
+      setZoneNote(null);
       try {
         const res = await client.registerRepo({
           path: input.path.trim(),
           ...(input.label ? { label: input.label } : {}),
-          trustZone: input.trustZone,
+          ...(input.trustZone ? { trustZone: input.trustZone } : {}),
+          ...(input.client !== undefined ? { client: input.client } : {}),
           ndaLock: input.ndaLock,
+          ...(confirmed ? { widen: true } : {}),
         });
+        setZoneNote(res.notes?.join(' ') ?? null);
         await loadRepos();
         selectRepoById(res.repo.repoId);
         return true;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Failed to add repository.';
+        let msg = err instanceof Error ? err.message : 'Failed to add repository.';
+        if (err instanceof ExplorerApiError && err.status === 409) {
+          askedAbout.current = asked;
+          msg += ' If you want that, press the button again.';
+        }
         if (err instanceof ExplorerApiError && err.code === 'explorer-unavailable') {
           setExplorerUnavailable(true);
         } else {
@@ -730,26 +782,32 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
     [client, loadRepos, selectRepoById, setNavRegisterError],
   );
 
+  const zoneOf = useCallback((path: string) => client.zoneOf(path), [client]);
+
   const handleRegister = async () => {
     const ok = await handleRegisterInput({
       path: regPath,
-      trustZone: regTrustZone as RegisterRepoInput['trustZone'],
+      ...regZone.chosen,
       ndaLock: regNdaLock,
     });
     if (ok) {
       setShowRegister(false);
       setRepoMenuOpen(false);
       setRegPath('');
+      regZone.reset();
+      setRegNdaLock(false);
     }
   };
 
   const handleOpenPack = useCallback(
     async (opts: { title: string; locs?: Loc[]; symbolNames?: string[]; query?: string }) => {
       if (!selectedRepoId) return;
+      const ask = ++packAskRef.current;
       setPackOpen(true);
       setPackTitle(opts.title);
       setPackLoading(true);
       setPackCopied(false);
+      setPackChanged(null);
       try {
         const res = await client.contextPack({
           repoId: selectedRepoId,
@@ -758,17 +816,20 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
           ...(opts.query ? { query: opts.query } : {}),
           budgetTokens: 2_000,
         });
+        if (ask !== packAskRef.current) return;
         setPackData(res.pack);
         setPackQueryState({
           locs: opts.locs,
           symbolNames: opts.symbolNames,
           query: opts.query,
           shown: res.pack.locs,
+          before: [],
         });
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load code slice.');
+        if (ask === packAskRef.current)
+          setError(err instanceof Error ? err.message : 'Failed to load code slice.');
       } finally {
-        setPackLoading(false);
+        if (ask === packAskRef.current) setPackLoading(false);
       }
     },
     [client, selectedRepoId],
@@ -776,6 +837,7 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
 
   const handlePackMore = async () => {
     if (!selectedRepoId) return;
+    const ask = ++packAskRef.current;
     setPackLoading(true);
     try {
       const res = await client.contextPack({
@@ -786,17 +848,58 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
         alreadyShown: packQueryState.shown,
         budgetTokens: 2_000,
       });
+      if (ask !== packAskRef.current) return;
       setPackData(res.pack);
+      setPackChanged(null);
       setPackQueryState((prev) => ({
         ...prev,
         shown: [...prev.shown, ...res.pack.locs],
+        before: prev.shown,
       }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load more lines.');
+      if (ask === packAskRef.current)
+        setError(err instanceof Error ? err.message : 'Failed to load more lines.');
     } finally {
-      setPackLoading(false);
+      if (ask === packAskRef.current) setPackLoading(false);
     }
   };
+
+  // The map beside it follows an edit, so an open slice does too.
+  const readPackAgain = useEffectEvent(async () => {
+    if (!packOpen || !packData || !selectedRepoId) return;
+    const ask = ++packAskRef.current;
+    const { locs, symbolNames, query, before } = packQueryState;
+    try {
+      const { pack } = await client.contextPack({
+        repoId: selectedRepoId,
+        ...(locs ? { locs } : {}),
+        ...(symbolNames ? { symbolNames } : {}),
+        ...(query ? { query } : {}),
+        ...(before.length > 0 ? { alreadyShown: before } : {}),
+        budgetTokens: 2_000,
+      });
+      if (ask !== packAskRef.current) return;
+      if (pack.text === packData.text) {
+        setPackChanged((said) => (said === PACK_NOT_READ_AGAIN ? null : said));
+        return;
+      }
+      setPackData(pack);
+      setPackQueryState((prev) => ({ ...prev, shown: [...before, ...pack.locs] }));
+      setPackChanged(
+        pack.text
+          ? 'The code changed, so this was read again.'
+          : 'The code changed, and these lines are gone.',
+      );
+    } catch {
+      if (ask === packAskRef.current) setPackChanged(PACK_NOT_READ_AGAIN);
+    }
+  });
+  useEffect(() => {
+    // An edit during a question is looked at after its answer, which can be from before it.
+    if (packLoading || packSeenRef.current === refreshNonce) return;
+    packSeenRef.current = refreshNonce;
+    void readPackAgain();
+  }, [refreshNonce, packLoading]);
 
   const handleCopyPack = async () => {
     if (!packData?.text) return;
@@ -863,10 +966,10 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
   }, [activeRepo, sessionOrder, sessionsMap]);
 
   const changedFilesCount = changeReview?.summary?.changedFiles ?? 0;
+  const notReadCount = changeReview?.notRead?.length ?? 0;
   const affectedSubsCount = changeReview?.summary?.affectedSubsystems ?? 0;
   const violationsCount = changeReview?.summary?.invariantViolationsCount ?? 0;
-  const healthFindingsCount =
-    (diagnostics?.summary?.totalFindings ?? 0) + (changeReview?.dataflowFindings?.length ?? 0);
+  const healthFindingsCount = diagnostics?.summary ? findingsToLookAt(diagnostics) : 0;
 
   const selectedSub = useMemo(() => {
     if (!overview || !selectedNodeId) return null;
@@ -924,9 +1027,10 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
       onSelectRepo: selectRepoById,
       onOpenDrawer: openDrawer,
       onRegisterRepo: handleRegisterInput,
+      onZoneOf: zoneOf,
     });
     return () => unbindNavHandlers();
-  }, [bindNavHandlers, unbindNavHandlers, selectRepoById, openDrawer, handleRegisterInput]);
+  }, [bindNavHandlers, unbindNavHandlers, selectRepoById, openDrawer, handleRegisterInput, zoneOf]);
 
   const compilerStatusText = !activeRepo
     ? ''
@@ -936,7 +1040,7 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
         ? `Compiler complete (open: ${activeRepo.compilerOpenSites ?? 0})`
         : activeRepo.compilerBacked
           ? `Compiler partial (open: ${activeRepo.compilerOpenSites ?? 0})`
-          : 'Syntax index';
+          : 'Name-based index';
 
   return (
     <div className="explorer-shell" data-testid="explorer-page">
@@ -1007,7 +1111,10 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
                   <button
                     type="button"
                     className="ex-link-btn"
-                    onClick={() => setShowRegister((v) => !v)}
+                    onClick={() => {
+                      setShowRegister((v) => !v);
+                      setNavRegisterError(null);
+                    }}
                     data-testid="explorer-toggle-register"
                   >
                     {showRegister ? 'Cancel' : '+ Add local'}
@@ -1025,16 +1132,7 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
                       data-testid="explorer-register-path"
                     />
                     <div className="ex-register-row">
-                      <select
-                        className="field"
-                        value={regTrustZone}
-                        onChange={(e) => setRegTrustZone(e.target.value)}
-                        aria-label="TrustZone"
-                      >
-                        <option value="personal">personal</option>
-                        <option value="oss-reference">oss-reference</option>
-                        <option value="client:default">client:default</option>
-                      </select>
+                      {regZone.select}
                       <label className="ex-check-inline">
                         <input
                           type="checkbox"
@@ -1044,6 +1142,7 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
                         NDA lock
                       </label>
                     </div>
+                    {regZone.clientName}
                     <button
                       type="button"
                       className="btn ex-btn-primary"
@@ -1056,6 +1155,7 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
                   </div>
                 )}
 
+                <SharedClientNote repos={repos} />
                 <div className="ex-repo-list">
                   {repos.map((r) => (
                     <button
@@ -1069,7 +1169,9 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
                         {r.ndaLock && <span className="ex-nda-dot" aria-hidden="true" />}
                         {r.displayName}
                       </span>
-                      <span className="ex-quiet mono">{r.trustZone}</span>
+                      <span className="ex-quiet mono" title={zoneText(r)}>
+                        {shortZone(r)}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -1085,27 +1187,36 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
                   </div>
                   <div className="ex-repo-meta-row">
                     <span className="ex-quiet">TrustZone</span>
-                    <span className="mono">
-                      {activeRepo.trustZone}
-                      {activeRepo.ndaLock ? ' · NDA locked' : ''}
-                    </span>
+                    <span className="mono">{zoneText(activeRepo)}</span>
                   </div>
                   <div className="ex-repo-meta-row">
                     <span className="ex-quiet">Index</span>
                     <span className="mono">{compilerStatusText}</span>
                   </div>
-                  {!activeRepo.compilerBacked && activeRepo.preciseStatus !== 'building' && (
-                    <button
-                      type="button"
-                      className="btn ex-btn-secondary"
-                      style={{ marginTop: 6, width: '100%' }}
-                      disabled={upgradingPrecise}
-                      onClick={() => void handleUpgradePrecise()}
-                      data-testid="explorer-upgrade-precise-btn"
-                    >
-                      {upgradingPrecise ? 'Indexing...' : 'Run compiler index'}
-                    </button>
-                  )}
+                  {activeRepo.preciseStatus !== 'building' &&
+                    activeRepo.preciseNotes?.map((note) => (
+                      <p key={note} className="ex-quiet" data-testid="explorer-index-note">
+                        {note}
+                      </p>
+                    ))}
+                  {!activeRepo.compilerBacked &&
+                    activeRepo.preciseStatus !== 'building' &&
+                    activeRepo.preciseStatus !== 'unavailable' && (
+                      <button
+                        type="button"
+                        className="btn ex-btn-secondary"
+                        style={{ marginTop: 6, width: '100%' }}
+                        disabled={upgradingPrecise}
+                        onClick={() => void handleUpgradePrecise()}
+                        data-testid="explorer-upgrade-precise-btn"
+                      >
+                        {upgradingPrecise
+                          ? 'Indexing...'
+                          : activeRepo.preciseStatus === 'failed'
+                            ? 'Try the index again'
+                            : 'Run compiler index'}
+                      </button>
+                    )}
                 </div>
               )}
 
@@ -1318,6 +1429,16 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
         }`}
       >
         <div className="ex-doc-scroll">
+          {zoneNote && (
+            <div className="ex-doc-column">
+              <div className="ex-alert" role="status">
+                <span>{zoneNote}</span>
+                <button type="button" className="ex-alert-action" onClick={() => setZoneNote(null)}>
+                  Close
+                </button>
+              </div>
+            </div>
+          )}
           {error && (
             <div className="ex-doc-column">
               <div className="ex-alert" role="alert">
@@ -1443,8 +1564,8 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
                     </>
                   ) : mapLens === 'health' ? (
                     <>
-                      {healthFindingsCount > 0
-                        ? `Highlighting ${healthFindingsCount} structural ${healthFindingsCount === 1 ? 'finding' : 'findings'} on the map.`
+                      {diagnostics
+                        ? `${healthFindingsCount} ${healthFindingsCount === 1 ? 'finding' : 'findings'} to look at.`
                         : 'Checking structural findings on the map.'}{' '}
                       Click a flagged module to inspect,{' '}
                       <span className="ex-inline-unit">
@@ -1635,6 +1756,19 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
                     </>
                   )}
                 </p>
+                {notReadCount > 0 && (
+                  <p className="ex-cue-line" data-testid="explorer-not-read">
+                    {notReadCount} {notReadCount === 1 ? 'file was' : 'files were'} not read to the
+                    end, so the map can miss something.{' '}
+                    <button
+                      type="button"
+                      className="ex-loc-link"
+                      onClick={() => openDrawer('edits')}
+                    >
+                      Show which
+                    </button>
+                  </p>
+                )}
               </header>
 
               <UnderstandPanel
@@ -1694,6 +1828,7 @@ export function ExplorerPage({ token, sidebarOpen = false, onToggleSidebar }: Ex
             onClose={() => setPackOpen(false)}
             onCopy={() => void handleCopyPack()}
             copied={packCopied}
+            changed={packChanged}
           />
         ) : showInspectorDock && activeRepo && selectedSub && selectedCopy ? (
           <ModuleInspectorPane

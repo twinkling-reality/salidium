@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  chownSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -135,6 +136,84 @@ describe('trusted executable resolution', () => {
       expect(
         resolveTrustedExecutable('git', { environment: { PATH: writable }, untrustedRoots: [] }),
       ).toBeUndefined();
+    },
+  );
+
+  it('leaves out the bin folder of a project that was opened in one of its folders', () => {
+    const root = temporaryDirectory();
+    const home = join(root, 'home');
+    const project = join(home, 'project');
+    const inside = join(project, 'packages', 'one');
+    const installedBin = join(home, 'bin');
+    for (const folder of [inside, installedBin, join(project, 'bin'), join(project, '.git')])
+      mkdirSync(folder, { recursive: true });
+    executable(join(project, 'bin', 'claude'));
+    executable(join(installedBin, 'claude'));
+    const environment = {
+      PATH: [join(project, 'bin'), installedBin].join(delimiter),
+      HOME: home,
+    };
+    const installed = join(realpathSync(installedBin), 'claude');
+    expect(resolveTrustedExecutable('claude', { environment, untrustedRoots: [inside] })).toBe(
+      installed,
+    );
+    // Some people keep their home folder itself in git. Their own programs stay usable.
+    mkdirSync(join(home, '.git'));
+    expect(resolveTrustedExecutable('claude', { environment, untrustedRoots: [inside] })).toBe(
+      installed,
+    );
+  });
+
+  it('leaves out the folder in which Yarn puts the programs of a project while it runs', () => {
+    const root = temporaryDirectory();
+    const made = join(root, 'xfs-4504348d');
+    const named = join(root, 'of-yarn');
+    const installed = join(root, 'bin');
+    for (const folder of [made, named, installed]) {
+      mkdirSync(folder);
+      executable(join(folder, 'git'));
+    }
+    const environment = {
+      PATH: [made, named, installed].join(delimiter),
+      BERRY_BIN_FOLDER: named,
+    };
+    expect(trustedPathEntries({ environment, untrustedRoots: [] })).toEqual([
+      realpathSync(installed),
+    ]);
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'takes a folder that administrators, or only the group of this person, can write to',
+    () => {
+      // Homebrew makes its folders like this: 0775 with the group `admin` on a Mac.
+      const bin = join(temporaryDirectory(), 'homebrew', 'bin');
+      mkdirSync(bin, { recursive: true });
+      const user = process.getuid?.() ?? 0;
+      try {
+        chownSync(bin, user, process.platform === 'darwin' ? 80 : user);
+      } catch {
+        return; // Not a member of that group here.
+      }
+      chmodSync(bin, 0o775);
+      executable(join(bin, 'claude'));
+      const resolved = realpathSync(bin);
+      const options = { environment: { PATH: bin }, untrustedRoots: [] };
+      expect(trustedPathEntries(options)).toEqual([resolved]);
+      expect(resolveTrustedExecutable('claude', options)).toBe(join(resolved, 'claude'));
+      chmodSync(bin, 0o777);
+      expect(trustedPathEntries(options)).toEqual([]);
+    },
+  );
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() !== 0)(
+    'refuses a folder that another group can write to',
+    () => {
+      const bin = join(temporaryDirectory(), 'bin');
+      mkdirSync(bin);
+      chownSync(bin, 0, 4711);
+      chmodSync(bin, 0o775);
+      executable(join(bin, 'claude'));
+      expect(trustedPathEntries({ environment: { PATH: bin }, untrustedRoots: [] })).toEqual([]);
     },
   );
 

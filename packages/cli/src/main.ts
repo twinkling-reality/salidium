@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { resolve, sep } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parentPort } from 'node:worker_threads';
@@ -8,12 +8,14 @@ import {
   DEFAULT_OPERATIONAL_CONFIG,
   DEFAULT_PORT,
   endStop,
+  makeStoredIndex,
   readCollectionPause,
   readSettings,
   resolveOperationalConfig,
   SqliteStore,
   startDaemon,
 } from '@salidium/daemon';
+import type { CollectionStatus } from '@salidium/protocol';
 import { requestedHelp, SHORT_NAME_NOTE, unknownInstallerOption } from './commandHelp.ts';
 import { runCheckSessionCommand } from './commands/checkSession.ts';
 import { type CompanionCliIo, runCompanionCommand } from './commands/companion.ts';
@@ -140,9 +142,11 @@ Usage:
   salidium storage              Show the lossless storage layout, total size, and project breakdown
   salidium storage composition  Measure what is using the space, by part and by project
   salidium storage forget --project PATH [--yes]
-                                Preview or forget every session recorded for one project
+                                Preview or forget every session recorded for one project, and the
+                                copies of its code
   salidium storage forget --all [--yes]
-                                Preview or forget every session while keeping settings and hooks
+                                Preview or forget every session and all copies of source code, while
+                                keeping settings and hooks
   salidium storage compact      Coordinate queue drain, daemon pause, VACUUM, and restart
   salidium storage optimize     Coordinate, copy, verify, and install the compact layout
   salidium pin [session]        Exempt a session from automatic retention
@@ -170,46 +174,65 @@ Usage:
                                 [--fail-on-invariant] [--fail-on-risk=medium|high] [--precise]
                                 [--repo=PATH] [--export-constraints] [--pack] [--invariants=PATH]
                                 [--record-drift] [--json]
-                                Deterministic structural ChangeReview, invariants, transitive blast radius
+                                Deterministic structural ChangeReview, invariants, transitive blast radius.
+                                With --fail-on-...: 1 when a gate failed, 3 when not all was looked at
   salidium diagnostics [PATH] [--category=NAME] [--precise] [--repo=PATH] [--drift] [--pack] [--json]
-                                Verified 7-family RepoDiagnostics including AST/CFG boundary dataflow and soundness-honest unused exports
+                                Extension points, contracts, soundness, churn, test gaps, exports without a known use, and data flows
+                                into dangerous calls. A search by name, not a proof
   salidium verify [PATH] [--base=REF] [--head=REF] [--patch=FILE] [--run-tests]
                                 [--fail-on-invariant] [--fail-on-dataflow] [--fail-on-risk=medium|high]
                                 [--precise] [--session=ID] [--json]
-                                Unified deterministic verification (ChangeReview + Invariants + Dataflow + AffectedTests)
+                                Unified deterministic verification (ChangeReview + Invariants + Dataflow + AffectedTests).
+                                Ends with 0 (pass), 1 (a gate failed) or 3 (not all was looked at)
   salidium graph <overview|expand|trace|impact> [PATH] [--depth=0|1] [--audience=ROLE]
+                                [--symbol=NAME] [--file=PATH] [--line=N] [--contract=KEY]
+                                [--max-hops=N] [--direction=reverse|forward|both]
                                 [--precise] [--repo=PATH] [--json]
-                                Deterministic UnderstandingGraph overview, node expand, execution trace, impact
+                                Deterministic UnderstandingGraph overview, node expand, execution trace, impact.
+                                trace and impact start at a name, a file, a line of it or a contract
   salidium invariants <init|check|drift> [PATH] [--force] [--invariants=PATH] [--precise]
                                 [--record] [--format=text|json|sarif] [--json]
-                                Bootstrap, verify, and track longitudinal architectural invariants and drift
+                                Bootstrap, verify, and track longitudinal architectural invariants and drift.
+                                check ends with 0 (pass), 1 (a must rule is broken) or 3 (a rule was not checked)
   salidium checkpoint <build|inspect|export|import> [PATH] [--output=FILE] [--commit=REF]
                                 [--expected-commit=SHA] [--json]
-                                Build, verify, export, and import commit-pinned SLCP zstd checkpoints
+                                Stored compiler indexes. The compiler index is not part of this version,
+                                so \`build\` says that there is nothing to build
   salidium scip <build|import|inspect> [ARG] [PATH] [--lang=rust|python|go|ts|auto]
-                                [--timeout-ms=N] [--in-repo] [--prefix=SUBDIR] [--json]
-                                Build, validate, and install polyglot SCIP compiler indexes (.salidium/index.scip)
+                                [--timeout-ms=N] [--in-repo|--no-in-repo] [--prefix=SUBDIR] [--json]
+                                Build, validate, and install a SCIP index (.salidium/index.scip),
+                                which --precise uses. Without one, --precise uses names, as always.
+                                build writes it into the repository too, unless --no-in-repo is given;
+                                import does so with --in-repo
   salidium tests [PATH] [--base=REF] [--head=REF] [--precise] [--prefix=P] [--json]
                                 Minimal affected test selection (proved vs heuristic) and uncovered entrypoints
   salidium explore [PATH] [--no-open] [--json]
                                 Open interactive Explorer UI or print Depth 0/1 structural overview
   salidium pack [PATH] [--query=Q] [--symbol=S] [--loc=P:S-E] [--already-shown=P:S-E] [--budget-tokens=N]
                                 Deduplicated token-budgeted surgical context.pack for coding agents
-  salidium catalog <add|roots|remove|rescan|repos|search|recall> [--trust-zone=ZONE] [--nda-lock] [--json]
+  salidium catalog add PATH [--trust-zone=ZONE] [--label=NAME] [--nda-lock|--no-nda-lock] [--widen]
+                                Add a folder of repositories. Zones: personal (default), oss-reference
+                                (open to every client), client:<id>. A repository keeps the narrowest
+                                zone it was given, unless --widen says otherwise. --nda-lock hides it
+                                from every list, search and comparison
+  salidium catalog <roots|remove|rescan|repos|search|recall> [--trust-zone=ZONE] [--allow-personal] [--json]
                                 Manage opt-in repo roots and fail-closed TrustZone portfolio recall
+                                (remove takes the path of a folder or its id)
   salidium compare <CATALOG_ID> [PATH] [--topic=TOPIC] [--trust-zone=ZONE] [--allow-personal] [--nda-lock]
                                 Dual-snapshot-verified ComparisonView against a read-only reference repo
   salidium tour [PATH] [--curated=ID] [--list-curated] [--url=HTTPS] [--mode=tarball|git] [--json]
                                 Commit-pinned GuidedTourView over local repo or sandboxed OSS snapshot
   salidium mcp                  Run the Salidium stdio MCP server (session + read-only engine tools)
   salidium mcp install [claude-code|cursor|codex|antigravity|all] [--with-guardrails] [--dry-run] [--config-dir=PATH] [--json]
-                                Safely configure the local Salidium MCP server and opt-in agent guardrail hooks
+                                Safely configure the local Salidium MCP server and the opt-in guardrail for agents
   salidium mcp uninstall [claude-code|cursor|codex|antigravity|all] [--dry-run] [--config-dir=PATH]
                                 Take the Salidium MCP server out of those agents again
-  salidium hook <install|uninstall> [pre-commit|pre-push|claude-code|codex|all] [PATH]
+  salidium hook <install|uninstall|status> [pre-commit|pre-push|claude-code|codex|all] [PATH]
                                 [--agent-hooks=claude-code|codex|all] [--config-dir=PATH] [--dry-run]
-                                [--fail-on-risk=medium|high] [--json]
-                                Install or remove opt-in git invariant/risk gates and Claude Code / Codex guardrail hooks
+                                [--fail-on-risk=medium|high] [--shared-hooks] [--json]
+                                Check each commit or push in git, or each edit of Claude Code and Codex.
+                                install adds the check, uninstall takes it out, status shows the git hooks.
+                                --shared-hooks also writes to a hooks folder that other repositories use
   salidium setup [--companion] [--stack]
                                 Connect the agents found here, start Salidium, and with
                                 --companion pair an iPad or other device
@@ -424,6 +447,19 @@ async function main(argv: string[]): Promise<number> {
         store.close();
       }
     }
+    /*
+     * The index of a project that the Explorer opens. It takes seconds in a large repository, and on
+     * the daemon's loop no hook would get an answer for that long.
+     */
+    case '__explorer-index': {
+      const [snapshotsRoot, repoId] = args;
+      if (!arg || !snapshotsRoot || !repoId) throw new Error('explorer index needs a stored copy');
+      for (const path of [arg, snapshotsRoot])
+        if (!resolve(path).startsWith(`${resolve(salidiumHome)}${sep}`))
+          throw new Error('explorer index must be inside the Salidium state directory');
+      makeStoredIndex({ snapshotDir: resolve(arg), snapshotsRoot: resolve(snapshotsRoot), repoId });
+      return 0;
+    }
     case 'start': {
       const running = await ensureDaemon();
       const explanations = await currentExplanationState(running, 'reachable');
@@ -448,7 +484,15 @@ async function main(argv: string[]): Promise<number> {
     case 'show':
       return runShowCommand(named.wanted, argv);
     case 'stop': {
-      const collection = await setCollectionState('pause', 'stop');
+      let collection: CollectionStatus | undefined;
+      try {
+        collection = await setCollectionState('pause', 'stop');
+      } catch (error) {
+        // A full disk is a reason to stop, and must not keep Salidium running.
+        process.stderr.write(
+          `Salidium could not note that it was stopped: ${error instanceof Error ? error.message : String(error)}. The hooks go on writing what your agents do to ${join(salidiumHome, 'spool')}.\n`,
+        );
+      }
       const stopped = await stopDaemon();
       const stays = stopped !== undefined && !stopped.exited;
       // The menu bar shows a person what is written here when the command fails.
@@ -479,7 +523,7 @@ async function main(argv: string[]): Promise<number> {
             ? `Your pause goes on: work done until ${localTime(pausedUntil)}, or until \`npx salidium resume\`, is not recorded, also not later. What your agents do after it is read from their own files at the next start.`
             : 'What your agents do until Salidium starts again is read from their own files at that start.';
       process.stdout.write(
-        `${later} Received and not read yet: ${queueLabel(collection)}.${paused ? '' : ' To leave a time out for good, use `npx salidium pause`.'}\n`,
+        `${later}${collection ? ` Received and not read yet: ${queueLabel(collection)}.` : ''}${paused ? '' : ' To leave a time out for good, use `npx salidium pause`.'}\n`,
       );
       return stays ? 1 : 0;
     }
@@ -733,13 +777,22 @@ function goOnWithoutReader(): void {
 }
 
 goOnWithoutReader();
+/** A home that is read-only, or a disk that is not there: every command needs its folder. */
+function noFolder(err: unknown): string | undefined {
+  const { syscall, code, path } = (err ?? {}) as NodeJS.ErrnoException;
+  if (syscall !== 'mkdir' || !path || !`${path}/`.startsWith(`${salidiumHome}/`)) return undefined;
+  return `Salidium could not make its folder ${path} (${code}). Set SALIDIUM_HOME to a folder that you can write in.\n`;
+}
+
 main(process.argv.slice(2)).then(
   (code) => {
     if (code !== 0) process.exitCode = code;
   },
   (err) => {
     process.stderr.write(
-      isTimeout(err) ? NOT_IN_TIME : `${err instanceof Error ? err.message : String(err)}\n`,
+      isTimeout(err)
+        ? NOT_IN_TIME
+        : (noFolder(err) ?? `${err instanceof Error ? err.message : String(err)}\n`),
     );
     process.exitCode = 1;
   },

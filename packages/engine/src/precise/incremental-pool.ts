@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { createInterface } from 'node:readline';
+import { endsWithUs } from './ends-with-us.ts';
 import type { IncrementalBuildStats } from './extract-incremental.ts';
 import { nodeExecArgsForScript, resolveSiblingModulePath } from './module-path.ts';
 import {
@@ -98,6 +99,8 @@ interface ResidentWorker {
   limitsKey: string;
   child: ChildProcess;
   workDir: string;
+  /** It is stopped, so it does not have to be when this process ends. */
+  over: () => void;
   nextReqId: number;
   busy: boolean;
   alive: boolean;
@@ -163,6 +166,7 @@ function killWorkerGroup(w: ResidentWorker): void {
   } catch {
     // Ignore cleanup errors.
   }
+  w.over();
 }
 
 export class PreciseIncrementalPool {
@@ -315,6 +319,7 @@ export class PreciseIncrementalPool {
       limitsKey,
       child,
       workDir,
+      over: endsWithUs(workDir, child.pid ? [child.pid] : []),
       nextReqId: 1,
       busy: false,
       alive: true,

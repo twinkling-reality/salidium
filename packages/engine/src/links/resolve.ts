@@ -489,6 +489,17 @@ function group<K, V>(m: Map<K, V[]>, k: K, v: V): void {
   else m.set(k, [v]);
 }
 
+export const isListener = (group: string): boolean =>
+  /^(?:tauri-listen|sse-listener|ws-listener):/.test(group);
+
+/**
+ * Whether a group of event names is about events. A listener says so. The labels of a switch do only as
+ * a set: `case 'string':` alone is any text, so at least 3 of them, and 60% of all, have to be emitted.
+ */
+export function handlesEvents(group: string, emitted: number, labels: number): boolean {
+  return isListener(group) ? emitted >= 1 : emitted >= 3 && emitted / labels >= 0.6;
+}
+
 export function resolveLinks(sources: SourceLinks[], options: ResolveOptions = {}): WorkspaceLinks {
   const deadline = Date.now() + (options.deadlineMs ?? 2_000);
   const maxLinks = options.maxLinks ?? 200_000;
@@ -863,10 +874,7 @@ export function resolveLinks(sources: SourceLinks[], options: ResolveOptions = {
         group(groups, e.group ?? '', e);
     const isOwn = (l: Endpoint): boolean => own.has(l.key);
     for (const [groupKey, labels] of groups) {
-      const isExplicitListener =
-        groupKey.startsWith('tauri-listen:') ||
-        groupKey.startsWith('sse-listener:') ||
-        groupKey.startsWith('ws-listener:');
+      const isExplicitListener = isListener(groupKey);
       const minLabels = isExplicitListener ? 1 : 3;
       if (labels.length < minLabels || !go()) continue;
       // The share is of every label of the switch, its own ones included: own labels never count as shared.
@@ -875,8 +883,7 @@ export function resolveLinks(sources: SourceLinks[], options: ResolveOptions = {
         if (other === src) continue;
         let shared = 0;
         for (const l of labels) if (!isOwn(l) && names.has(l.key)) shared++;
-        if (isExplicitListener ? shared >= 1 : shared >= 3 && shared / labels.length >= 0.6)
-          fits.push(other);
+        if (handlesEvents(groupKey, shared, labels.length)) fits.push(other);
       }
       for (const l of labels) {
         if (!go()) break;

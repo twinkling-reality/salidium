@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import {
   idleData,
   stepData,
@@ -646,6 +647,30 @@ describe('a check that an agent and its helper run, with a start between them', 
       expect(ends).toEqual(['failed']);
     },
   );
+});
+
+describe('the folder of a session', () => {
+  it('is known when the state is made again before the entry that names it', async () => {
+    const story = recorder.story('codex');
+    await recorder.start();
+    // The hook of a command does not say where it ran, and that of an edit gives the whole path.
+    const shell = { runs: 'echo "SIZE=4" >> .env' };
+    const edit = { edits: '.env', from: 'A=1', to: 'SIZE=5' };
+    const told = story.tell({ asks: 'Set the shop up' }, shell, shell, edit, { ends: 'Done.' });
+    recorder.give(story, only('hook', told));
+    // As after the stored text of a session was cleaned, which drops what was derived from it.
+    expect(recorder.daemon.registry.release(story.name)).toBe(true);
+    const store = new DatabaseSync(join(recorder.home, 'salidium.db'));
+    store.exec('DELETE FROM checkpoints');
+    store.close();
+    // The record is read before the warm-up of the history has made the state again.
+    recorder.daemon.registry.get(story.name);
+    recorder.give(story, only('record', told));
+    await recorder.read();
+    const { files } = await recorder.page(story);
+    expect(files.list.map(({ path }) => path)).toEqual(['.env']);
+    expect(files.perhaps).toEqual([]);
+  });
 });
 
 describe('the placeholder of a value', () => {

@@ -5,7 +5,11 @@ import { inspectQueue, readDaemonJson } from '@salidium/daemon';
 import { type ProviderIntegration, providerIntegrations } from '../integrations.ts';
 import { inspectMacOSService } from '../macosService.ts';
 import type { CompanionCliIo } from './companion.ts';
-import { type AgentGuardrailTarget, installAgentGuardrailHooks } from './hookInstall.ts';
+import {
+  type AgentGuardrailTarget,
+  guardrailRefusal,
+  installAgentGuardrailHooks,
+} from './hookInstall.ts';
 import { installMcpClientConfigs, type McpClientTarget } from './mcpInstall.ts';
 import { serviceCommand } from './service.ts';
 import {
@@ -121,7 +125,8 @@ export async function runUninstallCommand(
     if (status === 'would-remove') return true;
     if (status === 'refused') {
       const there = namesSalidium(configPath);
-      if (there === undefined) stays.push(`Agent guardrail hooks in ${target}: ${reason}`);
+      if (there === undefined)
+        stays.push(`Agent guardrail hooks in ${target}: ${guardrailRefusal(reason)}`);
       return there === true;
     }
     return false;
@@ -207,7 +212,10 @@ function removeGuardrails(
     targets: [target],
     uninstall: true,
   }).entries;
-  if (entry?.status === 'refused') throw new Error(entry.reason);
+  if (entry?.status === 'refused')
+    throw new Error(
+      `${guardrailRefusal(entry.reason)}. Delete the hook marked salidiumManaged by hand`,
+    );
 }
 
 function removeServer(target: McpClientTarget, home: string, env: NodeJS.ProcessEnv): void {
@@ -227,6 +235,13 @@ function whatStays(home: string, found: readonly string[]): string {
       ? [
           `Reports and settings: ${home}`,
           '  Restart agent sessions that are still open before you delete it.',
+          ...(existsSync(join(home, 'engine'))
+            ? [
+                `Copies of source code, names and paths of repositories you opened: ${join(home, 'engine')}`,
+                '  To delete these copies and all recorded sessions: npx salidium storage forget --all --yes',
+                '  Or delete that folder, which also removes the trust zones and NDA locks you set.',
+              ]
+            : []),
         ]
       : []),
     ...(waiting === 0

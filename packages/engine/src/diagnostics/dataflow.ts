@@ -1,21 +1,17 @@
 /**
- * Deterministic, linear-time AST + intra-procedural CFG dominance boundary dataflow analyzer.
+ * Looks for untrusted input that reaches a dangerous call: a request, a message or the command line
+ * (`http`, `ipc`, `cli`) that goes into `sql`, `shell`, `fs-path`, `raw-html`, `ssrf`,
+ * `dynamic-exec` or `open-redirect`.
  *
- * Traces untrusted boundary inputs (`http`, `ipc`, `cli`) with:
- * - Field-sensitive access-path taint tracking (distinguishes tainted `obj.raw` from clean
- *   `obj.safe` across object literals, property assignments, and destructuring).
- * - Intra-procedural control-flow dominance for guards and early-return/throw sanitizers
- *   (`if (!isSafe(x)) return/throw` dominates subsequent statements without falsely pardoning
- *   pre-guard sinks or sibling `else` branches), plus bounded 2-pass loop fixpoint.
- * - Cycle-safe inter-procedural call propagation AND return-value taint summaries across
- *   `PreciseIndex` (when `--precise` is active) or `SymbolIndex` call edges.
- * - High-signal sink coverage: `sql`, `shell`, `fs-path`, `raw-html`, `ssrf`, and `dynamic-exec`.
+ * This is a search for known names, not a proof. It splits a function into statements with braces and
+ * indentation, not with a compiler, and follows a value by the names it gets:
+ * - by field (`obj.raw` is tainted, `obj.safe` is not), through assignments and destructuring;
+ * - past checks with an early return, in the branch they hold for, and twice through a loop;
+ * - into the functions that are called and back, over the edges of `SymbolIndex` or `PreciseIndex`.
+ * So it can miss a flow, and `summary.scope` says so in every answer.
  *
- * Security & performance invariants:
- * - Zero eager `typescript` imports, zero LLM calls, zero ReDoS (hard line/depth/node caps).
- * - Strictly iterative bounded block/AST parser (max depth 24 -> immune to stack overflow).
- * - Cycle-safe bounded inter-procedural propagation (`maxHops <= 6`, `visited` guards).
- * - Excludes test files, excluded paths, and sensitive files; every emitted `Loc` is validated.
+ * Limits: lines, depth, nodes and calls have hard caps, nothing here loads TypeScript, and tests,
+ * excluded paths and files that may hold secrets are left out.
  */
 import { extname } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -28,12 +24,54 @@ import {
   safeRelPath,
   scrubText,
 } from '@salidium/views';
+import { scriptParts } from '../links/import-map.ts';
 import type { PreciseIndex } from '../precise/index.ts';
 import type { OpenSnapshot } from '../repo/snapshot.ts';
-import { type Decl, SymbolIndex } from '../symbols/symbols.ts';
+import type { NotRead } from '../review/notRead.ts';
+import { scanFile } from '../symbols/scan.ts';
+import { SymbolIndex } from '../symbols/symbols.ts';
+import { hostIsFixed, leadingValue, looksAtAddress } from './addresses.ts';
+import { isAnswer } from './answers.ts';
+import {
+  bodyBehind,
+  countDelimBalance,
+  extractCallArgs,
+  findMatchingDelim,
+  splitStatements,
+} from './call-text.ts';
+import {
+  checkedFields,
+  defaultExport,
+  type Given,
+  givenByExtractors,
+  givenByNest,
+  givenByNext,
+  goPathParts,
+  goRequestReads,
+  isController,
+  isExtractor,
+  mayBeGiven,
+  writtenParams,
+} from './frameworks.ts';
+import {
+  goHandlersIn,
+  type Handler,
+  handlersIn,
+  mayHoldRoutes,
+  routeParams,
+  shellCallsIn,
+  signatureEnd,
+} from './handlers.ts';
 
 export type DataflowSourceKind = 'http' | 'ipc' | 'cli';
-export type DataflowSinkKind = 'sql' | 'shell' | 'fs-path' | 'raw-html' | 'ssrf' | 'dynamic-exec';
+export type DataflowSinkKind =
+  | 'sql'
+  | 'shell'
+  | 'fs-path'
+  | 'raw-html'
+  | 'ssrf'
+  | 'dynamic-exec'
+  | 'open-redirect';
 export type DataflowSeverity = 'high' | 'medium';
 
 export interface DataflowTraceStep {
@@ -62,11 +100,18 @@ export interface DataflowFinding {
 
 export interface BoundaryDataflowSummary {
   readonly filesAnalyzed: number;
+  /** Code files beyond `maxFiles`: nothing is known about them. */
+  readonly filesNotRead: number;
+  /** Everything that was found. `findings` holds the first ones, the serious ones before the rest. */
   readonly totalFindings: number;
+  readonly notShown: number;
+  readonly bySeverity: Record<DataflowSeverity, number>;
   readonly sanitizedFlowsRecognized: number;
   readonly bySink: Record<DataflowSinkKind, number>;
   readonly bySource: Record<DataflowSourceKind, number>;
   readonly compilerBacked: boolean;
+  /** What this search knows, in sentences: nothing found is no proof. */
+  readonly scope: string;
 }
 
 export interface BoundaryDataflowReport {
@@ -74,6 +119,8 @@ export interface BoundaryDataflowReport {
   readonly commit: string;
   readonly summary: BoundaryDataflowSummary;
   readonly findings: readonly DataflowFinding[];
+  /** The files in `targetPaths` that were not searched, or not to their end. */
+  readonly notRead: readonly NotRead[];
   readonly elapsedMs: number;
 }
 
@@ -104,19 +151,56 @@ const CODE_EXTENSIONS = new Set<string>([
   '.py',
   '.go',
   '.rs',
+  // Of these the scripts only.
+  '.vue',
+  '.svelte',
 ]);
+
+/** Languages with code that this search does not read. */
+const OTHER_CODE_RE =
+  /\.(?:astro|java|kt|kts|cs|php|rb|swift|scala|c|cc|cpp|cxx|h|hpp|m|mm|ex|exs|dart|lua|pl|sh)$/i;
+
+const SCRIPT_IN_TAGS = /\.(?:vue|svelte)$/i;
+/** The template of a Vue or a Svelte file writes a value as HTML. */
+const TEMPLATE_HTML_RE = /\sv-html\s*=|\{@html\s/;
+
+function scopeText(otherFiles: number, filesNotRead: number, inPart: number): string {
+  const out = [
+    'Salidium looks for the usual ways to read a request, a message or the command line in JavaScript, TypeScript, Python, Go and Rust, and follows each value by its name. It can miss a flow.',
+  ];
+  if (otherFiles > 0) {
+    out.push(
+      otherFiles === 1
+        ? '1 file in another language was not read.'
+        : `${otherFiles} files in other languages were not read.`,
+    );
+  }
+  if (inPart > 0)
+    out.push(
+      `${inPart} changed ${inPart === 1 ? 'file was' : 'files were'} not searched to the end.`,
+    );
+  if (filesNotRead > 0) {
+    out.push(
+      `${filesNotRead} more ${filesNotRead === 1 ? 'file was' : 'files were'} left out, because there are too many.`,
+    );
+  }
+  return out.join(' ');
+}
 
 const DEFAULT_MAX_HOPS = 4;
 const HARD_MAX_HOPS = 6;
 const DEFAULT_MAX_FINDINGS = 60;
 const HARD_MAX_FINDINGS = 150;
+/** Flows of one severity that are kept to sort them. More than these are counted only. */
+const MAX_KEPT_FINDINGS = 5_000;
 const DEFAULT_MAX_FILES = 1_500;
 const HARD_MAX_FILES = 4_000;
-const MAX_LINES_PER_FILE = 4_000;
-const MAX_LINE_CHARS = 1_024;
-const MAX_UNIT_LINES = 600;
+/** The longest line that is taken apart, and the longest statement that is followed. */
+const MAX_LINE_CHARS = 10_000;
+const MAX_STATEMENT_CHARS = 1_024;
 const MAX_BLOCK_DEPTH = 24;
-const MAX_AST_NODES = 1_500;
+/** Statements of one function. */
+const MAX_AST_NODES = 20_000;
 const MAX_TAINTED_VARS = 128;
 const MAX_RETURN_SUMMARY_DEPTH = 3;
 
@@ -124,11 +208,19 @@ const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const ACCESS_PATH_RE = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*){0,2}$/;
 const SQL_VERB_RE = /\b(?:SELECT|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE)\b/i;
 
+/** `os.path.splitext(name)[1]`, which ends before a `/`. */
+const FILE_ENDING_RE =
+  /(?<![\w$.])(?:os\.path\.splitext\([^()]*\)\[-?1\]|path\.extname\([^()]*\)|filepath\.Ext\([^()]*\))/g;
+
+/** `let sql = 'SELECT ...'`, with the name. */
+const SQL_BEGINS_RE =
+  /(?<![\w$.])([A-Za-z_]\w*)\s*(?::\s*\w+\s*)?:?=\s*\(?\s*[frbu]{0,2}["'`]{1,3}\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH|REPLACE|ALTER|CREATE|DROP)\b/gi;
+
 const UNIVERSAL_SANITIZER_RE =
-  /(?:(?:Number|parseInt|parseFloat|BigInt|Math\.floor|Math\.trunc|Boolean|int|float|strconv\.Atoi|strconv\.ParseInt|strconv\.ParseUint)\(|\.parse::<|[Ss]anitize|[Vv]alidate|assertSafe|isSafe|ALLOWLIST|ALLOWED_)/;
+  /(?:(?:Number|parseInt|parseFloat|BigInt|Math\.floor|Math\.trunc|Boolean|(?<![A-Za-z0-9$])(?:int|float)|strconv\.Atoi|strconv\.ParseInt|strconv\.ParseUint)\(|\.parse::<|[Ss]anitize|[Vv]alidate|assertSafe|isSafe|ALLOWLIST|ALLOWED_)/;
 
 const FS_SANITIZER_RE =
-  /(?:(?:safeRelPath|checkRepoRoot|confinePath|resolveSafePath|basename|filepath\.Base)\(|file_name\(\))/;
+  /(?:(?:safeRelPath|checkRepoRoot|confinePath|resolveSafePath|safe_join|secure_filename|basename|(?:file)?path\.Base|filepath\.IsLocal|fs\.ValidPath|SecureJoin)\(|file_name\(\)|(?:file)?path\.Clean\(\s*"\/"\s*\+)/;
 
 const HTML_SANITIZER_RE =
   /(?:(?:escapeHtml|escapeHTML|DOMPurify\.sanitize|sanitizeHtml|encodeURIComponent|html\.escape|html\.EscapeString|bleach\.clean)\()/;
@@ -138,37 +230,41 @@ const SHELL_SANITIZER_RE = /(?:(?:shellEscape|shlex\.quote|quoteShell)\()/;
 const SSRF_SANITIZER_RE =
   /(?:(?:isAllowedHost|isAllowedOrigin|validateUrl|assertSafeUrl|parseSafeUrl|checkHostOrigin)\(|ALLOWED_HOSTS|ALLOWED_ORIGINS)/;
 
+/** A value whose signature is checked was made by the server itself. */
+const SIGNED_RE = /\.(?:unsign|decrypt|get_signed_cookie)\(/;
+
 const FAST_GUARD_COND_RE =
-  /(?:isSafe|isValid|isAllowed|isPermitted|validate|assertSafe|assertAllowed|checkSafe|safeRelPath|checkRepoRoot|confinePath|resolveSafePath|basename|filepath\.Base|file_name|ALLOWED_|ALLOWLIST|startsWith\(|includes\(|contains\(|\.test\(|\.has\(|Number\.is|re\.(?:full)?match|\bin\b|\.\.)/;
+  /(?:isSafe|isValid|isAllowed|isPermitted|validate|assertSafe|assertAllowed|checkSafe|safeRelPath|checkRepoRoot|confinePath|resolveSafePath|basename|filepath\.(?:Base|IsLocal)|fs\.ValidPath|HasPrefix\(|file_name|ALLOWED_|ALLOWLIST|startsWith\(|includes\(|contains\(|\.test\(|\.has\(|Number\.is|re\.(?:full)?match|compare_digest\(|\bin\b|\.\.)/;
+
+/*
+ * The marks below are whole names. `ev.data` is not in `prev.data`, and `rm(` is not in `Form(`.
+ * An underscore may stand before a request, as in `_req` and `flask_request`, and a request may go on
+ * after them, as in `request.query_params`.
+ */
+const REQ_FIELD_RE =
+  /(?<![A-Za-z0-9$])req\.(?:body|query|params|headers|url|(?:param|json|formData|parseBody)\()/;
+/** The context of Koa. `ctx.query(` is a question to a database. */
+const CTX_FIELD_RE = /(?<![\w$.])ctx\.(?:query|querystring|params|headers)(?![\w$]|\s*\()/;
+const REQUEST_FIELD_RE =
+  /(?<![A-Za-z0-9$])request\.(?:body|query|params|headers|args|form|json|get_json|values|GET|POST)/;
+/** What only Flask and Django REST have. In JavaScript `request.data` is what a client sends. */
+const PY_REQUEST_RE = /(?<![A-Za-z0-9$])request\.(?:data|get_data|files|cookies)(?!\w)/;
+const GO_REQUEST_RE = /(?<![\w$])r\.(?:URL\.Query|FormValue|PostFormValue|Header\.Get)\(/;
+const MESSAGE_RE =
+  /(?<![\w$])(?:ipcMain\.|(?:ev|event)\.data(?![\w$])|addEventListener\(['"]message['"])/;
 
 function hasReqHttpField(s: string): boolean {
   return (
-    s.includes('req.body') ||
-    s.includes('req.query') ||
-    s.includes('req.params') ||
-    s.includes('req.headers') ||
-    s.includes('req.url')
+    (s.includes('req.') && REQ_FIELD_RE.test(s)) || (s.includes('ctx.') && CTX_FIELD_RE.test(s))
   );
 }
 
 function hasRequestHttpField(s: string): boolean {
-  return (
-    s.includes('request.body') ||
-    s.includes('request.query') ||
-    s.includes('request.params') ||
-    s.includes('request.headers') ||
-    s.includes('request.args') ||
-    s.includes('request.form') ||
-    s.includes('request.json') ||
-    s.includes('request.get_json') ||
-    s.includes('request.values') ||
-    s.includes('request.GET') ||
-    s.includes('request.POST')
-  );
+  return s.includes('request.') && REQUEST_FIELD_RE.test(s);
 }
 
 const ANY_SINK_LINE_RE =
-  /(?:\.(?:innerHTML|outerHTML|query\(|execute\(|exec\(|prepare\()|dangerouslySetInnerHTML|document\.write\(|mark_safe\(|template\.HTML\(|res\.(?:send|end)\(|(?:execSync|child_process\.exec|os\.(?:system|popen|ReadFile|Open|WriteFile|Remove|RemoveAll)|subprocess\.(?:run|Popen|call)|exec\.Command|Command::new|spawn(?:Sync)?|exec)\(|(?:db|sqlite)\.(?:run|all|get)\(|(?:sql|Prisma)\.raw\(|cursor\.execute\(|db\.(?:Query|Exec)\(|sqlx::query\(|(?:readFile|writeFile|appendFile|unlink|rm)(?:Sync)?\(|create(?:Read|Write)Stream\(|openSync\(|fs::(?:read|read_to_string|write|remove_file)\(|File::open\(|(?:fetch|axios(?:\.(?:get|post|put|delete|patch|request))?|https?\.(?:request|get)|undici\.request|got|reqwest::get|urllib\.request\.urlopen|requests\.(?:get|post|put|delete|request)|http\.(?:Get|Post|NewRequest))\(|(?:eval|Function|vm\.(?:runInNewContext|runInThisContext|runInContext|compileFunction|Script))\()/;
+  /(?:\.(?:innerHTML|outerHTML|query\(|execute\(|exec\(|prepare\()|dangerouslySetInnerHTML|document\.write\(|mark_safe\(|template\.HTML\(|res\.(?:send|end)\(|(?:execSync|child_process\.exec|os\.(?:system|popen|ReadFile|Open|WriteFile|Remove|RemoveAll)|subprocess\.(?:run|Popen|call)|exec\.Command|Command::new|spawn(?:Sync)?|exec)\(|(?:db|sqlite)\.(?:run|all|get)\(|(?:sql|Prisma|knex|trx|objects|db)\.raw\(|sql\.unsafe\(|(?:res|response|reply|ctx|c)\.redirect\(|(?:whereRaw|RawSQL|\$(?:query|execute)RawUnsafe)\(|cursor\.execute\(|(?:db|tx)\.(?:Query|QueryRow|Exec)(?:Context)?\(|db\.Raw\(|sqlx::query\(|(?:readFile|writeFile|appendFile|unlink|rm)(?:Sync)?\(|create(?:Read|Write)Stream\(|openSync\(|fs::(?:read|read_to_string|write|remove_file)\(|File::open\(|(?:fetch|axios(?:\.(?:get|post|put|delete|patch|request))?|https?\.(?:request|get)|undici\.request|got|reqwest::get|urllib\.request\.urlopen|requests\.(?:get|post|put|delete|request)|http\.(?:Get|Post|NewRequest))\(|(?:[pP]ickle|dill)\.loads?\(|(?:eval|Function|vm\.(?:runInNewContext|runInThisContext|runInContext|compileFunction|Script))\()/;
 
 const FS_SINK_CALLS = [
   'readFile(',
@@ -208,11 +304,46 @@ const SQL_SINK_CALLS = [
   'sqlite.all(',
   'sqlite.get(',
   'sql.raw(',
+  'sql.unsafe(',
   'Prisma.raw(',
+  '$queryRawUnsafe(',
+  '$executeRawUnsafe(',
+  'knex.raw(',
+  'trx.raw(',
+  'db.raw(',
+  '.whereRaw(',
+  '.objects.raw(',
+  'RawSQL(',
   'cursor.execute(',
   'db.Query(',
+  'db.QueryContext(',
+  'db.QueryRow(',
+  'db.QueryRowContext(',
   'db.Exec(',
+  'db.ExecContext(',
+  'db.Raw(',
+  'tx.Query(',
+  'tx.QueryContext(',
+  'tx.QueryRow(',
+  'tx.QueryRowContext(',
+  'tx.Exec(',
+  'tx.ExecContext(',
   'sqlx::query(',
+];
+
+/** `user:7` is the key of a store and no SQL. */
+const STORE_KEY_RE = /^["'`][\w-]+[:/]/;
+
+const GO_CONTEXT_ARG_RE = /^(?:ctx|\w+\.ctx|context\.\w+\(\)|[\w.()]+\.Context\(\))$/;
+
+const HTML_SINK_CALLS = ['document.write(', 'mark_safe(', 'template.HTML('];
+const HTML_ANSWER_CALLS = ['res.send(', 'res.end('];
+const REDIRECT_CALLS = [
+  'res.redirect(',
+  'response.redirect(',
+  'reply.redirect(',
+  'ctx.redirect(',
+  'c.redirect(',
 ];
 
 const SHELL_SINK_CALLS = [
@@ -423,11 +554,34 @@ function stripLineComment(line: string, isPython: boolean): string {
   return line;
 }
 
-function containsAny(haystack: string, markers: readonly string[]): boolean {
-  for (let i = 0; i < markers.length; i++) {
-    if (haystack.includes(markers[i] as string)) return true;
+/**
+ * Where `mark`, such as `rm(`, is called in `line`: the name has to be whole, so `Form(` is not it.
+ * A mark that begins with a dot is a method of any value. -1 when it is nowhere.
+ */
+function callIndex(line: string, mark: string): number {
+  for (let i = line.indexOf(mark); i >= 0; i = line.indexOf(mark, i + 1)) {
+    if (i === 0 || mark[0] === '.') return i;
+    const before = line.charCodeAt(i - 1);
+    if (!isIdentCharCode(before) && before !== 36 && before < 128) return i;
   }
-  return false;
+  return -1;
+}
+
+const hasCall = (line: string, mark: string): boolean => callIndex(line, mark) >= 0;
+
+/** The index of the parenthesis that opens the first call of `marks` in `line`, or -1. */
+function openOfFirst(line: string, marks: readonly string[]): number {
+  for (const mark of marks) {
+    const i = callIndex(line, mark);
+    if (i >= 0) return i + mark.length - 1;
+  }
+  return -1;
+}
+
+/** The same for a pattern that ends with the parenthesis. */
+function openOfMatch(line: string, pattern: RegExp): number {
+  const m = pattern.exec(line);
+  return m ? m.index + m[0].length - 1 : -1;
 }
 
 function isIdentCharCode(c: number): boolean {
@@ -445,8 +599,10 @@ function isIdentStartCode(c: number): boolean {
  */
 function extractAccessPaths(expr: string, isPython = false): string[] {
   const out: string[] = [];
-  const len = Math.min(expr.length, MAX_LINE_CHARS);
-  let i = 0;
+  const len = Math.min(expr.length, MAX_STATEMENT_CHARS);
+  const i = 0;
+  // `format!("ls {dir}")` in Rust holds names like a formatted text in Python.
+  const isRustFormat = !isPython && expr.includes('format!(');
 
   const scanSlice = (s: string, start: number, end: number): void => {
     let idx = start;
@@ -549,9 +705,10 @@ function extractAccessPaths(expr: string, isPython = false): string[] {
         const prev = idx > start ? s.charCodeAt(idx - 1) : 0;
         const prev2 = idx > start + 1 ? s.charCodeAt(idx - 2) : 0;
         inPyFString =
-          isPython &&
-          (prev === 102 || prev === 70) &&
-          (idx === start + 1 || !isIdentCharCode(prev2));
+          (isRustFormat && ch === 34) ||
+          (isPython &&
+            (prev === 102 || prev === 70) &&
+            (idx === start + 1 || !isIdentCharCode(prev2)));
         if (ch === 39) inSingle = true;
         else inDouble = true;
         idx++;
@@ -618,134 +775,48 @@ function extractAccessPaths(expr: string, isPython = false): string[] {
   return out;
 }
 
-/** Splits balanced top-level arguments inside `fn(arg0, arg1, ...)` starting at index of `(`. */
-function extractCallArgs(line: string, openParenIdx: number): string[] {
-  if (openParenIdx < 0 || line[openParenIdx] !== '(') return [];
-  const args: string[] = [];
-  let depth = 0;
-  let inSingle = false;
-  let inDouble = false;
-  let inBacktick = false;
-  let argStart = openParenIdx + 1;
-
-  for (let i = openParenIdx + 1; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '\\' && (inSingle || inDouble || inBacktick)) {
-      i++;
-      continue;
-    }
-    if (!inDouble && !inBacktick && ch === "'") inSingle = !inSingle;
-    else if (!inSingle && !inBacktick && ch === '"') inDouble = !inDouble;
-    else if (!inSingle && !inDouble && ch === '`') inBacktick = !inBacktick;
-    else if (!inSingle && !inDouble && !inBacktick) {
-      if (ch === '(' || ch === '[' || ch === '{') depth++;
-      else if (ch === ')' || ch === ']' || ch === '}') {
-        if (depth === 0 && ch === ')') {
-          const piece = line.slice(argStart, i).trim();
-          if (piece.length > 0) args.push(piece);
-          return args;
-        }
-        depth = Math.max(0, depth - 1);
-      } else if (ch === ',' && depth === 0) {
-        args.push(line.slice(argStart, i).trim());
-        argStart = i + 1;
-        if (args.length >= 12) return args;
-      }
-    }
-  }
-  const tail = line.slice(argStart).trim();
-  if (tail.length > 0 && args.length < 12) args.push(tail);
-  return args;
-}
-
-/** Finds matching closing delimiter index (`)` or `}`) starting at `openIdx`, or -1. */
-function findMatchingDelim(s: string, openIdx: number, openCh: string, closeCh: string): number {
-  if (openIdx < 0 || s[openIdx] !== openCh) return -1;
-  let depth = 0;
-  let inSingle = false;
-  let inDouble = false;
-  let inBacktick = false;
-  for (let i = openIdx; i < s.length; i++) {
-    const ch = s[i];
-    if (ch === '\\' && (inSingle || inDouble || inBacktick)) {
-      i++;
-      continue;
-    }
-    if (!inDouble && !inBacktick && ch === "'") inSingle = !inSingle;
-    else if (!inSingle && !inBacktick && ch === '"') inDouble = !inDouble;
-    else if (!inSingle && !inDouble && ch === '`') inBacktick = !inBacktick;
-    else if (!inSingle && !inDouble && !inBacktick) {
-      if (ch === openCh) depth++;
-      else if (ch === closeCh) {
-        depth--;
-        if (depth === 0) return i;
-      }
-    }
-  }
-  return -1;
-}
-
 function detectDirectSourceKind(expr: string, ext?: string): DataflowSourceKind | null {
   if (expr.length < 7) return null;
   if (ext === '.py') {
-    if (expr.includes('request.') && hasRequestHttpField(expr)) return 'http';
+    if (hasRequestHttpField(expr) || PY_REQUEST_RE.test(expr)) return 'http';
     if (expr.includes('sys.argv')) return 'cli';
     return null;
   }
   if (ext === '.go') {
-    if (
-      expr.includes('r.URL.Query(') ||
-      expr.includes('r.FormValue(') ||
-      expr.includes('r.PostFormValue(') ||
-      expr.includes('r.Header.Get(')
-    ) {
-      return 'http';
-    }
+    if (GO_REQUEST_RE.test(expr)) return 'http';
     if (expr.includes('os.Args')) return 'cli';
     return null;
   }
   if (ext === '.rs') {
     if (expr.includes('env::args')) return 'cli';
-    if (
-      (expr.includes('req.') && hasReqHttpField(expr)) ||
-      (expr.includes('request.') && hasRequestHttpField(expr))
-    ) {
+    if (hasReqHttpField(expr) || hasRequestHttpField(expr)) {
       return 'http';
     }
     return null;
   }
   // JS/TS (default): ultra-fast native SIMD `.includes()` checks (zero backtracking alternation regex).
-  if (
-    (expr.includes('req.') && hasReqHttpField(expr)) ||
-    (expr.includes('request.') && hasRequestHttpField(expr))
-  ) {
+  if (hasReqHttpField(expr) || hasRequestHttpField(expr)) {
     return 'http';
   }
   if (expr.includes('searchParams.get(')) return 'http';
   if (expr.includes('process.argv')) return 'cli';
-  if (
-    expr.includes('ipcMain.') ||
-    expr.includes('ev.data') ||
-    expr.includes('event.data') ||
-    expr.includes("addEventListener('message'") ||
-    expr.includes('addEventListener("message"')
-  ) {
-    return 'ipc';
-  }
+  if (MESSAGE_RE.test(expr)) return 'ipc';
   if (!ext) {
-    if (
-      expr.includes('r.URL.Query(') ||
-      expr.includes('r.FormValue(') ||
-      expr.includes('r.PostFormValue(') ||
-      expr.includes('r.Header.Get(')
-    ) {
-      return 'http';
-    }
+    if (GO_REQUEST_RE.test(expr)) return 'http';
     if (expr.includes('sys.argv') || expr.includes('os.Args') || expr.includes('env::args')) {
       return 'cli';
     }
   }
   return null;
+}
+
+const WHERE_IT_CAME_FROM_RE = /(?:req|request|ctx|c)\.(?:headers|header\(|get\(|url|originalUrl)/;
+const SAID_BY_THE_REQUEST_RE =
+  /(?:req|request|ctx)\.(?:body|query|querystring|params?|json|formData|parseBody)\b|searchParams/;
+
+/** The address the browser is at or came from. Sent back to it, it goes nowhere else. */
+function onlyWhereItCameFrom(expr: string): boolean {
+  return WHERE_IT_CAME_FROM_RE.test(expr) && !SAID_BY_THE_REQUEST_RE.test(expr);
 }
 
 function hasSanitizerFor(expr: string, sinkKind?: DataflowSinkKind): boolean {
@@ -754,6 +825,7 @@ function hasSanitizerFor(expr: string, sinkKind?: DataflowSinkKind): boolean {
   if (sinkKind === 'raw-html' && HTML_SANITIZER_RE.test(expr)) return true;
   if (sinkKind === 'shell' && SHELL_SANITIZER_RE.test(expr)) return true;
   if (sinkKind === 'ssrf' && SSRF_SANITIZER_RE.test(expr)) return true;
+  if (sinkKind === 'dynamic-exec' && SIGNED_RE.test(expr)) return true;
   return false;
 }
 
@@ -767,14 +839,18 @@ function hasAnySanitizer(expr: string): boolean {
   );
 }
 
-/** Extracts parameter names from a function/method declaration signature line. */
-function parseSignatureParams(
+/** The parameters of a function as they are written, from the lines of its signature. */
+function signatureArgs(
   lines: readonly string[],
   startLine1: number,
-  isRust: boolean,
+  lastLine1: number,
   isGo: boolean,
-): Array<{ name: string; raw: string }> {
-  const header = `${lines[startLine1 - 1] ?? ''} ${lines[startLine1] ?? ''}`.slice(0, 512);
+): string[] {
+  const header = lines
+    .slice(startLine1 - 1, Math.max(startLine1 + 1, lastLine1))
+    .join(' ')
+    .slice(0, 2 * MAX_STATEMENT_CHARS)
+    .replace(/^\s*pub\s*\([^()]*\)/, 'pub');
   let openIdx = header.indexOf('(');
   if (isGo && /^\s*func\s*\(/.test(header)) {
     const closeRecv = header.indexOf(')', openIdx + 1);
@@ -782,10 +858,19 @@ function parseSignatureParams(
       openIdx = header.indexOf('(', closeRecv + 1);
     }
   }
-  if (openIdx < 0) return [];
-  const rawArgs = extractCallArgs(header, openIdx);
+  return openIdx < 0 ? [] : extractCallArgs(header, openIdx);
+}
+
+/** Extracts parameter names from a function/method declaration signature line. */
+function parseSignatureParams(
+  lines: readonly string[],
+  startLine1: number,
+  lastLine1: number,
+  isRust: boolean,
+  isGo: boolean,
+): Array<{ name: string; raw: string }> {
   const params: Array<{ name: string; raw: string }> = [];
-  for (const raw of rawArgs) {
+  for (const raw of signatureArgs(lines, startLine1, lastLine1, isGo)) {
     const cleaned = raw
       .replace(/^(?:readonly|public|private|protected|mut|ref)\s+/, '')
       .replace(/^\.\.\./, '')
@@ -800,6 +885,11 @@ function parseSignatureParams(
       continue;
     }
     if (isRust && /(?:State<|AppHandle|WebviewWindow|Window\b|Manager\b)/.test(cleaned)) {
+      continue;
+    }
+    if (isRust && isExtractor(cleaned)) {
+      // What it holds has names of its own, see `givenByExtractors`.
+      params.push({ name: givenByExtractors([cleaned])[0]?.name ?? cleaned, raw: '' });
       continue;
     }
     const nameMatch = /^([A-Za-z_][A-Za-z0-9_]*)/.exec(cleaned);
@@ -842,7 +932,7 @@ type StmtNode =
 function isEarlyExitStatement(trimmed: string, isPython: boolean): 'return' | 'exit' | null {
   if (/^return(?:\b|$)/.test(trimmed)) return 'return';
   if (/^(?:throw\b|break\b|continue\b|process\.exit\(|panic!\()/.test(trimmed)) return 'exit';
-  if (isPython && /^(?:raise\b|sys\.exit\()/.test(trimmed)) return 'exit';
+  if (isPython && /^(?:raise\b|(?:sys\.exit|abort)\()/.test(trimmed)) return 'exit';
   return null;
 }
 
@@ -881,34 +971,6 @@ function countBraceDeltaOutsideStrings(s: string): { open: number; close: number
   return { open, close };
 }
 
-function countDelimBalance(s: string): { paren: number; brace: number; bracket: number } {
-  let paren = 0;
-  let brace = 0;
-  let bracket = 0;
-  let inSingle = false;
-  let inDouble = false;
-  let inBacktick = false;
-  for (let i = 0; i < s.length; i++) {
-    const ch = s[i];
-    if (ch === '\\' && (inSingle || inDouble || inBacktick)) {
-      i++;
-      continue;
-    }
-    if (!inDouble && !inBacktick && ch === "'") inSingle = !inSingle;
-    else if (!inSingle && !inBacktick && ch === '"') inDouble = !inDouble;
-    else if (!inSingle && !inDouble && ch === '`') inBacktick = !inBacktick;
-    else if (!inSingle && !inDouble && !inBacktick) {
-      if (ch === '(') paren++;
-      else if (ch === ')') paren--;
-      else if (ch === '{') brace++;
-      else if (ch === '}') brace--;
-      else if (ch === '[') bracket++;
-      else if (ch === ']') bracket--;
-    }
-  }
-  return { paren, brace, bracket };
-}
-
 /**
  * Parses a Python function body (indentation-delimited) into a bounded structured statement AST.
  * Strictly iterative with explicit stack + hard caps on depth and node count.
@@ -924,9 +986,8 @@ function parsePythonBodyAst(
     lastTry?: Extract<StmtNode, { kind: 'try' }>;
   }
   const stack: PyFrame[] = [{ indent: -1, list: root }];
-  let nodes = 0;
 
-  for (let i = 0; i < rawLines.length && nodes < MAX_AST_NODES; i++) {
+  for (let i = 0; i < rawLines.length; i++) {
     const entry = rawLines[i]!;
     const trimmed = entry.stripped.trim();
     if (!trimmed) continue;
@@ -954,7 +1015,6 @@ function parsePythonBodyAst(
       frame.list.push(node);
       frame.lastIf = node;
       frame.lastTry = undefined;
-      nodes++;
       if (stack.length < MAX_BLOCK_DEPTH) {
         stack.push({ indent, list: node.thenBranch });
       }
@@ -971,7 +1031,6 @@ function parsePythonBodyAst(
       };
       frame.lastIf.elseBranch.push(nested);
       frame.lastIf = nested;
-      nodes++;
       if (stack.length < MAX_BLOCK_DEPTH) {
         stack.push({ indent, list: nested.thenBranch });
       }
@@ -995,7 +1054,6 @@ function parsePythonBodyAst(
       frame.list.push(node);
       frame.lastIf = undefined;
       frame.lastTry = undefined;
-      nodes++;
       if (stack.length < MAX_BLOCK_DEPTH) {
         stack.push({ indent, list: node.body });
       }
@@ -1012,7 +1070,6 @@ function parsePythonBodyAst(
       frame.list.push(node);
       frame.lastTry = node;
       frame.lastIf = undefined;
-      nodes++;
       if (stack.length < MAX_BLOCK_DEPTH) {
         stack.push({ indent, list: node.tryBody });
       }
@@ -1045,14 +1102,12 @@ function parsePythonBodyAst(
       };
       frame.list.push(node);
       frame.lastIf = node;
-      nodes++;
       continue;
     }
 
     frame.lastIf = undefined;
     frame.lastTry = undefined;
     frame.list.push(classifySingleLineStmt(entry.ln, trimmed, true));
-    nodes++;
   }
 
   return root;
@@ -1074,7 +1129,6 @@ function parseBraceBodyAst(rawLines: readonly { ln: number; stripped: string }[]
     extraBraces: number;
   }
   const stack: BraceFrame[] = [{ list: root, kind: 'root', extraBraces: 0 }];
-  let nodes = 0;
 
   const parseIfHeader = (text: string): { cond: string; rest: string } | null => {
     if (!/^if\s*(?:\(|[A-Za-z_!])/.test(text)) return null;
@@ -1099,7 +1153,7 @@ function parseBraceBodyAst(rawLines: readonly { ln: number; stripped: string }[]
     return null;
   };
 
-  for (let i = 0; i < rawLines.length && nodes < MAX_AST_NODES; i++) {
+  for (let i = 0; i < rawLines.length; i++) {
     let text = rawLines[i]!.stripped.trim();
     const ln = rawLines[i]!.ln;
     if (!text) continue;
@@ -1138,7 +1192,6 @@ function parseBraceBodyAst(rawLines: readonly { ln: number; stripped: string }[]
             elseBranch: [],
           };
           prevIf.elseBranch.push(nested);
-          nodes++;
           if (elseIf.rest.startsWith('{')) {
             const inner = elseIf.rest.slice(1).trim();
             if (inner.endsWith('}')) {
@@ -1242,7 +1295,6 @@ function parseBraceBodyAst(rawLines: readonly { ln: number; stripped: string }[]
         elseBranch: [],
       };
       frame.list.push(node);
-      nodes++;
       if (ifHdr.rest.startsWith('{')) {
         const inner = ifHdr.rest.slice(1).trim();
         if (inner.endsWith('}') && countBraceDeltaOutsideStrings(inner).open === 0) {
@@ -1281,7 +1333,6 @@ function parseBraceBodyAst(rawLines: readonly { ln: number; stripped: string }[]
         body: [],
       };
       frame.list.push(node);
-      nodes++;
       if (braceIdx >= 0) {
         const inner = text.slice(braceIdx + 1).trim();
         if (inner.endsWith('}') && countBraceDeltaOutsideStrings(inner).open === 0) {
@@ -1307,7 +1358,6 @@ function parseBraceBodyAst(rawLines: readonly { ln: number; stripped: string }[]
         finallyBody: [],
       };
       frame.list.push(node);
-      nodes++;
       const inner = text.slice(text.indexOf('{') + 1).trim();
       if (inner.endsWith('}') && countBraceDeltaOutsideStrings(inner).open === 0) {
         const bodyTxt = inner.slice(0, -1).trim();
@@ -1323,7 +1373,7 @@ function parseBraceBodyAst(rawLines: readonly { ln: number; stripped: string }[]
     }
 
     // Multi-line statement joining (e.g. object literal `const obj = {\n raw: req.body.raw,\n safe: 'ok'\n };`
-    // or multi-line call `db.query(\n  `...${x}`\n)`). Bounded to 12 lines & MAX_LINE_CHARS.
+    // or multi-line call `db.query(\n  `...${x}`\n)`). Bounded to 12 lines & MAX_STATEMENT_CHARS.
     const initBal = countDelimBalance(text);
     const looksLikeMultiLineExpr =
       (initBal.brace > 0 || initBal.paren > 0 || initBal.bracket > 0) &&
@@ -1342,7 +1392,7 @@ function parseBraceBodyAst(rawLines: readonly { ln: number; stripped: string }[]
         (bBrace > 0 || bParen > 0 || bBracket > 0) &&
         i + 1 < rawLines.length &&
         extraLines < 12 &&
-        combined.length < MAX_LINE_CHARS
+        combined.length < MAX_STATEMENT_CHARS
       ) {
         const nextTxt = rawLines[i + 1]!.stripped.trim();
         if (!nextTxt) {
@@ -1351,7 +1401,7 @@ function parseBraceBodyAst(rawLines: readonly { ln: number; stripped: string }[]
           continue;
         }
         const nextBal = countDelimBalance(nextTxt);
-        combined = `${combined} ${nextTxt}`.slice(0, MAX_LINE_CHARS);
+        combined = `${combined} ${nextTxt}`.slice(0, MAX_STATEMENT_CHARS);
         bBrace += nextBal.brace;
         bParen += nextBal.paren;
         bBracket += nextBal.bracket;
@@ -1359,7 +1409,6 @@ function parseBraceBodyAst(rawLines: readonly { ln: number; stripped: string }[]
         extraLines++;
       }
       frame.list.push(classifySingleLineStmt(ln, combined, false));
-      nodes++;
       if (bBrace > 0) frame.extraBraces += bBrace;
       continue;
     }
@@ -1389,7 +1438,6 @@ function parseBraceBodyAst(rawLines: readonly { ln: number; stripped: string }[]
     }
 
     frame.list.push(classifySingleLineStmt(ln, text, false));
-    nodes++;
   }
 
   return root;
@@ -1423,6 +1471,27 @@ interface TaintOrigin {
   readonly varName: string;
   readonly steps: readonly DataflowTraceStep[];
   readonly looksLikeSql?: boolean;
+  readonly harmlessIn?: HarmlessIn;
+}
+
+/**
+ * The dangerous calls that a value cannot harm, whatever the request says.
+ *
+ * `names a thing` is for input that usually says which thing is meant, such as a part of the address.
+ * What a call gives back for it is an `answer`, as in `await getPost(params.slug)`, and the two
+ * together are harmless everywhere.
+ */
+type HarmlessIn = readonly (DataflowSinkKind | 'names a thing' | 'answer')[];
+
+const cannotHarm = (harmlessIn: HarmlessIn | undefined, sink: DataflowSinkKind): boolean =>
+  harmlessIn !== undefined &&
+  (harmlessIn.includes(sink) ||
+    (harmlessIn.includes('names a thing') && harmlessIn.includes('answer')));
+
+/** What was harmless as long as it was encoded can be a path once `expr` decodes it. */
+function stillHarmless(expr: string, harmlessIn: HarmlessIn = []): HarmlessIn {
+  if (harmlessIn.length === 0 || !expr.includes('decodeURI')) return harmlessIn;
+  return harmlessIn.filter((kind) => kind !== 'fs-path');
 }
 
 type GuardScope = DataflowSinkKind | '*';
@@ -1475,7 +1544,8 @@ function joinStates(a: TaintState, b: TaintState): TaintState {
   }
   const tainted = new Map<string, TaintOrigin>(a.tainted);
   for (const [k, v] of b.tainted) {
-    if (!tainted.has(k)) tainted.set(k, v);
+    const other = tainted.get(k);
+    if (!other || (other.harmlessIn && !v.harmlessIn)) tainted.set(k, v);
   }
   // A path is known clean ONLY if clean on BOTH branches (and not tainted on either).
   const cleanPaths = new Set<string>();
@@ -1615,13 +1685,17 @@ function lookupExprTaint(
   if (state.tainted.size === 0 || !lineMentionsAnyTaintedRoot(expr, state)) return null;
   const paths = extractAccessPaths(expr, isPython);
   let guardedFallback: { readonly origin: TaintOrigin; readonly guarded: boolean } | null = null;
+  let harmlessFallback: { readonly origin: TaintOrigin; readonly guarded: boolean } | null = null;
   for (let i = 0; i < paths.length; i++) {
     const hit = lookupPathInState(paths[i]!, state, sinkKind);
     if (!hit) continue;
-    if (!hit.guarded) return hit;
-    if (!guardedFallback) guardedFallback = hit;
+    const { harmlessIn } = hit.origin;
+    if (sinkKind && cannotHarm(stillHarmless(expr, harmlessIn), sinkKind)) continue;
+    if (hit.guarded) guardedFallback ??= hit;
+    else if (harmlessIn && !sinkKind) harmlessFallback ??= hit;
+    else return hit;
   }
-  return guardedFallback;
+  return harmlessFallback ?? guardedFallback;
 }
 
 interface GuardFact {
@@ -1704,7 +1778,7 @@ function extractAtomicGuard(rawClause: string, isPython: boolean): GuardFact[] {
   // Path traversal rejection: `x.includes('..')` / `'..' in x` -> safe when FALSE!
   if (
     (clause.includes("'..'") || clause.includes('".."')) &&
-    (clause.includes('.includes(') || clause.includes('.contains(') || /\bin\b/.test(clause))
+    (/\.(?:includes|[cC]ontains|HasPrefix)\(/.test(clause) || /\bin\b/.test(clause))
   ) {
     const m = /^([A-Za-z_][A-Za-z0-9_.]*)\.(?:includes|contains)\(/.exec(clause);
     if (m?.[1]) {
@@ -1719,6 +1793,18 @@ function extractAtomicGuard(rawClause: string, isPython: boolean): GuardFact[] {
   const startsMatch = /^([A-Za-z_][A-Za-z0-9_.]*)\.startsWith\(([^)]+)\)/.exec(clause);
   if (startsMatch?.[1]) {
     out.push({ accessPath: startsMatch[1], scope: 'fs-path', holdsWhenTrue: !negated });
+    return out;
+  }
+
+  const [, begins] = /\bstrings\.HasPrefix\(([^,()]+),/.exec(clause) ?? [];
+  if (begins) {
+    pushPathsFromArgs(begins, 'fs-path', true);
+    return out;
+  }
+
+  // `hmac.compare_digest(sign(body), sent)`: the body is what the one who holds the key has written.
+  if (clause.includes('compare_digest(')) {
+    pushPathsFromArgs(clause, 'dynamic-exec', true);
     return out;
   }
 
@@ -1805,7 +1891,13 @@ function extractBranchGuards(
 // ---------------------------------------------------------------------------
 
 type ParsedAssignment =
-  | { readonly kind: 'vars'; readonly targets: string[]; readonly rhs: string }
+  | {
+      readonly kind: 'vars';
+      readonly targets: string[];
+      readonly rhs: string;
+      /** Only for `+=`: what is put behind the old value. */
+      readonly added?: string;
+    }
   | {
       readonly kind: 'destructure';
       readonly fields: Array<{ prop: string; local: string }>;
@@ -1816,6 +1908,7 @@ type ParsedAssignment =
       readonly objectPath: string;
       readonly prop: string;
       readonly rhs: string;
+      readonly added?: string;
     };
 
 function parseAssignment(line: string): ParsedAssignment | null {
@@ -1883,6 +1976,14 @@ function parseAssignment(line: string): ParsedAssignment | null {
   const lhs = trimmed.slice(0, eqIdx).trim();
   const rhs = trimmed.slice(rhsStart).replace(/;\s*$/, '').trim();
   if (!lhs || !rhs) return null;
+
+  // `sql += ' AND id=' + id`: the value is the old one with something behind it.
+  if (lhs.endsWith('+')) {
+    const target = lhs.slice(0, -1).trim();
+    if (!ACCESS_PATH_RE.test(target) || /\.(?:inner|outer)HTML$/.test(target)) return null;
+    const longer = parseAssignment(`${target} = ${target} + ${rhs}`);
+    return longer?.kind === 'destructure' ? null : longer && { ...longer, added: rhs };
+  }
 
   const declStripped = lhs
     .replace(/^(?:export\s+)?(?:const|let|var)\s+/, '')
@@ -2044,7 +2145,8 @@ function parseTopCallExpr(rhs: string): { calleeName: string; args: string[] } |
 interface DetectedSinkHit {
   readonly sinkKind: DataflowSinkKind;
   readonly origin: TaintOrigin;
-  readonly detail: string;
+  /** What the input does there, to be read behind `Untrusted ... input`. */
+  readonly reaches: string;
   readonly sanitized: boolean;
 }
 
@@ -2077,6 +2179,7 @@ function detectSinksOnStmt(
   line: string,
   ext: string,
   state: TaintState,
+  shellCalls: RegExp | null,
   resolveInlineSource?: (expr: string) => TaintOrigin | null,
 ): DetectedSinkHit[] {
   const hits: DetectedSinkHit[] = [];
@@ -2092,6 +2195,7 @@ function detectSinksOnStmt(
   const isPython = ext === '.py';
   if (
     !ANY_SINK_LINE_RE.test(line) &&
+    !shellCalls?.test(line) &&
     !(isPython && (line.includes('open(') || line.includes('compile(')))
   ) {
     return hits;
@@ -2102,90 +2206,85 @@ function detectSinksOnStmt(
     sinkKind: DataflowSinkKind,
   ): { origin: TaintOrigin; guarded: boolean } | null => {
     const existing = lookupExprTaint(expr, state, isPython, sinkKind);
-    if (existing) return existing;
-    if (resolveInlineSource) {
-      const inlineOrigin = resolveInlineSource(expr);
-      if (inlineOrigin) {
-        return { origin: inlineOrigin, guarded: false };
-      }
-    }
-    return null;
+    const origin = existing?.origin ?? resolveInlineSource?.(expr);
+    if (!origin) return null;
+    const holdsInput = (part: string): boolean =>
+      lookupExprTaint(part, state, isPython) !== null || !!resolveInlineSource?.(part);
+    const harmlessIn = [...stillHarmless(expr, origin.harmlessIn)];
+    if (isAnswer(expr, holdsInput)) harmlessIn.push('answer');
+    if (cannotHarm(harmlessIn, sinkKind)) return null;
+    return { origin: { ...origin, harmlessIn }, guarded: existing?.guarded ?? false };
   };
 
   // 1. Raw HTML sinks
   const isHtmlAssign =
     line.includes('.innerHTML') ||
     line.includes('.outerHTML') ||
-    line.includes('dangerouslySetInnerHTML') ||
-    line.includes('document.write(') ||
-    line.includes('mark_safe(') ||
-    line.includes('template.HTML(');
-  if (isHtmlAssign) {
+    line.includes('dangerouslySetInnerHTML');
+  const htmlOpen = isHtmlAssign ? -1 : openOfFirst(line, HTML_SINK_CALLS);
+  const answerOpen = openOfFirst(line, HTML_ANSWER_CALLS);
+  if (isHtmlAssign || htmlOpen >= 0) {
     const eqPos = line.indexOf('=');
-    const expr = eqPos >= 0 ? line.slice(eqPos + 1) : line;
+    const expr =
+      htmlOpen >= 0
+        ? extractCallArgs(line, htmlOpen).join(', ')
+        : eqPos >= 0
+          ? line.slice(eqPos + 1)
+          : line;
     const hit = checkExpr(expr, 'raw-html');
     if (hit) {
       hits.push({
         sinkKind: 'raw-html',
         origin: hit.origin,
-        detail: `Untrusted ${hit.origin.kind} input reaches raw HTML sink`,
+        reaches: 'reaches raw HTML sink',
         sanitized: hit.guarded || hasSanitizerFor(expr, 'raw-html'),
       });
     }
-  } else if (
-    (line.includes('res.send(') || line.includes('res.end(')) &&
-    (line.includes('<') || line.includes('html'))
-  ) {
-    const idx = line.indexOf('(');
-    const args = extractCallArgs(line, idx);
+  } else if (answerOpen >= 0 && (line.includes('<') || line.includes('html'))) {
+    const args = extractCallArgs(line, answerOpen);
     const first = args[0] ?? '';
     const hit = checkExpr(first, 'raw-html');
     if (hit && (first.includes('<') || first.includes('${') || first.includes('+'))) {
       hits.push({
         sinkKind: 'raw-html',
         origin: hit.origin,
-        detail: `Untrusted ${hit.origin.kind} input interpolated into HTTP HTML response`,
+        reaches: 'interpolated into HTTP HTML response',
         sanitized: hit.guarded || hasSanitizerFor(first, 'raw-html'),
       });
     }
   }
 
   // 2. Shell / command execution sinks
-  const isShellCall =
-    containsAny(line, SHELL_SINK_CALLS) ||
-    (/\bexec\s*\(/.test(line) &&
-      !line.includes('.exec(') &&
-      !line.includes('RegExp') &&
-      !isPython) ||
-    ((line.includes('spawn(') || line.includes('spawnSync(')) &&
-      line.includes('shell:') &&
-      line.includes('true'));
-  if (isShellCall) {
+  let shellOpen = openOfFirst(line, SHELL_SINK_CALLS);
+  if (shellOpen < 0 && shellCalls) shellOpen = openOfMatch(line, shellCalls);
+  if (shellOpen < 0 && !isPython && !line.includes('RegExp')) {
+    shellOpen = openOfMatch(line, /(?<![\w$.])exec\s*\(/);
+  }
+  if (shellOpen < 0 && line.includes('shell:') && line.includes('true')) {
+    shellOpen = openOfFirst(line, ['spawn(', 'spawnSync(']);
+  }
+  if (shellOpen >= 0) {
     const isSafeArgvNoShell =
-      line.includes('execFile(') ||
-      line.includes('execFileSync(') ||
-      ((line.includes('subprocess.run(') ||
-        line.includes('subprocess.Popen(') ||
-        line.includes('subprocess.call(')) &&
+      hasCall(line, 'execFile(') ||
+      hasCall(line, 'execFileSync(') ||
+      (openOfFirst(line, ['subprocess.run(', 'subprocess.Popen(', 'subprocess.call(']) >= 0 &&
         !line.includes('shell=True') &&
         !line.includes('shell = True')) ||
-      ((line.includes('exec.Command(') || line.includes('Command::new(')) &&
+      (openOfFirst(line, ['exec.Command(', 'Command::new(']) >= 0 &&
         !line.includes('"sh"') &&
         !line.includes("'sh'") &&
         !line.includes('"bash"') &&
         !line.includes("'bash'") &&
         !line.includes('"cmd"'));
-    const openIdx = line.indexOf('(');
-    const args = extractCallArgs(line, openIdx);
-    const expr = line.includes('Command::new(')
-      ? line.slice(Math.max(0, openIdx))
-      : args.join(', ') || line;
+    const expr = hasCall(line, 'Command::new(')
+      ? line.slice(shellOpen)
+      : extractCallArgs(line, shellOpen).join(', ') || line;
     const hit = checkExpr(expr, 'shell');
     if (hit) {
       hits.push({
         sinkKind: 'shell',
         origin: hit.origin,
-        detail: `Untrusted ${hit.origin.kind} input reaches shell execution sink`,
+        reaches: 'reaches shell execution sink',
         sanitized: hit.guarded || isSafeArgvNoShell || hasSanitizerFor(expr, 'shell'),
       });
     }
@@ -2193,13 +2292,21 @@ function detectSinksOnStmt(
 
   // 3. SQL query sinks (only flag interpolated/concatenated query strings, never parameterized `?`/`$1`)
   for (const marker of SQL_SINK_CALLS) {
-    const mIdx = line.indexOf(marker);
+    const mIdx = callIndex(line, marker);
     if (mIdx < 0) continue;
-    if (marker === '.exec(' && /(?:RE|Re|Regex|regex|pattern)\.exec\(/.test(line)) continue;
+    // `cp.exec(` starts a shell and asks no database.
+    if (
+      marker === '.exec(' &&
+      (shellCalls?.test(line) || /(?:RE|Re|Regex|regex|pattern)\.exec\(/.test(line))
+    )
+      continue;
     const openIdx = mIdx + marker.length - 1;
     const args = extractCallArgs(line, openIdx);
+    // In Go the context of the question stands before it.
+    if (GO_CONTEXT_ARG_RE.test(args[0] ?? '')) args.shift();
     const queryArg = args[0] ?? '';
     if (!queryArg) continue;
+    if (marker.endsWith('.get(') && STORE_KEY_RE.test(queryArg)) continue;
 
     const isPureQuotedLiteral =
       (queryArg.startsWith("'") && queryArg.endsWith("'") && !queryArg.includes('+')) ||
@@ -2212,7 +2319,7 @@ function detectSinksOnStmt(
           hits.push({
             sinkKind: 'sql',
             origin: bindHit.origin,
-            detail: 'Parameterized SQL query safely binds input',
+            reaches: 'is bound to a parameter of the SQL query',
             sanitized: true,
           });
         }
@@ -2236,7 +2343,7 @@ function detectSinksOnStmt(
         hits.push({
           sinkKind: 'sql',
           origin: hit.origin,
-          detail: `Untrusted ${hit.origin.kind} input interpolated into SQL query`,
+          reaches: 'interpolated into SQL query',
           sanitized: hit.guarded || hasSanitizerFor(queryArg, 'sql'),
         });
       }
@@ -2245,19 +2352,8 @@ function detectSinksOnStmt(
   }
 
   // 4. Filesystem path sinks
-  const isPythonOpen = isPython && /\bopen\s*\(/.test(line);
-  let fsOpenIdx = -1;
-  if (isPythonOpen) {
-    fsOpenIdx = line.indexOf('open(') + 4;
-  } else {
-    for (const marker of FS_SINK_CALLS) {
-      const idx = line.indexOf(marker);
-      if (idx >= 0) {
-        fsOpenIdx = idx + marker.length - 1;
-        break;
-      }
-    }
-  }
+  const pythonOpen = isPython ? openOfMatch(line, /(?<![\w$])open\s*\(/) : -1;
+  const fsOpenIdx = pythonOpen >= 0 ? pythonOpen : openOfFirst(line, FS_SINK_CALLS);
   if (fsOpenIdx >= 0) {
     const args = extractCallArgs(line, fsOpenIdx);
     const pathArg = args[0] ?? '';
@@ -2266,7 +2362,7 @@ function detectSinksOnStmt(
       hits.push({
         sinkKind: 'fs-path',
         origin: hit.origin,
-        detail: `Untrusted ${hit.origin.kind} input flows into filesystem path operation`,
+        reaches: 'flows into filesystem path operation',
         sanitized: hit.guarded || state.seenPathGuard || hasSanitizerFor(pathArg, 'fs-path'),
       });
     }
@@ -2275,14 +2371,12 @@ function detectSinksOnStmt(
   // 5. SSRF sinks (outbound HTTP/network client where URL/host is attacker-controlled)
   for (let si = 0; si < SSRF_SINK_CALLS.length; si++) {
     const spec = SSRF_SINK_CALLS[si]!;
-    const idx = line.indexOf(spec.marker);
+    const idx = callIndex(line, spec.marker);
     if (idx < 0) continue;
     // Avoid matching `something.fetch(` unless standalone or `globalThis.fetch(` / `window.fetch(`
     if (spec.marker === 'fetch(' && idx > 0) {
-      const prev = line[idx - 1];
-      if (prev && /[A-Za-z0-9_$]/.test(prev)) continue;
       if (
-        prev === '.' &&
+        line[idx - 1] === '.' &&
         !line.slice(Math.max(0, idx - 12), idx).endsWith('globalThis.') &&
         !line.slice(Math.max(0, idx - 8), idx).endsWith('window.')
       ) {
@@ -2293,12 +2387,13 @@ function detectSinksOnStmt(
     const args = extractCallArgs(line, openIdx);
     const urlArg = args[spec.argIndex] ?? '';
     if (!urlArg || isConstantLocalBaseUrl(urlArg)) continue;
+    if (hostIsFixed(urlArg, (part) => checkExpr(part, 'ssrf') !== null)) continue;
     const hit = checkExpr(urlArg, 'ssrf');
     if (hit) {
       hits.push({
         sinkKind: 'ssrf',
         origin: hit.origin,
-        detail: `Untrusted ${hit.origin.kind} input controls outbound request URL (SSRF)`,
+        reaches: 'controls outbound request URL (SSRF)',
         sanitized: hit.guarded || hasSanitizerFor(urlArg, 'ssrf'),
       });
     }
@@ -2306,28 +2401,13 @@ function detectSinksOnStmt(
   }
 
   // 6. Unsafe dynamic code execution sinks (`eval`, `new Function`, `vm.runInNewContext`, Python `exec`/`compile`)
-  let dynOpenIdx = -1;
-  for (let di = 0; di < DYNAMIC_EXEC_MARKERS.length; di++) {
-    const m = DYNAMIC_EXEC_MARKERS[di]!;
-    const idx = line.indexOf(m);
-    if (idx >= 0) {
-      dynOpenIdx = idx + m.length - 1;
-      break;
-    }
-  }
-  if (dynOpenIdx < 0 && /\beval\s*\(/.test(line) && !line.includes('.eval(')) {
-    const m = /\beval\s*\(/.exec(line);
-    if (m) dynOpenIdx = m.index + m[0].length - 1;
-  }
-  if (
-    dynOpenIdx < 0 &&
-    isPython &&
-    /\b(?:exec|compile)\s*\(/.test(line) &&
-    !line.includes('.exec(') &&
-    !line.includes('.compile(')
-  ) {
-    const m = /\b(?:exec|compile)\s*\(/.exec(line);
-    if (m) dynOpenIdx = m.index + m[0].length - 1;
+  let dynOpenIdx = openOfFirst(line, DYNAMIC_EXEC_MARKERS);
+  if (dynOpenIdx < 0) dynOpenIdx = openOfMatch(line, /(?<![\w$.])eval\s*\(/);
+  if (dynOpenIdx < 0 && isPython) {
+    dynOpenIdx = openOfMatch(line, /(?<![\w$.])(?:exec|compile)\s*\(/);
+    // A pickle names the functions that run when it is read.
+    if (dynOpenIdx < 0)
+      dynOpenIdx = openOfMatch(line, /(?<!\w)(?:_|c)?(?:[pP]ickle|dill)\.loads?\(/);
   }
   if (dynOpenIdx >= 0) {
     const args = extractCallArgs(line, dynOpenIdx);
@@ -2337,8 +2417,28 @@ function detectSinksOnStmt(
       hits.push({
         sinkKind: 'dynamic-exec',
         origin: hit.origin,
-        detail: `Untrusted ${hit.origin.kind} input flows into dynamic code execution sink`,
+        reaches: 'flows into dynamic code execution sink',
         sanitized: hit.guarded || hasSanitizerFor(codeExpr, 'dynamic-exec'),
+      });
+    }
+  }
+
+  // 7. An answer that sends the browser on, where the address begins with the input
+  const redirectOpen = openOfFirst(line, REDIRECT_CALLS);
+  if (redirectOpen >= 0) {
+    const [first = '', second] = extractCallArgs(line, redirectOpen);
+    const address = second !== undefined && /^\d{3}$/.test(first.trim()) ? second : first;
+    const value = leadingValue(address);
+    const hit = value === null ? null : checkExpr(value, 'open-redirect');
+    if (hit && value !== null) {
+      hits.push({
+        sinkKind: 'open-redirect',
+        origin: hit.origin,
+        reaches: 'decides where the browser is sent (open redirect)',
+        sanitized:
+          hit.guarded ||
+          isPathGuarded(state, value.replaceAll('?.', '.'), 'open-redirect') ||
+          hasSanitizerFor(address, 'open-redirect'),
       });
     }
   }
@@ -2362,6 +2462,10 @@ interface FunctionUnit {
   readonly path: string;
   readonly name: string;
   readonly startLine: number;
+  /** The first line behind the signature. */
+  readonly bodyLine: number;
+  /** What stands behind the signature on its own line, as in `function f() { return 1; }`. */
+  readonly onHead: string;
   readonly endLine: number;
   readonly maxLines: number;
   readonly ext: string;
@@ -2370,13 +2474,26 @@ interface FunctionUnit {
   readonly params: Array<{ name: string; raw: string }>;
   readonly isTauriCommand: boolean;
   readonly isHttpHandler: boolean;
+  /** Names that hold what a request says from the first line on. */
+  readonly given: readonly Given[];
+  /** A function that stands in a call. The first and the last line belong to that call. */
+  readonly inCall: boolean;
+  /** Handlers inside this function. They are read on their own, and their lines not here. */
+  readonly handlers: readonly Handler[];
+  /** How this file starts a shell, besides the names that are always known. */
+  readonly shellCalls: RegExp | null;
+  /** How this file reads a request, besides the names that are always known. */
+  readonly reads: RegExp | null;
+  /** The ones of them that cannot hold a `/`. */
+  readonly pathParts: RegExp | null;
 }
 
 interface ParamSinkSummary {
   readonly paramIdx: number;
   readonly sinkKind: DataflowSinkKind;
   readonly sinkLine: number;
-  readonly detail: string;
+  readonly reaches: string;
+  readonly harmlessIn: HarmlessIn;
   readonly assignStep?: DataflowTraceStep;
 }
 
@@ -2385,6 +2502,7 @@ interface ParamCallSummary {
   readonly calleeName: string;
   readonly targetArgIdx: number;
   readonly callLine: number;
+  readonly harmlessIn?: HarmlessIn;
 }
 
 interface ReturnSummary {
@@ -2393,6 +2511,7 @@ interface ReturnSummary {
     readonly returnLine: number;
     readonly steps: readonly DataflowTraceStep[];
     readonly looksLikeSql?: boolean;
+    readonly harmlessIn?: HarmlessIn;
   } | null;
   readonly directSourceFields: ReadonlyMap<
     string,
@@ -2400,6 +2519,7 @@ interface ReturnSummary {
       readonly kind: DataflowSourceKind;
       readonly returnLine: number;
       readonly steps: readonly DataflowTraceStep[];
+      readonly harmlessIn?: HarmlessIn;
     }
   >;
   readonly fromParams: ReadonlySet<number>;
@@ -2433,12 +2553,14 @@ type ResolveReturnSummaryFn = (
 } | null;
 
 const JS_FAST_SOURCE_RE =
-  /(?:process\.argv|searchParams\.get\(|ipcMain\.(?:handle|on)\(|(?:ev|event)\.data|addEventListener\(['"]message['"]|req\.(?:body|query|params|headers|url)|request\.(?:body|query|params|headers|args|form|json|get_json|values|GET|POST))/;
+  /(?:process\.argv|searchParams\.get\(|ipcMain\.(?:handle|on)\(|(?:ev|event)\.data|addEventListener\(['"]message['"]|req\.(?:body|query|params|headers|url|(?:param|json|formData|parseBody)\()|ctx\.(?:query|params|headers)|request\.(?:body|query|params|headers|args|form|json|get_json|values|GET|POST))/;
 
 function fileHasPotentialSource(text: string, ext: string): boolean {
   if (ext === '.py') {
     if (text.includes('sys.argv')) return true;
-    return text.includes('request.') && hasRequestHttpField(text);
+    if (text.includes('request.') && (hasRequestHttpField(text) || PY_REQUEST_RE.test(text)))
+      return true;
+    return mayHoldRoutes(text, ext);
   }
   if (ext === '.go') {
     return (
@@ -2460,25 +2582,141 @@ function fileHasPotentialSource(text: string, ext: string): boolean {
     );
   }
   // JS/TS: single-pass compiled regex (2.4x faster than 10 sequential whole-file .includes() passes).
-  return JS_FAST_SOURCE_RE.test(text);
+  return JS_FAST_SOURCE_RE.test(text) || mayHoldRoutes(text, ext);
+}
+
+/** The same for a whole file, whose place can say what is given to its functions. */
+function fileMayHoldSource(path: string, text: string, ext: string): boolean {
+  if (fileHasPotentialSource(text, ext)) return true;
+  if (ext === '.go') return goRequestReads(text)?.test(text) ?? false;
+  return ext !== '.py' && ext !== '.rs' && mayBeGiven(path, text);
 }
 
 function fileHasPotentialSink(text: string): boolean {
   return ANY_SINK_LINE_RE.test(text);
 }
 
-function parseUnitAst(unit: FunctionUnit, lines: readonly string[]): StmtNode[] {
-  const isPython = unit.ext === '.py';
-  const end = Math.min(lines.length, unit.endLine, unit.startLine + MAX_UNIT_LINES);
-  const rawLines: Array<{ ln: number; raw: string; stripped: string }> = [];
-  // Skip signature line itself for brace languages so its `{` doesn't skew block stack.
-  const firstBodyLine = unit.name === '<module>' ? unit.startLine : unit.startLine + 1;
-  for (let ln = firstBodyLine; ln <= end; ln++) {
-    const raw = lines[ln - 1] ?? '';
-    if (raw.length > MAX_LINE_CHARS) continue;
-    rawLines.push({ ln, raw, stripped: stripLineComment(raw, isPython) });
+/** The text of the scripts in a Vue or a Svelte file. Everything else is an empty line. */
+function onlyScripts(text: string): string {
+  let out = '';
+  let at = 0;
+  const blank = (to: number): string => text.slice(at, to).replace(/[^\n]+/g, '');
+  for (const { start, end } of scriptParts(text)) {
+    out += `${blank(start)}${text.slice(start, end)}`;
+    at = end;
   }
-  return isPython ? parsePythonBodyAst(rawLines) : parseBraceBodyAst(rawLines);
+  return out + blank(text.length);
+}
+
+/** The lines that stand in no function, and null for the others. */
+function linesOutside(lines: readonly string[], units: readonly FunctionUnit[]): (string | null)[] {
+  const out: (string | null)[] = [...lines];
+  for (const u of units) {
+    const open = u.inCall ? 1 : 0;
+    out.fill(null, u.startLine + open - 1, u.endLine - open);
+  }
+  return out;
+}
+
+/** What stands in no function of a file, as if it were one. */
+function moduleUnit(
+  file: { readonly path: string; readonly ext: string; readonly lines: number },
+  endLine: number,
+  shellCalls: RegExp | null,
+): FunctionUnit {
+  return {
+    key: `${file.path}:1:<module>`,
+    path: file.path,
+    name: '<module>',
+    startLine: 1,
+    bodyLine: 1,
+    onHead: '',
+    endLine,
+    maxLines: file.lines,
+    ext: file.ext,
+    preciseId: null,
+    symbolId: null,
+    params: [],
+    isTauriCommand: false,
+    isHttpHandler: false,
+    given: [],
+    inCall: false,
+    handlers: [],
+    shellCalls,
+    reads: null,
+    pathParts: null,
+  };
+}
+
+interface UnitLine {
+  readonly ln: number;
+  readonly raw: string;
+  readonly stripped: string;
+}
+
+/** The statements of a function, and why they are not all of them. */
+function statementsOf(
+  unit: FunctionUnit,
+  lines: readonly string[],
+): { list: UnitLine[]; left: string | null } {
+  const isPython = unit.ext === '.py';
+  const list: UnitLine[] = [];
+  let left: string | null = null;
+  const tooLong = (ln: number, text: string): void => {
+    if (mayMatter(text, unit.ext)) left ??= `line ${ln} is too long to follow a data flow in it`;
+  };
+  const add = (ln: number, raw: string): boolean => {
+    if (list.length >= MAX_AST_NODES) {
+      if (!mayMatter(raw, unit.ext)) return true;
+      left ??= `the function at line ${unit.startLine} is too long to follow a data flow to its end`;
+      return false;
+    }
+    const last = list.at(-1);
+    // Only the first of these lines names the program: `Command::new("sh")`, `.arg("-c")`, `.arg(dir)`.
+    if (unit.ext === '.rs' && last?.stripped.includes('Command::new(') && /^\s*\./.test(raw)) {
+      const stripped = `${last.stripped}${stripLineComment(raw, false).trim()}`;
+      if (stripped.length > MAX_STATEMENT_CHARS) tooLong(ln, stripped);
+      else list[list.length - 1] = { ...last, stripped };
+    } else if (raw.length > MAX_STATEMENT_CHARS) tooLong(ln, raw);
+    else list.push({ ln, raw, stripped: stripLineComment(raw, isPython) });
+    return true;
+  };
+  if (unit.bodyLine > unit.startLine) {
+    const head = lines
+      .slice(unit.startLine - 1, unit.bodyLine - 1)
+      .find((l) => l.length > MAX_LINE_CHARS);
+    if (head !== undefined) tooLong(unit.bodyLine - 1, head);
+  }
+  // The signature itself is not among them, so that its `{` does not count as a block.
+  for (const part of splitStatements(unit.onHead)) add(unit.bodyLine - 1, part);
+  for (let ln = unit.bodyLine; ln <= Math.min(lines.length, unit.endLine); ln++) {
+    if (unit.handlers.some((h) => ln > h.startLine && ln < h.endLine)) continue;
+    const raw = lines[ln - 1] ?? '';
+    if (raw === '') continue;
+    if (raw.length > MAX_LINE_CHARS) {
+      tooLong(ln, raw);
+      continue;
+    }
+    const text = isPython && raw.includes(';') ? stripLineComment(raw, true) : raw;
+    const parts = text.includes(';') ? splitStatements(text) : [text];
+    // In Python the spaces before a statement say how deep it stands.
+    if (isPython && parts.length > 1) {
+      const deep = /^\s*/.exec(raw)?.[0] ?? '';
+      for (const [i, part] of parts.entries()) parts[i] = `${deep}${part.trim()}`;
+    }
+    if (!parts.every((part) => add(ln, part))) break;
+  }
+  return { list, left };
+}
+
+/** Whether a text that was not searched holds an input or a dangerous call. */
+function mayMatter(text: string, ext: string): boolean {
+  return fileHasPotentialSource(text, ext) || fileHasPotentialSink(text);
+}
+
+function parseUnitAst(unit: FunctionUnit, lines: readonly string[]): StmtNode[] {
+  const { list } = statementsOf(unit, lines);
+  return unit.ext === '.py' ? parsePythonBodyAst(list) : parseBraceBodyAst(list);
 }
 
 const DATAFLOW_HEX64_RE = /^[0-9a-f]{64}$/;
@@ -2535,7 +2773,12 @@ const REQ_FIELD_NEEDLES = [
   'req.params',
   'req.headers',
   'req.url',
+  'req.param(',
+  'req.json(',
+  'req.formData(',
+  'req.parseBody(',
 ] as const;
+const CTX_FIELD_NEEDLES = ['ctx.query', 'ctx.params', 'ctx.headers'] as const;
 const REQUEST_FIELD_NEEDLES = [
   'request.body',
   'request.query',
@@ -2550,6 +2793,12 @@ const REQUEST_FIELD_NEEDLES = [
   'request.POST',
 ] as const;
 const PY_BASE_SOURCE_NEEDLES = ['sys.argv'] as const;
+const PY_REQUEST_NEEDLES = [
+  'request.data',
+  'request.get_data',
+  'request.files',
+  'request.cookies',
+] as const;
 const GO_SOURCE_NEEDLES = [
   'os.Args',
   'r.URL.Query(',
@@ -2570,7 +2819,7 @@ const RS_SOURCE_NEEDLES = [
  * Finds all 1-based line numbers in `text` that contain a potential boundary source marker using
  * whole-file native SIMD `indexOf` jumps instead of scanning every line individually.
  */
-function collectPotentialSourceLines(text: string, ext: string): number[] {
+function collectPotentialSourceLines(text: string, ext: string, reads: RegExp | null): number[] {
   const hitOffsets: number[] = [];
   const scanNeedles = (list: readonly string[]): void => {
     for (let ni = 0; ni < list.length; ni++) {
@@ -2585,14 +2834,19 @@ function collectPotentialSourceLines(text: string, ext: string): number[] {
   };
   if (ext === '.py') {
     scanNeedles(PY_BASE_SOURCE_NEEDLES);
-    if (text.includes('request.')) scanNeedles(REQUEST_FIELD_NEEDLES);
+    if (text.includes('request.')) {
+      scanNeedles(REQUEST_FIELD_NEEDLES);
+      scanNeedles(PY_REQUEST_NEEDLES);
+    }
   } else if (ext === '.go') {
     scanNeedles(GO_SOURCE_NEEDLES);
+    if (reads) for (const m of text.matchAll(new RegExp(reads, 'g'))) hitOffsets.push(m.index);
   } else if (ext === '.rs') {
     scanNeedles(RS_SOURCE_NEEDLES);
   } else {
     scanNeedles(JS_BASE_SOURCE_NEEDLES);
     if (text.includes('req.')) scanNeedles(REQ_FIELD_NEEDLES);
+    if (text.includes('ctx.')) scanNeedles(CTX_FIELD_NEEDLES);
     if (text.includes('request.')) scanNeedles(REQUEST_FIELD_NEEDLES);
   }
   if (hitOffsets.length === 0) return [];
@@ -2666,12 +2920,13 @@ function analyzeFunctionBody(
       readonly kind: DataflowSourceKind;
       readonly returnLine: number;
       readonly steps: readonly DataflowTraceStep[];
+      readonly harmlessIn?: HarmlessIn;
     }
   >();
   const returnFromParams = new Set<number>();
   let sanitizedCount = 0;
 
-  const end = Math.min(lines.length, unit.endLine, unit.startLine + MAX_UNIT_LINES);
+  const end = Math.min(lines.length, unit.endLine);
   if (
     modeOpts.runDirect &&
     !modeOpts.knownDirectSource &&
@@ -2721,10 +2976,73 @@ function analyzeFunctionBody(
       GLOBAL_UNIT_AST_CACHE.set(astKey, ast);
     }
   }
+  let redirects: boolean | null = null;
+  /** Whether a redirect stands in this function. */
+  const sendsOn = (): boolean => {
+    redirects ??= lines.slice(unit.startLine - 1, end).some((l) => l.includes('.redirect('));
+    return redirects;
+  };
   const seenSinkLine = new Set<string>();
   const seenCallKey = new Set<string>();
   let evalSteps = 0;
-  const MAX_EVAL_STEPS = 2_000;
+  const MAX_EVAL_STEPS = 4 * MAX_AST_NODES;
+
+  const sourceKindOf = (expr: string): DataflowSourceKind | null =>
+    detectDirectSourceKind(expr, unit.ext) ?? (unit.reads?.test(expr) ? 'http' : null);
+
+  /** Whether the request is read in a way that usually says which thing is meant. */
+  const namesAThing = (expr: string): boolean =>
+    isPython
+      ? PY_REQUEST_RE.test(expr) && !hasRequestHttpField(expr)
+      : unit.reads?.test(expr) === true && !GO_REQUEST_RE.test(expr);
+
+  const bringsInput = (expr: string, state: TaintState, mode: 'direct' | 'param'): boolean => {
+    if (hasAnySanitizer(expr)) return false;
+    if (mode === 'direct' && sourceKindOf(expr)) return true;
+    const hit = lookupExprTaint(expr, state, isPython);
+    return hit !== null && !hit.guarded;
+  };
+
+  /** Whether all input in `text` is an ending of a file name or a part of the address without a `/`. */
+  const holdsNoFolder = (text: string, isInput: (part: string) => boolean): boolean => {
+    let rest = text.replace(FILE_ENDING_RE, '""');
+    if (unit.pathParts) rest = rest.replace(unit.pathParts, '""');
+    return rest !== text && !isInput(rest);
+  };
+
+  /** For which calls the value of `text` is harmless, when `was` says it of the input in it. */
+  const harmlessAs = (
+    text: string,
+    state: TaintState,
+    was?: HarmlessIn,
+    /** What the called function gives back is known. */
+    followed = false,
+  ): HarmlessIn | undefined => {
+    const out = new Set(stillHarmless(text, was));
+    if (!was && namesAThing(text)) out.add('names a thing');
+    if (leadingValue(text) === null || onlyWhereItCameFrom(text)) out.add('open-redirect');
+    const isInput = (part: string): boolean =>
+      sourceKindOf(part) !== null || lookupExprTaint(part, state, isPython) !== null;
+    if (!followed && isAnswer(text, isInput)) out.add('answer');
+    if (hostIsFixed(text, isInput)) out.add('ssrf');
+    if (holdsNoFolder(text, isInput)) out.add('fs-path');
+    if (SIGNED_RE.test(text)) out.add('dynamic-exec');
+    return out.size > 0 ? [...out] : undefined;
+  };
+
+  /** The names of this function that begin as an SQL text, for one that grows with `+=`. */
+  let sqlNames: ReadonlySet<string> | null = null;
+  const beginsAsSql = (name: string): boolean => {
+    sqlNames ??= new Set(
+      [
+        ...lines
+          .slice(unit.startLine - 1, end)
+          .join('\n')
+          .matchAll(SQL_BEGINS_RE),
+      ].map((m) => m[1] ?? ''),
+    );
+    return sqlNames.has(name);
+  };
 
   const evalSimpleStmt = (
     ln: number,
@@ -2736,7 +3054,7 @@ function analyzeFunctionBody(
   ): void => {
     if (!text) return;
 
-    const directStmtSource = mode === 'direct' ? detectDirectSourceKind(text, unit.ext) : null;
+    const directStmtSource = mode === 'direct' ? sourceKindOf(text) : null;
 
     // Ultra-fast skip: when no variables are tainted and no direct boundary source appears on this
     // statement, the ONLY way taint can enter is an assignment whose RHS calls a source-returning helper.
@@ -2759,9 +3077,17 @@ function analyzeFunctionBody(
       }
     }
 
+    // Werkzeug's check throws when the path leaves its folder.
+    if (/^safe_join\s*\(/.test(text)) state.seenPathGuard = true;
+    // Go asks this how a path stands to its folder, and turns back when it is not inside.
+    if (text.includes('filepath.Rel(')) state.seenPathGuard = true;
+
     // 1. Assignment / field-sensitive propagation / inter-procedural return summary lookup
     const assign = parseAssignment(text);
-    if (assign) {
+    // What is put behind a text can only make it dangerous, never clean.
+    const added = assign && assign.kind !== 'destructure' ? assign.added : undefined;
+    const addsNothing = added !== undefined && !bringsInput(added, state, mode);
+    if (assign && !addsNothing) {
       const loc = makeLoc(sourceId, commit, unit.path, ln, ln, unit.maxLines);
 
       if (assign.kind === 'vars' && assign.targets.length === 1) {
@@ -2773,7 +3099,7 @@ function analyzeFunctionBody(
           state.cleanPaths.delete(target);
           for (const entry of objFields) {
             const fieldPath = `${target}.${entry.key}`;
-            const fSrc = directStmtSource ? detectDirectSourceKind(entry.valueExpr) : null;
+            const fSrc = directStmtSource ? sourceKindOf(entry.valueExpr) : null;
             const fTaint = lookupExprTaint(entry.valueExpr, state, isPython);
             const isSan = fSrc || fTaint ? hasAnySanitizer(entry.valueExpr) : false;
             if ((fSrc || fTaint) && !isSan && !(fTaint && fTaint.guarded && !fSrc)) {
@@ -2782,6 +3108,7 @@ function analyzeFunctionBody(
                   kind: fSrc,
                   paramIdx: null,
                   varName: fieldPath,
+                  harmlessIn: harmlessAs(entry.valueExpr, state),
                   steps: [
                     {
                       role: 'source',
@@ -2797,6 +3124,7 @@ function analyzeFunctionBody(
                   paramIdx: fTaint.origin.paramIdx,
                   varName: fieldPath,
                   looksLikeSql: fTaint.origin.looksLikeSql,
+                  harmlessIn: harmlessAs(entry.valueExpr, state, fTaint.origin.harmlessIn),
                   steps: [
                     ...fTaint.origin.steps.slice(0, 6),
                     {
@@ -2820,7 +3148,7 @@ function analyzeFunctionBody(
       }
 
       if (assign.kind === 'destructure') {
-        const rhsSource = directStmtSource ? detectDirectSourceKind(assign.rhs) : null;
+        const rhsSource = directStmtSource ? sourceKindOf(assign.rhs) : null;
         const rhsBasePath = ACCESS_PATH_RE.test(assign.rhs) ? assign.rhs : null;
         const rhsWholeHit = rhsBasePath ? null : lookupExprTaint(assign.rhs, state, isPython);
         for (const { prop, local } of assign.fields) {
@@ -2829,6 +3157,7 @@ function analyzeFunctionBody(
               kind: rhsSource,
               paramIdx: null,
               varName: local,
+              harmlessIn: harmlessAs(assign.rhs, state),
               steps: [
                 {
                   role: 'source',
@@ -2849,6 +3178,7 @@ function analyzeFunctionBody(
               paramIdx: fieldHit.origin.paramIdx,
               varName: local,
               looksLikeSql: fieldHit.origin.looksLikeSql,
+              harmlessIn: harmlessAs(assign.rhs, state, fieldHit.origin.harmlessIn),
               steps: [
                 ...fieldHit.origin.steps.slice(0, 6),
                 {
@@ -2868,9 +3198,10 @@ function analyzeFunctionBody(
       }
 
       // Evaluate RHS: direct source, helper return summary, or local/field taint
-      const rhsSource = directStmtSource ? detectDirectSourceKind(assign.rhs) : null;
+      const rhsSource = directStmtSource ? sourceKindOf(assign.rhs) : null;
       let rhsOrigin: TaintOrigin | null = null;
       let rhsGuarded = false;
+      let followed = false;
       let returnedFields: ReturnSummary['directSourceFields'] | null = null;
 
       if (rhsSource) {
@@ -2913,6 +3244,7 @@ function analyzeFunctionBody(
               ? resolveReturnSummary(unit, topCall.calleeName, ln, taintedArgIdx)
               : null;
           if (retInfo) {
+            followed = true;
             if (mode === 'direct' && retInfo.summary.directSource) {
               const ds = retInfo.summary.directSource;
               rhsOrigin = {
@@ -2923,6 +3255,7 @@ function analyzeFunctionBody(
                     ? `${assign.objectPath}.${assign.prop}`
                     : assign.targets[0]!,
                 looksLikeSql: ds.looksLikeSql,
+                harmlessIn: ds.harmlessIn,
                 steps: [
                   ...ds.steps.slice(0, 5),
                   {
@@ -2948,6 +3281,7 @@ function analyzeFunctionBody(
                         ? `${assign.objectPath}.${assign.prop}`
                         : assign.targets[0]!,
                     looksLikeSql: argHit.origin.looksLikeSql,
+                    harmlessIn: argHit.origin.harmlessIn,
                     steps: [
                       ...argHit.origin.steps.slice(0, 5),
                       {
@@ -2979,6 +3313,9 @@ function analyzeFunctionBody(
         rhsOrigin = null;
         returnedFields = null;
       }
+      const harmlessIn = rhsOrigin
+        ? harmlessAs(assign.rhs, state, rhsOrigin.harmlessIn, followed)
+        : undefined;
 
       if (assign.kind === 'prop') {
         const fullPath = `${assign.objectPath}.${assign.prop}`;
@@ -2993,6 +3330,7 @@ function analyzeFunctionBody(
             paramIdx: rhsOrigin.paramIdx,
             varName: fullPath,
             looksLikeSql: rhsOrigin.looksLikeSql || looksSql || undefined,
+            harmlessIn,
             steps: rhsSource
               ? rhsOrigin.steps
               : [
@@ -3020,6 +3358,7 @@ function analyzeFunctionBody(
             kind: fv.kind,
             paramIdx: null,
             varName: fp,
+            harmlessIn: fv.harmlessIn,
             steps: [
               ...fv.steps.slice(0, 5),
               {
@@ -3033,11 +3372,12 @@ function analyzeFunctionBody(
         }
       } else if (rhsOrigin && !rhsGuarded) {
         const looksSql =
-          SQL_VERB_RE.test(assign.rhs) &&
-          (assign.rhs.includes('${') ||
-            assign.rhs.includes('+') ||
-            assign.rhs.includes('format') ||
-            assign.rhs.includes('Sprintf'));
+          (added !== undefined && beginsAsSql(assign.targets[0] ?? '')) ||
+          (SQL_VERB_RE.test(assign.rhs) &&
+            (assign.rhs.includes('${') ||
+              assign.rhs.includes('+') ||
+              assign.rhs.includes('format') ||
+              assign.rhs.includes('Sprintf')));
         for (const target of assign.targets) {
           if (state.tainted.size >= MAX_TAINTED_VARS) break;
           setTaintPath(state, target, {
@@ -3045,6 +3385,7 @@ function analyzeFunctionBody(
             paramIdx: rhsOrigin.paramIdx,
             varName: target,
             looksLikeSql: rhsOrigin.looksLikeSql || looksSql || undefined,
+            harmlessIn,
             steps:
               rhsSource || rhsOrigin.steps[rhsOrigin.steps.length - 1]?.role === 'call'
                 ? rhsOrigin.steps
@@ -3076,7 +3417,7 @@ function analyzeFunctionBody(
 
     const resolveInlineSource = directStmtSource
       ? (expr: string): TaintOrigin | null => {
-          const kind = detectDirectSourceKind(expr);
+          const kind = sourceKindOf(expr);
           if (!kind) return null;
           const label = expr.trim().slice(0, 64) || kind;
           const inlineLoc = makeLoc(sourceId, commit, unit.path, ln, ln, unit.maxLines);
@@ -3084,6 +3425,7 @@ function analyzeFunctionBody(
             kind,
             paramIdx: null,
             varName: label,
+            harmlessIn: harmlessAs(expr, state),
             steps: [
               {
                 role: 'source',
@@ -3097,7 +3439,7 @@ function analyzeFunctionBody(
       : undefined;
 
     // 2. Check sinks on this statement (strictly using current CFG-dominated `state`).
-    const sinkHits = detectSinksOnStmt(text, unit.ext, state, resolveInlineSource);
+    const sinkHits = detectSinksOnStmt(text, unit.ext, state, unit.shellCalls, resolveInlineSource);
     for (const hit of sinkHits) {
       if (hit.sanitized) {
         sanitizedCount++;
@@ -3111,7 +3453,7 @@ function analyzeFunctionBody(
           sourceKind: hit.origin.kind,
           sinkKind: hit.sinkKind,
           sinkLine: ln,
-          detail: hit.detail,
+          detail: `Untrusted ${hit.origin.kind} input ${hit.reaches}`,
           origin: hit.origin,
         });
       } else if (trackedParamIdx !== null) {
@@ -3119,7 +3461,8 @@ function analyzeFunctionBody(
           paramIdx: trackedParamIdx,
           sinkKind: hit.sinkKind,
           sinkLine: ln,
-          detail: hit.detail,
+          reaches: hit.reaches,
+          harmlessIn: hit.origin.harmlessIn ?? [],
           ...(hit.origin.steps.length > 1
             ? { assignStep: hit.origin.steps[hit.origin.steps.length - 1] }
             : {}),
@@ -3161,7 +3504,7 @@ function analyzeFunctionBody(
               calleeName,
               argIndex: ai,
               line: ln,
-              origin,
+              origin: { ...origin, harmlessIn: harmlessAs(argExpr, state, origin.harmlessIn) },
             });
           } else if (trackedParamIdx !== null) {
             paramCalls.push({
@@ -3169,6 +3512,7 @@ function analyzeFunctionBody(
               calleeName,
               targetArgIdx: ai,
               callLine: ln,
+              harmlessIn: harmlessAs(argExpr, state, origin.harmlessIn),
             });
           }
         }
@@ -3193,12 +3537,13 @@ function analyzeFunctionBody(
       if (retObj !== null) {
         for (const entry of retObj) {
           if (hasSanitizerFor(entry.valueExpr)) continue;
-          const fSrc = detectDirectSourceKind(entry.valueExpr);
+          const fSrc = sourceKindOf(entry.valueExpr);
           const fHit = fSrc ? null : lookupExprTaint(entry.valueExpr, state, isPython);
           if (fSrc) {
             directReturnFields.set(entry.key, {
               kind: fSrc,
               returnLine: ln,
+              harmlessIn: harmlessAs(entry.valueExpr, state),
               steps: [
                 {
                   role: 'source',
@@ -3213,6 +3558,7 @@ function analyzeFunctionBody(
               kind: fHit.origin.kind,
               returnLine: ln,
               steps: fHit.origin.steps,
+              harmlessIn: harmlessAs(entry.valueExpr, state, fHit.origin.harmlessIn),
             });
           }
         }
@@ -3220,11 +3566,12 @@ function analyzeFunctionBody(
       }
     }
 
-    const directSrc = mode === 'direct' ? detectDirectSourceKind(expr) : null;
+    const directSrc = mode === 'direct' ? sourceKindOf(expr) : null;
     if (directSrc && !directReturnSource) {
       directReturnSource = {
         kind: directSrc,
         returnLine: ln,
+        harmlessIn: harmlessAs(expr, state),
         steps: [
           {
             role: 'source',
@@ -3248,6 +3595,7 @@ function analyzeFunctionBody(
             kind: ds.kind,
             returnLine: ln,
             looksLikeSql: ds.looksLikeSql,
+            harmlessIn: ds.harmlessIn,
             steps: [
               ...ds.steps.slice(0, 5),
               {
@@ -3270,6 +3618,7 @@ function analyzeFunctionBody(
           kind: hit.origin.kind,
           returnLine: ln,
           looksLikeSql: hit.origin.looksLikeSql,
+          harmlessIn: harmlessAs(expr, state, hit.origin.harmlessIn),
           steps: hit.origin.steps,
         };
       } else if (mode === 'param' && trackedParamIdx !== null) {
@@ -3315,6 +3664,14 @@ function analyzeFunctionBody(
         return { state: cur, terminated: true };
       }
       if (st.kind === 'if') {
+        // An address that was looked at is not reported, whatever was asked of it.
+        if (sendsOn() && looksAtAddress(st.cond)) {
+          for (const path of extractAccessPaths(st.cond, isPython)) {
+            addGuard(cur, path, 'open-redirect');
+            const [first = ''] = path.split('.');
+            if (cur.tainted.has(first)) addGuard(cur, first, 'open-redirect');
+          }
+        }
         const shouldExtractGuards = cur.tainted.size > 0 && FAST_GUARD_COND_RE.test(st.cond);
         const { thenGuards, elseGuards } = shouldExtractGuards
           ? extractBranchGuards(st.cond, isPython)
@@ -3439,7 +3796,11 @@ function analyzeFunctionBody(
                 insideLoop,
               )
             : null;
-        cur = catchRes ? joinStates(tryRes.state, catchRes.state) : tryRes.state;
+        // A `catch` that turns back leads nowhere, so what it knows is not true behind it.
+        cur =
+          catchRes && !catchRes.terminated
+            ? joinStates(tryRes.state, catchRes.state)
+            : tryRes.state;
         if (st.finallyBody.length > 0) {
           const finRes = evalBlock(
             st.finallyBody,
@@ -3489,8 +3850,25 @@ function analyzeFunctionBody(
       });
     }
   } else if (unit.isHttpHandler) {
+    for (const { name, harmlessIn, checked = [] } of unit.given) {
+      setTaintPath(directSeedState, name, {
+        kind: 'http',
+        paramIdx: null,
+        varName: name,
+        harmlessIn: [...(harmlessIn ?? []), 'names a thing'],
+        steps: [
+          {
+            role: 'source',
+            symbol: name,
+            detail: `"${name}" holds what the request says in ${unit.name}`,
+            loc: sigLoc,
+          },
+        ],
+      });
+      for (const field of checked) directSeedState.cleanPaths.add(`${name}.${field}`);
+    }
     for (const p of unit.params) {
-      if (isRust && /(?:Query|Path|Json|Form)<|String\b/.test(p.raw)) {
+      if (isRust && /String\b/.test(p.raw) && !directSeedState.tainted.has(p.name)) {
         setTaintPath(directSeedState, p.name, {
           kind: 'http',
           paramIdx: null,
@@ -3601,7 +3979,7 @@ function analyzeFunctionBody(
 }
 
 /**
- * Runs deterministic AST + CFG dominance boundary dataflow analysis over a snapshot.
+ * Searches a snapshot for data flows. See the head of this file for what it knows.
  */
 export function analyzeBoundaryDataflow(
   input: AnalyzeBoundaryDataflowInput,
@@ -3616,10 +3994,6 @@ export function analyzeBoundaryDataflow(
     1,
     Math.min(HARD_MAX_FINDINGS, Math.floor(input.maxFindings ?? DEFAULT_MAX_FINDINGS)),
   );
-  const maxFiles = Math.max(
-    1,
-    Math.min(HARD_MAX_FILES, Math.floor(input.maxFiles ?? DEFAULT_MAX_FILES)),
-  );
   const roots = input.scrubRoots ?? [];
 
   const { sourceId, snapshot } = input;
@@ -3628,7 +4002,12 @@ export function analyzeBoundaryDataflow(
 
   const targetSet =
     input.targetPaths && input.targetPaths.length > 0 ? new Set(input.targetPaths) : null;
+  // The files that are asked for are few, and only what they call is read besides.
+  const maxFiles = targetSet
+    ? Number.POSITIVE_INFINITY
+    : Math.max(1, Math.min(HARD_MAX_FILES, Math.floor(input.maxFiles ?? DEFAULT_MAX_FILES)));
 
+  let filesNotRead = 0;
   let allowedFiles: Array<{ path: string; lines: number; ext: string; sha256?: string }>;
   let allowedByPath: Map<string, { path: string; lines: number; ext: string; sha256?: string }>;
   const hasPrefixes = Boolean(input.prefixes && input.prefixes.length > 0);
@@ -3661,14 +4040,18 @@ export function analyzeBoundaryDataflow(
       if (input.prefixes && input.prefixes.length > 0 && !inPrefixes(mf.path, input.prefixes)) {
         continue;
       }
-      const ext = extname(mf.path).toLowerCase();
-      if (!CODE_EXTENSIONS.has(ext)) continue;
+      const written = extname(mf.path).toLowerCase();
+      if (!CODE_EXTENSIONS.has(written)) continue;
+      const ext = SCRIPT_IN_TAGS.test(mf.path) ? '.ts' : written;
+      if (allowedFiles.length >= maxFiles) {
+        filesNotRead++;
+        continue;
+      }
       const rec = { path: mf.path, lines: Math.max(1, mf.lines), ext, sha256: mf.sha256 };
       allowedFiles.push(rec);
       allowedByPath.set(mf.path, rec);
-      if (allowedFiles.length >= maxFiles) break;
     }
-    if (!hasPrefixes && allowedFiles.length < maxFiles) {
+    if (!hasPrefixes && filesNotRead === 0) {
       SNAPSHOT_ALLOWED_FILES_CACHE.set(snapshot, {
         filesRef: snapshot.manifest.files,
         allowedFiles,
@@ -3677,12 +4060,22 @@ export function analyzeBoundaryDataflow(
     }
   }
 
-  const declsInAllowedFile = (p: string): Decl[] =>
-    symbols
-      .declsInFile(p)
-      .filter((d) => !d.local && (d.kind === 'function' || d.kind === 'method'));
+  /** The text of a file. Of a Vue or a Svelte file, only its scripts, each on its own lines. */
+  const codeOf = (p: string): string | undefined => {
+    const text = snapshot.read(p)?.text;
+    return text !== undefined && SCRIPT_IN_TAGS.test(p) ? onlyScripts(text) : text;
+  };
+  /** A function of a Vue or a Svelte file has no id, because the index does not hold it. */
+  const declsInAllowedFile = (
+    p: string,
+  ): { id: number | null; name: string; line: number; endLine: number }[] => {
+    const all = SCRIPT_IN_TAGS.test(p)
+      ? (scanFile(`${p}.ts`, codeOf(p) ?? '')?.decls ?? []).map((d) => ({ ...d, id: null }))
+      : symbols.declsInFile(p);
+    return all.filter((d) => !d.local && (d.kind === 'function' || d.kind === 'method'));
+  };
 
-  const unitsByKey = new Map<string, FunctionUnit>();
+  const unitsByFile = new Map<string, FunctionUnit[]>();
   const unitsBySymbolId = new Map<number, FunctionUnit>();
   const unitsByPreciseId = new Map<number, FunctionUnit>();
   const fileLinesCache = new Map<string, string[]>();
@@ -3736,16 +4129,24 @@ export function analyzeBoundaryDataflow(
     }
     const existingLines = fileLinesCache.get(filePath);
     if (existingLines) {
-      const res = fileHasPotentialSource(existingLines.join('\n'), file.ext);
+      const res = fileMayHoldSource(filePath, existingLines.join('\n'), file.ext);
       fileHasSourceMemo.set(filePath, res);
       setCachedFileSourceFlag(file.path, file.sha256, res);
       return res;
     }
-    const read = snapshot.read(file.path);
-    const res = read ? fileHasPotentialSource(read.text, file.ext) : false;
+    const text = codeOf(file.path);
+    const res = text === undefined ? false : fileMayHoldSource(filePath, text, file.ext);
     fileHasSourceMemo.set(filePath, res);
     setCachedFileSourceFlag(file.path, file.sha256, res);
     return res;
+  };
+
+  /** The fields of a class that its decorators check, when there is one class of that name. */
+  const checkedIn = (type: string): string[] => {
+    const [found, ...others] = symbols.defs(type).filter((d) => d.kind === 'class');
+    if (!found || others.length > 0) return [];
+    const body = snapshot.read(symbols.pathOf(found))?.text.split('\n') ?? [];
+    return checkedFields(body.slice(found.line - 1, found.endLine).join('\n'));
   };
 
   let filesAnalyzed = 0;
@@ -3760,26 +4161,23 @@ export function analyzeBoundaryDataflow(
 
     if (loadedUnitsPaths.has(filePath)) {
       const cachedLines = fileLinesCache.get(filePath) ?? [];
-      const cachedUnits: FunctionUnit[] = [];
-      for (const d of declsInAllowedFile(file.path)) {
-        const u = unitsByKey.get(`${file.path}:${d.line}:${d.name}`);
-        if (u) cachedUnits.push(u);
-      }
-      return { lines: cachedLines, units: cachedUnits, rawText: preReadText ?? '' };
+      return {
+        lines: cachedLines,
+        units: unitsByFile.get(filePath) ?? [],
+        rawText: preReadText ?? '',
+      };
     }
-    const text = preReadText ?? snapshot.read(file.path)?.text;
+    const text = preReadText ?? codeOf(file.path);
     if (text === undefined) return null;
     loadedUnitsPaths.add(filePath);
     const hasDir = fileHasSourceMemo.get(filePath);
-    const fileHasSrc = hasDir !== undefined ? hasDir : fileHasPotentialSource(text, file.ext);
+    const fileHasSrc = hasDir !== undefined ? hasDir : fileMayHoldSource(filePath, text, file.ext);
     if (hasDir === undefined) fileHasSourceMemo.set(filePath, fileHasSrc);
-    fileSourceLinesCache.set(
-      filePath,
-      fileHasSrc ? collectPotentialSourceLines(text, file.ext) : [],
-    );
-    const rawLines = text.split('\n');
-    const lines =
-      rawLines.length > MAX_LINES_PER_FILE ? rawLines.slice(0, MAX_LINES_PER_FILE) : rawLines;
+    const reads = fileHasSrc && file.ext === '.go' ? goRequestReads(text) : null;
+    const pathParts = reads ? goPathParts(text) : null;
+    const sourceLines = fileHasSrc ? collectPotentialSourceLines(text, file.ext, reads) : [];
+    fileSourceLinesCache.set(filePath, sourceLines);
+    const lines = text.split('\n');
     fileLinesCache.set(filePath, lines);
 
     const fileDecls = declsInAllowedFile(file.path);
@@ -3787,17 +4185,56 @@ export function analyzeBoundaryDataflow(
     const units: FunctionUnit[] = [];
     const isRust = file.ext === '.rs';
     const isGo = file.ext === '.go';
+    const isPython = file.ext === '.py';
+    const isScript = !isRust && !isGo && !isPython;
+    const shellCalls = isScript ? shellCallsIn(text) : null;
+    const signatureEnds = fileDecls.map((d) => signatureEnd(lines, d.line));
+    const asDefault = isScript && fileHasSrc ? defaultExport(file.path, text) : null;
+    const written = !fileHasSrc
+      ? []
+      : isGo
+        ? goHandlersIn(lines)
+        : isScript
+          ? handlersIn(lines, file.path, asDefault)
+          : [];
+    const handlers = written.filter(
+      (h) =>
+        !signatureEnds.includes(h.startLine) &&
+        (h.given.length > 0 || hasLineInRange(sourceLines, h.startLine, h.endLine)),
+    );
+    const byPlace = isScript && fileHasSrc && mayBeGiven(file.path, text);
+    const inController = byPlace && isController(text);
+    const givenTo = (name: string, line: number, last: number): Given[] => {
+      if (isRust) return givenByExtractors(signatureArgs(lines, line, last, false));
+      if (isPython) return routeParams(lines, line, last).map((n) => ({ name: n }));
+      if (!byPlace) return [];
+      const head = lines
+        .slice(line - 1, last)
+        .join(' ')
+        .slice(0, 2 * MAX_STATEMENT_CHARS);
+      const params = writtenParams(head, name);
+      const isDefault = name === asDefault || /\bexport\s+default\b/.test(head);
+      return [
+        ...givenByNext(file.path, name, params, isDefault),
+        ...(inController ? givenByNest(params, checkedIn) : []),
+      ];
+    };
+    const inside = (from: number, to: number): Handler[] =>
+      handlers.filter((h) => h.startLine > from && h.endLine <= to);
 
-    for (const d of fileDecls) {
+    for (const [di, d] of fileDecls.entries()) {
+      const signatureLast = signatureEnds[di] ?? d.line;
       const prevLine = (lines[d.line - 2] ?? '') + ' ' + (lines[d.line - 3] ?? '');
       const isTauriCommand = isRust && prevLine.includes('tauri::command');
       const sigLine = lines[d.line - 1] ?? '';
+      const given = fileHasSrc ? givenTo(d.name, d.line, signatureLast) : [];
       const isHttpHandler =
-        isRust &&
-        (sigLine.includes('Query<') ||
-          sigLine.includes('Path<') ||
-          sigLine.includes('Json<') ||
-          sigLine.includes('Form<'));
+        given.length > 0 ||
+        (isRust &&
+          (sigLine.includes('Query<') ||
+            sigLine.includes('Path<') ||
+            sigLine.includes('Json<') ||
+            sigLine.includes('Form<')));
       const pMatch = preciseDecls.find(
         (pd) => !pd.overload && pd.name === d.name && Math.abs(pd.line - d.line) <= 2,
       );
@@ -3806,20 +4243,59 @@ export function analyzeBoundaryDataflow(
         path: file.path,
         name: d.name,
         startLine: d.line,
+        bodyLine: signatureLast + 1,
+        onHead: bodyBehind(
+          lines
+            .slice(d.line - 1, signatureLast)
+            .join(' ')
+            .slice(0, MAX_LINE_CHARS),
+          d.name,
+          isPython,
+        ),
         endLine: Math.max(d.line, d.endLine),
         maxLines: file.lines,
         ext: file.ext,
         preciseId: pMatch ? pMatch.id : null,
         symbolId: d.id,
-        params: parseSignatureParams(lines, d.line, isRust, isGo),
+        params: parseSignatureParams(lines, d.line, signatureLast, isRust, isGo),
         isTauriCommand,
         isHttpHandler,
+        given,
+        inCall: false,
+        handlers: inside(d.line, d.endLine),
+        shellCalls,
+        reads,
+        pathParts,
       };
       units.push(unit);
-      unitsByKey.set(unit.key, unit);
       if (unit.symbolId !== null) unitsBySymbolId.set(unit.symbolId, unit);
       if (unit.preciseId !== null) unitsByPreciseId.set(unit.preciseId, unit);
     }
+    for (const h of handlers) {
+      units.push({
+        key: `${file.path}:${h.startLine}:${h.name}`,
+        path: file.path,
+        name: h.name,
+        startLine: h.startLine,
+        bodyLine: h.startLine + 1,
+        onHead: '',
+        endLine: h.endLine,
+        maxLines: file.lines,
+        ext: file.ext,
+        preciseId: null,
+        symbolId: null,
+        params: [],
+        isTauriCommand: false,
+        isHttpHandler: h.given.length > 0,
+        given: h.given,
+        inCall: true,
+        handlers: inside(h.startLine, h.endLine),
+        shellCalls,
+        reads,
+        pathParts,
+      });
+    }
+    unitsByFile.set(filePath, units);
     return { lines, units, rawText: text };
   };
 
@@ -3881,6 +4357,13 @@ export function analyzeBoundaryDataflow(
       }
     };
 
+    // The index holds nothing of these files, so what one of them calls in itself is found by name.
+    if (SCRIPT_IN_TAGS.test(callerUnit.path)) {
+      for (const unit of unitsByFile.get(callerUnit.path) ?? [])
+        if (unit.name === calleeName && !unit.inCall) out.push({ unit, backend: 'syntax' });
+      if (out.length > 0) return finish();
+    }
+
     // Check O(1) lexical binding BEFORE scanning all call sites in large files.
     const bound = symbols.bindingOf(callerUnit.path, calleeName);
     if (bound !== null) {
@@ -3921,7 +4404,7 @@ export function analyzeBoundaryDataflow(
     const fileHasSrc = fileMayHaveDirectSource(unit.path);
     const lines = fileLinesCache.get(unit.path) ?? ensureFileUnitsLoaded(unit.path)?.lines ?? [];
     const srcLines = fileSourceLinesCache.get(unit.path) ?? [];
-    const end = Math.min(lines.length, unit.endLine, unit.startLine + MAX_UNIT_LINES);
+    const end = Math.min(lines.length, unit.endLine);
     const hasOwnSource =
       unit.isTauriCommand ||
       unit.isHttpHandler ||
@@ -4053,53 +4536,35 @@ export function analyzeBoundaryDataflow(
       return { produced: [], rawText: null };
     }
 
-    const read = snapshot.read(file.path);
-    if (!read) return { produced: [], rawText: null };
+    const text = codeOf(file.path);
+    if (text === undefined) return { produced: [], rawText: null };
     if (!scannedRootPaths.has(`counted:${filePath}`)) {
       scannedRootPaths.add(`counted:${filePath}`);
       filesAnalyzed++;
     }
 
     const hasDirectMarker =
-      memoDirect !== undefined ? memoDirect : fileHasPotentialSource(read.text, file.ext);
+      memoDirect !== undefined ? memoDirect : fileMayHoldSource(filePath, text, file.ext);
     fileHasSourceMemo.set(filePath, hasDirectMarker);
     setCachedFileSourceFlag(file.path, file.sha256, hasDirectMarker);
     if (!hasDirectMarker && !forceAnalyzeEvenWithoutDirectMarker) {
-      return { produced: [], rawText: read.text };
+      return { produced: [], rawText: text };
     }
 
-    const loaded = ensureFileUnitsLoaded(filePath, read.text);
-    if (!loaded) return { produced: [], rawText: read.text };
+    const loaded = ensureFileUnitsLoaded(filePath, text);
+    if (!loaded) return { produced: [], rawText: text };
     const { lines, units } = loaded;
     const srcLines = fileSourceLinesCache.get(filePath) ?? [];
     const produced: FunctionAnalysis[] = [];
 
-    const coveredLines = new Set<number>();
-    for (const u of units) {
-      for (let ln = u.startLine; ln <= Math.min(lines.length, u.endLine); ln++)
-        coveredLines.add(ln);
-    }
-    if (coveredLines.size < lines.length) {
-      const hasUncoveredSource = srcLines.some((ln) => !coveredLines.has(ln));
+    const topLines = linesOutside(lines, units);
+    if (topLines.some((l) => l !== null)) {
+      const hasUncoveredSource = srcLines.some((ln) => topLines[ln - 1] !== null);
       if (forceAnalyzeEvenWithoutDirectMarker || hasUncoveredSource) {
-        const topLines = lines.map((l, idx) => (coveredLines.has(idx + 1) ? '' : l));
-        const topUnit: FunctionUnit = {
-          key: `${file.path}:1:<module>`,
-          path: file.path,
-          name: '<module>',
-          startLine: 1,
-          endLine: lines.length,
-          maxLines: file.lines,
-          ext: file.ext,
-          preciseId: null,
-          symbolId: null,
-          params: [],
-          isTauriCommand: false,
-          isHttpHandler: false,
-        };
+        const topUnit = moduleUnit(file, lines.length, units[0]?.shellCalls ?? shellCallsIn(text));
         const topAnalysis = analyzeFunctionBody(
           topUnit,
-          topLines,
+          topLines.map((l) => l ?? ''),
           sourceId,
           snapshot.commit,
           {
@@ -4118,7 +4583,7 @@ export function analyzeBoundaryDataflow(
     }
 
     for (const unit of units) {
-      const unitEnd = Math.min(lines.length, unit.endLine, unit.startLine + MAX_UNIT_LINES);
+      const unitEnd = Math.min(lines.length, unit.endLine);
       const unitHasDirect =
         unit.isTauriCommand ||
         unit.isHttpHandler ||
@@ -4152,7 +4617,7 @@ export function analyzeBoundaryDataflow(
       }
       totalSanitized += analysis.sanitizedCount;
     }
-    return { produced, rawText: read.text };
+    return { produced, rawText: text };
   };
 
   const getParamFlow = (
@@ -4190,6 +4655,7 @@ export function analyzeBoundaryDataflow(
       rootAnalyses.push(...produced);
       if (checkCallersOfSinks && rawText && fileHasPotentialSink(rawText)) {
         for (const d of declsInAllowedFile(tp).slice(0, 16)) {
+          if (d.id === null) continue;
           const callers = symbols.callers(d.id);
           for (const site of callers.resolved.slice(0, 6)) {
             if (site.path && !scannedRootPaths.has(site.path)) {
@@ -4225,12 +4691,50 @@ export function analyzeBoundaryDataflow(
     rootAnalyses.push(...scanFileDirectSources(callerPath, true).produced);
   }
 
-  const findings: DataflowFinding[] = [];
+  /** Why a file was not searched to its end, or null. */
+  const leftInScript = (path: string): string | null => {
+    const file = allowedByPath.get(path);
+    const text = file && codeOf(path);
+    if (!text || !mayMatter(text, file.ext)) return null;
+    const { lines, units } = ensureFileUnitsLoaded(path, text) ?? { lines: [], units: [] };
+    /** What stands on a line around the functions that begin and end on it. */
+    const around = new Map<number, string>();
+    for (const unit of units) {
+      const { left } = statementsOf(unit, lines);
+      if (left) return left;
+      if (unit.startLine !== unit.endLine || unit.inCall) continue;
+      const rest = around.get(unit.startLine) ?? lines[unit.startLine - 1] ?? '';
+      around.set(
+        unit.startLine,
+        rest.replace(unit.onHead, () => ''),
+      );
+    }
+    for (const [line, rest] of around)
+      if (mayMatter(rest, file.ext))
+        return `line ${line} holds more than a data flow is followed in`;
+    const outside = linesOutside(lines, units).map((l) => l ?? '');
+    return statementsOf(moduleUnit(file, lines.length, null), outside).left;
+  };
+
+  const kept: Record<DataflowSeverity, Omit<DataflowFinding, 'id'>[]> = { high: [], medium: [] };
   const seenFindingKey = new Set<string>();
-  let seq = 1;
+  const bySeverity: Record<DataflowSeverity, number> = { high: 0, medium: 0 };
+  const bySink: Record<DataflowSinkKind, number> = {
+    sql: 0,
+    shell: 0,
+    'fs-path': 0,
+    'raw-html': 0,
+    ssrf: 0,
+    'dynamic-exec': 0,
+    'open-redirect': 0,
+  };
+  const bySource: Record<DataflowSourceKind, number> = {
+    http: 0,
+    ipc: 0,
+    cli: 0,
+  };
 
   const pushFinding = (f: Omit<DataflowFinding, 'id'>): void => {
-    if (findings.length >= maxFindings) return;
     if (
       targetSet &&
       !targetSet.has(f.path) &&
@@ -4242,10 +4746,10 @@ export function analyzeBoundaryDataflow(
     const key = `${f.sourceKind}\u0000${f.sinkKind}\u0000${f.sinkLoc.path}:${f.sinkLoc.startLine}\u0000${f.sourceLoc.path}:${f.sourceLoc.startLine}`;
     if (seenFindingKey.has(key)) return;
     seenFindingKey.add(key);
-    findings.push({
-      id: `DF-${String(seq++).padStart(3, '0')}`,
-      ...f,
-    });
+    bySeverity[f.severity]++;
+    bySink[f.sinkKind]++;
+    bySource[f.sourceKind]++;
+    if (kept[f.severity].length < MAX_KEPT_FINDINGS) kept[f.severity].push(f);
   };
 
   const severityOf = (sink: DataflowSinkKind): DataflowSeverity =>
@@ -4304,6 +4808,7 @@ export function analyzeBoundaryDataflow(
       readonly paramIdx: number;
       readonly hop: number;
       readonly sourceKind: DataflowSourceKind;
+      readonly harmlessIn: HarmlessIn;
       readonly backend: 'compiler' | 'syntax';
       readonly trace: readonly DataflowTraceStep[];
     }
@@ -4322,7 +4827,7 @@ export function analyzeBoundaryDataflow(
       );
       const callees = resolveCallees(unit, outCall.calleeName, outCall.line);
       for (const { unit: calleeUnit, backend } of callees) {
-        const visitKey = `${calleeUnit.key}:${outCall.argIndex}:${outCall.origin.kind}`;
+        const visitKey = `${calleeUnit.key}:${outCall.argIndex}:${outCall.origin.kind}:${outCall.origin.harmlessIn ?? ''}`;
         if (visited.has(visitKey)) continue;
         visited.add(visitKey);
         queue.push({
@@ -4330,6 +4835,7 @@ export function analyzeBoundaryDataflow(
           paramIdx: outCall.argIndex,
           hop: 1,
           sourceKind: outCall.origin.kind,
+          harmlessIn: outCall.origin.harmlessIn ?? [],
           backend,
           trace: [
             ...outCall.origin.steps,
@@ -4345,12 +4851,13 @@ export function analyzeBoundaryDataflow(
     }
 
     let qi = 0;
-    while (qi < queue.length && findings.length < maxFindings && qi < 256) {
+    while (qi < queue.length && qi < 256) {
       const cur = queue[qi++] as QueueItem;
       const calleeAnalysis = getParamFlow(cur.callee, cur.paramIdx);
 
       for (const ps of calleeAnalysis.paramSinks) {
         if (ps.paramIdx !== cur.paramIdx) continue;
+        if (cannotHarm([...cur.harmlessIn, ...ps.harmlessIn], ps.sinkKind)) continue;
         const sinkLoc = makeLoc(
           sourceId,
           snapshot.commit,
@@ -4366,7 +4873,7 @@ export function analyzeBoundaryDataflow(
           {
             role: 'sink',
             symbol: cur.callee.name,
-            detail: cleanText(ps.detail, roots),
+            detail: cleanText(`Untrusted ${cur.sourceKind} input ${ps.reaches}`, roots),
             loc: sinkLoc,
           },
         ];
@@ -4406,7 +4913,8 @@ export function analyzeBoundaryDataflow(
           );
           const nextCallees = resolveCallees(cur.callee, pc.calleeName, pc.callLine);
           for (const { unit: nextUnit, backend } of nextCallees) {
-            const visitKey = `${nextUnit.key}:${pc.targetArgIdx}:${cur.sourceKind}`;
+            const harmlessIn = [...new Set([...cur.harmlessIn, ...(pc.harmlessIn ?? [])])];
+            const visitKey = `${nextUnit.key}:${pc.targetArgIdx}:${cur.sourceKind}:${harmlessIn}`;
             if (visited.has(visitKey)) continue;
             visited.add(visitKey);
             queue.push({
@@ -4414,6 +4922,7 @@ export function analyzeBoundaryDataflow(
               paramIdx: pc.targetArgIdx,
               hop: cur.hop + 1,
               sourceKind: cur.sourceKind,
+              harmlessIn,
               backend: cur.backend === 'compiler' && backend === 'compiler' ? 'compiler' : 'syntax',
               trace: [
                 ...cur.trace,
@@ -4431,44 +4940,64 @@ export function analyzeBoundaryDataflow(
     }
   }
 
-  findings.sort(
-    (a, b) =>
-      (a.severity === 'high' ? 0 : 1) - (b.severity === 'high' ? 0 : 1) ||
-      a.hopCount - b.hopCount ||
-      a.path.localeCompare(b.path) ||
-      a.sinkLoc.startLine - b.sinkLoc.startLine,
-  );
+  // Sorted before it is cut, so that a serious flow is never left out for one that is not.
+  const totalFindings = bySeverity.high + bySeverity.medium;
+  const findings: DataflowFinding[] = [...kept.high, ...kept.medium]
+    .sort(
+      (a, b) =>
+        (a.severity === 'high' ? 0 : 1) - (b.severity === 'high' ? 0 : 1) ||
+        a.hopCount - b.hopCount ||
+        a.path.localeCompare(b.path) ||
+        a.sinkLoc.startLine - b.sinkLoc.startLine ||
+        a.sourceLoc.path.localeCompare(b.sourceLoc.path) ||
+        a.sourceLoc.startLine - b.sourceLoc.startLine,
+    )
+    .slice(0, maxFindings)
+    .map((f, i) => ({ id: `DF-${String(i + 1).padStart(3, '0')}`, ...f }));
 
-  const bySink: Record<DataflowSinkKind, number> = {
-    sql: 0,
-    shell: 0,
-    'fs-path': 0,
-    'raw-html': 0,
-    ssrf: 0,
-    'dynamic-exec': 0,
-  };
-  const bySource: Record<DataflowSourceKind, number> = {
-    http: 0,
-    ipc: 0,
-    cli: 0,
-  };
-  for (const f of findings) {
-    bySink[f.sinkKind]++;
-    bySource[f.sourceKind]++;
+  const notRead: NotRead[] = [];
+  for (const path of targetSet ?? []) {
+    if (isTestLikePath(path) || excludeReason(path) !== null) continue;
+    if (hasPrefixes && !inPrefixes(path, input.prefixes ?? [])) continue;
+    const reason = OTHER_CODE_RE.test(path)
+      ? 'data flows are not followed in this language'
+      : (leftInScript(path) ??
+        (SCRIPT_IN_TAGS.test(path) && TEMPLATE_HTML_RE.test(snapshot.read(path)?.text ?? '')
+          ? 'data flows into the HTML of its template are not followed'
+          : null));
+    if (reason !== null) notRead.push({ path, reason });
   }
+
+  const otherFiles = snapshot.manifest.files.filter(
+    ({ path }) =>
+      OTHER_CODE_RE.test(path) &&
+      (!targetSet || targetSet.has(path)) &&
+      (!hasPrefixes || inPrefixes(path, input.prefixes ?? [])) &&
+      excludeReason(path) === null &&
+      !isTestLikePath(path),
+  ).length;
 
   return {
     sourceId,
     commit: snapshot.commit,
     summary: {
       filesAnalyzed,
-      totalFindings: findings.length,
+      filesNotRead,
+      totalFindings,
+      notShown: totalFindings - findings.length,
+      bySeverity,
       sanitizedFlowsRecognized: totalSanitized,
       bySink,
       bySource,
       compilerBacked: precise !== null,
+      scope: scopeText(
+        otherFiles,
+        filesNotRead,
+        notRead.filter(({ path }) => path && !OTHER_CODE_RE.test(path)).length,
+      ),
     },
     findings,
+    notRead,
     elapsedMs: Math.round((performance.now() - started) * 100) / 100,
   };
 }

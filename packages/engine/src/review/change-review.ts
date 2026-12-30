@@ -7,30 +7,30 @@
  * zero-LLM, Loc-grounded structural review report.
  */
 
+import { posix } from 'node:path';
 import { inPrefixes, isTestPath, type Loc, scrubText } from '@salidium/views';
-import {
-  computeArchMap,
-  computeArchMapIncremental,
-  hasCachedArchMap,
-} from '../analytics/analytics.ts';
+import { computeWholeArchMap, hasCachedArchMap, repoImportsOf } from '../analytics/analytics.ts';
 import {
   extractLinks,
   extractLinksWithOverlay,
   extractLinksWithSnapshotDiff,
 } from '../links/extract.ts';
+import { newModuleCycles } from '../links/module-cycles.ts';
 import type { WorkspaceLinks } from '../links/resolve.ts';
 import type { Endpoint, LinkKind, Role, SourceLinks } from '../links/types.ts';
 import type { PreciseDecl } from '../precise/extract.ts';
 import type { PreciseIndex, TierReason } from '../precise/index.ts';
+import { MAX_OVERLAY_FILES } from '../precise/vfs.ts';
 import type { OpenSnapshot } from '../repo/snapshot.ts';
 import {
+  cutRank,
   isOverlaidSnapshot,
   type WorkingTreeHunk,
   type WorkingTreeOverlay,
   type WorkingTreeStatus,
 } from '../repo/working-tree.ts';
 import { scanFile } from '../symbols/scan.ts';
-import { type Decl, SymbolIndex } from '../symbols/symbols.ts';
+import { cutShort, type Decl, SymbolIndex } from '../symbols/symbols.ts';
 export interface NormalizedTouchedFile {
   relPath: string;
   sourceLabel?: string;
@@ -64,18 +64,30 @@ export interface SessionActivityResult {
 }
 
 import { analyzeBoundaryDataflow, type DataflowFinding } from '../diagnostics/dataflow.ts';
+import {
+  type AffectedTestsReport,
+  type ChangedFileReach,
+  isLoadedByTest,
+  selectAffectedTests,
+} from '../graph/affected-tests.ts';
 import { type ContextPackResult, packContext } from '../graph/context-pack.ts';
 import {
   type AffectedEntrypoint,
   analyzeTransitiveImpact,
   type ImpactPath,
+  loadsIn,
+  sureCall,
 } from '../graph/impact.ts';
+import { MAX_NAMES, stillUsed } from '../graph/still-used.ts';
 import {
   type InvariantCheckReport,
   type InvariantRule,
-  loadRepoInvariants,
-  verifyInvariants,
+  rulesNotes,
+  verifyInvariantsOfChange,
 } from '../invariants/registry.ts';
+import { foldersNotThere, type NotRead, notReadList, notReadText } from './notRead.ts';
+import { sameCode } from './sameCode.ts';
+import { snapshotChanges } from './snapshotChanges.ts';
 
 export interface ChangeReviewInput {
   sourceId: string;
@@ -91,6 +103,8 @@ export interface ChangeReviewInput {
   afterPrecise?: PreciseIndex | null;
   baseLinks?: SourceLinks | null;
   afterLinks?: SourceLinks | null;
+  /** The tests of this change, when they were looked for already (`selectAffectedTests`). */
+  affectedTests?: AffectedTestsReport | null;
   workspaceLinksBefore?: WorkspaceLinks | null;
   workspaceLinksAfter?: WorkspaceLinks | null;
   /** Optional coding-agent session activity to correlate dirty edits with agent sessions. */
@@ -103,12 +117,18 @@ export interface ChangeReviewInput {
   highFanInThreshold?: number;
   /** Optional architectural invariant rules to re-verify automatically (merged with `.salidium/invariants.json`). */
   invariants?: readonly InvariantRule[];
+  /** The state whose rules this change must keep to, when it is not `baseSnapshot`. */
+  rulesFrom?: OpenSnapshot;
+  /** A rules file that is in neither state (`rulesOnDiskOnly`). */
+  rulesNotSeen?: readonly NotRead[];
   /** Maximum multi-hop BFS depth for transitive blast-radius analysis (default 5). */
   maxImpactHops?: number;
   /** Optional human-readable base git ref label when reviewing a commit/branch range (`--base`). */
   baseRef?: string;
   /** Optional human-readable head git ref label when reviewing a commit/branch range (`--head`). */
   headRef?: string;
+  /** Time for each index of names that has to be made here. A gate gives `GATE_INDEX_MS`. */
+  indexMs?: number;
 }
 
 export interface ChangedSymbolRef {
@@ -126,6 +146,8 @@ export interface ChangedFileRecord {
   addedLines: number;
   removedLines: number;
   isTest: boolean;
+  /** Only comments, blank lines or spaces changed, so nothing that uses this file is affected. */
+  sameCode?: true;
   loc: Loc;
   hunks: Array<{
     beforeStart: number;
@@ -197,6 +219,13 @@ export interface BoundaryTestGap {
   suggestedTestScope: string;
 }
 
+/** A changed file that tests reach by a name alone, so whether one covers it is not known. */
+export interface UncertainTests {
+  path: string;
+  tests: string[];
+  testCount: number;
+}
+
 export interface SessionCorrelation {
   sessionId: string;
   provider: string;
@@ -230,11 +259,15 @@ export interface BlastRadiusSummary {
   touchedSubsystems: string[];
   impactedSubsystems: string[];
   impactedFiles: string[];
+  /** Deleted files and names that are gone, with the places that still use them. */
+  stillUsed: Array<{ name: string; path: string; uses: Loc[] }>;
   crossSubsystemEdgesAdded: Array<{ from: string; to: string; weight: number }>;
   crossSubsystemEdgesRemoved: Array<{ from: string; to: string; weight: number }>;
   newCycles: string[][];
   maxImpactDepth: number;
   affectedEntrypoints: AffectedEntrypoint[];
+  /** What a person has to know about these lists: where they were cut, and what is not in them. */
+  notes: string[];
   transitiveImpactPaths: ImpactPath[];
   transitiveSoundness: {
     backend: 'compiler' | 'syntax';
@@ -253,16 +286,26 @@ export interface ChangeReviewSummary {
   totalRemovedLines: number;
   affectedSubsystems: number;
   impactedFilesCount: number;
+  /** The ones that calls and imports reach, and not only a name. Only these count in the score. */
+  surelyImpactedFilesCount: number;
   affectedEntrypointsCount: number;
   blastRadiusScore: number;
   riskLevel: 'low' | 'medium' | 'high';
+  /** Why the risk is high. Empty for every other level. */
+  riskReasons: string[];
   soundnessRegressionsCount: number;
+  /** All of them, also when `soundnessDeltas` names only the first. The same for the next three. */
+  soundnessDeltasCount: number;
   contractDiffsCount: number;
   highFanInCount: number;
   testGapsCount: number;
   newCyclesCount: number;
   invariantViolationsCount: number;
+  /** All of them; `dataflowFindings` lists the first ones, the serious ones before the rest. */
   dataflowFindingsCount?: number;
+  highDataflowFindingsCount?: number;
+  /** What the search for data flows knows. Without it no changed file was searched. */
+  dataflowScope?: string;
 }
 
 export interface ChangeReviewReport {
@@ -272,7 +315,14 @@ export interface ChangeReviewReport {
   diffKind: 'working-tree' | 'commit-range';
   baseRef?: string;
   headRef?: string;
+  /** A file changed, or there is an edit that was not read. */
   dirty: boolean;
+  /** The edits that this review does not cover, with the reason. */
+  notRead: readonly NotRead[];
+  /** What a person should know about the rules, although it stops nothing. */
+  rulesNotes: readonly string[];
+  /** The changed files that the search for data flows did not follow, or not to their end. */
+  dataflowNotRead: readonly NotRead[];
   generatedAt: number;
   elapsedMs: number;
   summary: ChangeReviewSummary;
@@ -282,6 +332,8 @@ export interface ChangeReviewReport {
   contractDiffs: ContractDiff[];
   highFanInImpacts: HighFanInImpact[];
   boundaryTestGaps: BoundaryTestGap[];
+  /** No gap and no cover either. It does not count for the risk. */
+  uncertainTests: UncertainTests[];
   dataflowFindings?: readonly DataflowFinding[];
   invariantReport?: InvariantCheckReport;
   sessionCorrelations: SessionCorrelation[];
@@ -307,6 +359,8 @@ export interface ExportedConstraints {
   sourceId: string;
   baseCommit: string;
   afterCommit: string;
+  /** The edits that these constraints do not cover. */
+  notRead: readonly NotRead[];
   constraints: VerifiedConstraint[];
   markdown: string;
 }
@@ -316,12 +370,20 @@ export interface ExportConstraintsOptions {
   scrubRoots?: readonly string[];
 }
 
-const MAX_CHANGED_FILES = 500;
 const MAX_HIGH_FAN_IN = 30;
 const MAX_CONTRACT_DIFFS = 100;
 const MAX_SOUNDNESS_DELTAS = 80;
 const MAX_TEST_GAPS = 40;
 const MAX_BEHAVIORAL_STEPS = 24;
+const MEDIUM_SCORE = 18;
+const HIGH_SCORE = 45;
+/** So many files in so many other folders make a change high by reach alone. */
+const WIDE_FILES = 25;
+const WIDE_FOLDERS = 3;
+const MAX_COUNTED_ENTRYPOINTS = 16;
+
+const many = (n: number, one: string, more: string): string =>
+  n === 0 ? '' : `${n} ${n === 1 ? one : more}`;
 
 function cleanText(raw: string, roots: readonly string[] = []): string {
   return (
@@ -376,58 +438,6 @@ function normalizeSessions(
   return [];
 }
 
-function detectArchCycles(edges: ReadonlyArray<{ from: string; to: string }>): string[][] {
-  const adj = new Map<string, string[]>();
-  const nodes = new Set<string>();
-  for (const e of edges) {
-    if (e.from === e.to) continue;
-    nodes.add(e.from);
-    nodes.add(e.to);
-    const list = adj.get(e.from);
-    if (list) list.push(e.to);
-    else adj.set(e.from, [e.to]);
-  }
-  const sortedNodes = [...nodes].sort();
-  for (const list of adj.values()) list.sort();
-
-  const seenCycles = new Set<string>();
-  const cycles: string[][] = [];
-  const state = new Map<string, 0 | 1 | 2>();
-  const stack: string[] = [];
-
-  const dfs = (u: string): void => {
-    if (cycles.length >= 24) return;
-    state.set(u, 1);
-    stack.push(u);
-    for (const v of adj.get(u) ?? []) {
-      const st = state.get(v) ?? 0;
-      if (st === 1) {
-        const idx = stack.indexOf(v);
-        if (idx >= 0) {
-          const cycle = stack.slice(idx);
-          const minNode = [...cycle].sort()[0] ?? '';
-          const rot = cycle.indexOf(minNode);
-          const canonical = rot > 0 ? [...cycle.slice(rot), ...cycle.slice(0, rot)] : cycle;
-          const key = canonical.join('->');
-          if (!seenCycles.has(key)) {
-            seenCycles.add(key);
-            cycles.push(canonical);
-          }
-        }
-      } else if (st === 0) {
-        dfs(v);
-      }
-    }
-    stack.pop();
-    state.set(u, 2);
-  };
-
-  for (const n of sortedNodes) {
-    if ((state.get(n) ?? 0) === 0) dfs(n);
-  }
-  return cycles;
-}
-
 interface RawFileDiff {
   path: string;
   status: WorkingTreeStatus;
@@ -440,22 +450,19 @@ function computeSnapshotPairDiff(
   baseSnapshot: OpenSnapshot,
   afterSnapshot: OpenSnapshot,
   prefixes?: readonly string[],
-): RawFileDiff[] {
+): { files: RawFileDiff[]; notRead: NotRead[] } {
   const baseByPath = new Map(baseSnapshot.manifest.files.map((f) => [f.path, f]));
   const afterByPath = new Map(afterSnapshot.manifest.files.map((f) => [f.path, f]));
-  const changedPaths: string[] = [];
-  for (const af of afterSnapshot.manifest.files) {
-    const bf = baseByPath.get(af.path);
-    if (!bf || bf.sha256 !== af.sha256) changedPaths.push(af.path);
-  }
-  for (const bf of baseSnapshot.manifest.files) {
-    if (!afterByPath.has(bf.path)) changedPaths.push(bf.path);
-  }
-  changedPaths.sort();
+  const changed = snapshotChanges(baseSnapshot, afterSnapshot, (p) => allowedPath(p, prefixes));
   const out: RawFileDiff[] = [];
+  const paths = changed.paths
+    .map((path) => ({ path, rank: cutRank(path, !baseByPath.has(path)) }))
+    .sort((a, b) => a.rank - b.rank)
+    .map(({ path }) => path);
+  const reason = `over the limit of ${MAX_OVERLAY_FILES.toLocaleString('en-US')} files in one review`;
+  const cut = paths.splice(MAX_OVERLAY_FILES).map((path) => ({ path, reason }));
 
-  for (const path of changedPaths) {
-    if (!allowedPath(path, prefixes)) continue;
+  for (const path of paths.sort()) {
     const bf = baseByPath.get(path);
     const af = afterByPath.get(path);
     if (!bf && af) {
@@ -496,6 +503,9 @@ function computeSnapshotPairDiff(
           },
         ],
       });
+    } else if (bf && af && bf.sha256 === af.sha256) {
+      // Nothing that is shown differs, so no line can be named.
+      out.push({ path, status: 'modified', addedLines: 0, removedLines: 0, hunks: [] });
     } else if (bf && af) {
       const bText = baseSnapshot.read(path)?.text ?? '';
       const aText = afterSnapshot.read(path)?.text ?? '';
@@ -574,10 +584,9 @@ function computeSnapshotPairDiff(
         ],
       });
     }
-    if (out.length >= MAX_CHANGED_FILES) break;
   }
 
-  return out;
+  return { files: out, notRead: [...changed.notRead, ...cut] };
 }
 
 function rangesOverlap(aStart: number, aEnd: number, bStart: number, bEnd: number): boolean {
@@ -617,9 +626,10 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
 
   // 1. Collect raw changed files and hunks.
   let rawDiffs: RawFileDiff[] = [];
+  const unread = foldersNotThere(input.prefixes, [baseSnapshot, effectiveAfter]);
   if (workingTree) {
     const wtDiff = workingTree.diff({
-      maxHunks: MAX_CHANGED_FILES * 4,
+      maxHunks: MAX_OVERLAY_FILES * 4,
       maxLinesPerHunk: 16,
       ...(input.prefixes && input.prefixes.length > 0 ? { prefixes: input.prefixes } : {}),
     });
@@ -629,7 +639,9 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
       if (list) list.push(h);
       else hunksByPath.set(h.path, [h]);
     }
-    rawDiffs = wtDiff.files.slice(0, MAX_CHANGED_FILES).map((f) => ({
+    // The overlay has a limit of its own, and what is over it is in `notRead`.
+    unread.push(...wtDiff.notRead);
+    rawDiffs = wtDiff.files.map((f) => ({
       path: f.path,
       status: f.status,
       addedLines: f.addedLines,
@@ -637,32 +649,35 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
       hunks: hunksByPath.get(f.path) ?? [],
     }));
   } else if (afterSnapshot && afterSnapshot !== baseSnapshot) {
-    rawDiffs = computeSnapshotPairDiff(baseSnapshot, afterSnapshot, input.prefixes);
+    const pair = computeSnapshotPairDiff(baseSnapshot, afterSnapshot, input.prefixes);
+    rawDiffs = pair.files;
+    unread.push(...pair.notRead);
   }
 
   const changedPathSet = new Set(rawDiffs.map((d) => d.path));
-  const dirty = rawDiffs.length > 0;
+  const hasDiffs = rawDiffs.length > 0;
 
   // 2. Symbols for baseline and after states (lazy & delta-indexed; `baseSymbols` is only needed when
   //    deleted files exist or when `afterSymbols` was not supplied).
   const hasDeletedFiles = rawDiffs.some((d) => d.status === 'deleted');
+  const time = input.indexMs === undefined ? {} : { deadlineMs: input.indexMs };
   let baseSymbols = input.baseSymbols ?? null;
   let afterSymbols = input.afterSymbols ?? null;
   const scannedDeletedDecls = new Map<string, Decl[]>();
   if (!afterSymbols) {
     if (!baseSymbols) {
-      baseSymbols = SymbolIndex.build(baseSnapshot);
+      baseSymbols = SymbolIndex.build(baseSnapshot, time);
     }
-    afterSymbols = !dirty
+    afterSymbols = !hasDiffs
       ? baseSymbols
       : workingTree
-        ? baseSymbols.withWorkingTreeOverlay(workingTree)
-        : baseSymbols.withSnapshotDiff(baseSnapshot, effectiveAfter);
+        ? baseSymbols.withWorkingTreeOverlay(workingTree, time)
+        : baseSymbols.withSnapshotDiff(baseSnapshot, effectiveAfter, time);
   } else if (!baseSymbols && hasDeletedFiles) {
-    if (!dirty) {
+    if (!hasDiffs) {
       baseSymbols = afterSymbols;
     } else if (rawDiffs.length <= 40) {
-      baseSymbols = afterSymbols.withSnapshotDiff(effectiveAfter, baseSnapshot);
+      baseSymbols = afterSymbols.withSnapshotDiff(effectiveAfter, baseSnapshot, time);
     } else {
       // Large commit range with deleted files: scan only deleted files directly (~0.5 ms) and
       // check surviving open call sites against `afterSymbols` instead of re-indexing baseline.
@@ -700,11 +715,19 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
     }
   }
 
+  // Who uses a deleted file is asked of the index of before.
+  const unfinished = new Map(
+    [
+      ...cutShort(afterSymbols),
+      ...(hasDeletedFiles && baseSymbols ? cutShort(baseSymbols) : []),
+    ].map((file) => [notReadText(file), file]),
+  );
+
   // 3. Links for baseline and after states (delta-extracted when one side is already built).
   let baseLinks = input.baseLinks ?? null;
   let afterLinks = input.afterLinks ?? null;
   if (!baseLinks && afterLinks) {
-    baseLinks = !dirty
+    baseLinks = !hasDiffs
       ? afterLinks
       : extractLinksWithSnapshotDiff(input.sourceId, effectiveAfter, afterLinks, baseSnapshot);
   }
@@ -712,7 +735,7 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
     baseLinks = extractLinks(input.sourceId, baseSnapshot);
   }
   if (!afterLinks) {
-    if (!dirty) {
+    if (!hasDiffs) {
       afterLinks = baseLinks;
     } else if (workingTree) {
       afterLinks = extractLinksWithOverlay(input.sourceId, baseSnapshot, workingTree);
@@ -749,6 +772,17 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
     }
   }
 
+  /** Files in which only comments, blank lines or spaces changed. They reach nobody. */
+  const sameCodePaths = new Set(
+    rawDiffs
+      .filter(({ path, status }) => {
+        if (status !== 'modified') return false;
+        const [before, after] = [baseSnapshot.read(path), effectiveAfter.read(path)];
+        return before !== null && after !== null && sameCode(path, before.text, after.text);
+      })
+      .map((d) => d.path),
+  );
+
   // 4. Build ChangedFileRecord[] + correlate sessions.
   const sessionOverlapMap = new Map<string, { session: NormalizedSession; files: Set<string> }>();
   const changedFiles: ChangedFileRecord[] = [];
@@ -782,8 +816,9 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
       maxLines,
     );
 
-    const fileDecls =
-      diff.status === 'deleted'
+    const fileDecls = sameCodePaths.has(diff.path)
+      ? []
+      : diff.status === 'deleted'
         ? (baseDeclsByPath.get(diff.path) ?? [])
         : (afterDeclsByPath.get(diff.path) ?? []);
     const matchedDecls: Decl[] = [];
@@ -801,21 +836,21 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
     }
 
     const commitForDecl = diff.status === 'deleted' ? baseSnapshot.commit : effectiveAfter.commit;
-    const modifiedSymbols: ChangedSymbolRef[] = matchedDecls.slice(0, 24).map((d) => {
+    // The report names the first of them. The blast radius counts all.
+    for (const d of matchedDecls)
       modifiedDecls.push({
         decl: d,
         path: diff.path,
         status: diff.status,
         useBase: diff.status === 'deleted',
       });
-      return {
-        name: d.name,
-        qualified: d.qualified,
-        kind: d.kind,
-        exported: d.exported,
-        loc: makeLoc(input.sourceId, commitForDecl, diff.path, d.line, d.endLine, maxLines),
-      };
-    });
+    const modifiedSymbols: ChangedSymbolRef[] = matchedDecls.slice(0, 24).map((d) => ({
+      name: d.name,
+      qualified: d.qualified,
+      kind: d.kind,
+      exported: d.exported,
+      loc: makeLoc(input.sourceId, commitForDecl, diff.path, d.line, d.endLine, maxLines),
+    }));
 
     const correlatedSessionIds: string[] = [];
     for (const s of sessions) {
@@ -838,6 +873,7 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
       addedLines: diff.addedLines,
       removedLines: diff.removedLines,
       isTest,
+      ...(sameCodePaths.has(diff.path) ? { sameCode: true as const } : {}),
       loc: fileLoc,
       hunks: diff.hunks.slice(0, 12).map((h) => ({
         beforeStart: h.beforeStart,
@@ -850,31 +886,19 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
     });
   }
 
-  // 5. Cross-subsystem coupling deltas and new cycles via incremental computeArchMap.
-  let baseArch: ReturnType<typeof computeArchMap>;
-  let afterArch: ReturnType<typeof computeArchMap>;
-  if (!dirty) {
-    baseArch = computeArchMap(baseSnapshot, '', depth, input.prefixes);
-    afterArch = baseArch;
-  } else if (hasCachedArchMap(effectiveAfter, '', depth, input.prefixes)) {
-    afterArch = computeArchMap(effectiveAfter, '', depth, input.prefixes);
-    baseArch = computeArchMapIncremental(
-      baseSnapshot,
-      '',
-      depth,
-      { snapshot: effectiveAfter, arch: afterArch },
-      input.prefixes,
-    );
-  } else {
-    baseArch = computeArchMap(baseSnapshot, '', depth, input.prefixes);
-    afterArch = computeArchMapIncremental(
-      effectiveAfter,
-      '',
-      depth,
-      { snapshot: baseSnapshot, arch: baseArch },
-      input.prefixes,
-    );
+  // 5. Cross-subsystem coupling deltas and new cycles, over every import and not only those of a map
+  // that is shown. The side that is already known gives the other one all files that are the same.
+  if (hasDiffs) {
+    const [first, second] = hasCachedArchMap(effectiveAfter, '', depth, input.prefixes)
+      ? [effectiveAfter, baseSnapshot]
+      : [baseSnapshot, effectiveAfter];
+    repoImportsOf(first, input.prefixes);
+    repoImportsOf(second, input.prefixes, first);
   }
+  const baseArch = computeWholeArchMap(baseSnapshot, '', depth, input.prefixes);
+  const afterArch = hasDiffs
+    ? computeWholeArchMap(effectiveAfter, '', depth, input.prefixes)
+    : baseArch;
   const baseEdgeMap = new Map(baseArch.edges.map((e) => [`${e.from}\u0000${e.to}`, e.count]));
   const afterEdgeMap = new Map(afterArch.edges.map((e) => [`${e.from}\u0000${e.to}`, e.count]));
 
@@ -891,15 +915,16 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
       crossSubsystemEdgesRemoved.push({ from: e.from, to: e.to, weight: e.count });
   }
 
-  const baseCycleKeys = new Set(detectArchCycles(baseArch.edges).map((c) => c.join('->')));
-  const newCycles = detectArchCycles(afterArch.edges).filter(
-    (c) => !baseCycleKeys.has(c.join('->')),
-  );
+  const newCycles = newModuleCycles(baseArch.edges, afterArch.edges);
 
   // 6. Soundness deltas between basePrecise and afterPrecise.
   const soundnessDeltas: SoundnessDelta[] = [];
+  let soundnessDeltasCount = 0;
+  let soundnessRegressionsCount = 0;
   const basePrecise = input.basePrecise ?? null;
   const afterPrecise = input.afterPrecise ?? null;
+  // The index of the base does not know what was changed, so it never stands in for the other one.
+  const nowPrecise = afterPrecise ?? (changedFiles.length === 0 ? basePrecise : null);
   if (basePrecise && afterPrecise) {
     const baseByKey = new Map<string, PreciseDecl>();
     const scanPaths = new Set<string>(changedPathSet);
@@ -1005,6 +1030,8 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
         a.path.localeCompare(b.path)
       );
     });
+    soundnessDeltasCount = soundnessDeltas.length;
+    soundnessRegressionsCount = soundnessDeltas.filter((d) => d.kind !== 'improved').length;
     if (soundnessDeltas.length > MAX_SOUNDNESS_DELTAS)
       soundnessDeltas.length = MAX_SOUNDNESS_DELTAS;
   }
@@ -1181,12 +1208,22 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
         });
       }
     }
-    if (contractDiffs.length >= MAX_CONTRACT_DIFFS) break;
+  }
+  const contractDiffsCount = contractDiffs.length;
+  const removedContractsCount = contractDiffs.filter((c) => c.change === 'removed').length;
+  if (contractDiffs.length > MAX_CONTRACT_DIFFS) {
+    // What was removed is what breaks others, so it stands before the cut.
+    contractDiffs.sort((a, b) => Number(b.change === 'removed') - Number(a.change === 'removed'));
+    contractDiffs.length = MAX_CONTRACT_DIFFS;
   }
 
   // 8. High-fan-in caller impact & impacted files/subsystems.
   const highFanInImpacts: HighFanInImpact[] = [];
   const impactedFiles = new Set<string>();
+  /** The ones among them that calls and imports reach. */
+  const surelyImpacted = new Set<string>();
+  const loads = loadsIn(effectiveAfter);
+  let sureHighFanIn = 0;
   const touchedSubsystems = new Set<string>(changedFiles.map((f) => f.subsystem));
   const impactedSubsystems = new Set<string>();
   const seenDeclImpact = new Set<string>();
@@ -1218,7 +1255,7 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
     if (seenDeclImpact.has(key)) continue;
     seenDeclImpact.add(key);
 
-    const activePrecise = item.useBase ? basePrecise : (afterPrecise ?? basePrecise);
+    const activePrecise = item.useBase ? basePrecise : nowPrecise;
     const activeSymbols = item.useBase && baseSymbols ? baseSymbols : afterSymbols;
     const activeCommit = item.useBase ? baseSnapshot.commit : effectiveAfter.commit;
     const activeLineCounts = item.useBase ? baseLineCounts : afterLineCounts;
@@ -1227,7 +1264,7 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
     let complete = false;
     let openSites = 0;
     let reasons: TierReason[] = ['build-partial'];
-    let callerSites: Array<{ path: string; line: number }> = [];
+    let callerSites: Array<{ path: string; line: number; sure: boolean }> = [];
 
     if (activePrecise) {
       const pMatch = activePrecise
@@ -1239,7 +1276,7 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
         complete = tier.complete;
         openSites = tier.open;
         reasons = [...tier.reasons];
-        callerSites = sites.map((s) => ({ path: s.path, line: s.line }));
+        callerSites = sites.map((s) => ({ path: s.path, line: s.line, sure: true }));
       }
     }
 
@@ -1247,7 +1284,7 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
       if (item.useBase && !baseSymbols) {
         callerSites = afterSymbols
           .openSitesNamed(item.decl.name)
-          .map((s) => ({ path: s.path, line: s.line }))
+          .map((s) => ({ path: s.path, line: s.line, sure: false }))
           .filter((s) => s.path.length > 0);
       } else {
         const symCallers =
@@ -1258,6 +1295,7 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
           .map((s) => ({
             path: s.path,
             line: s.line,
+            sure: sureCall(s, item.path, loads),
           }))
           .filter((s) => s.path.length > 0);
       }
@@ -1270,6 +1308,7 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
       if (cs.path !== item.path) {
         externalCallerFiles.add(cs.path);
         impactedFiles.add(cs.path);
+        if (cs.sure && !changedPathSet.has(cs.path)) surelyImpacted.add(cs.path);
         const sub = subsystemOfPath(cs.path, depth);
         externalCallerSubsystems.add(sub);
         if (!touchedSubsystems.has(sub)) impactedSubsystems.add(sub);
@@ -1278,6 +1317,7 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
 
     const fanIn = callerSites.length;
     if (fanIn >= highFanInThreshold) {
+      if (callerSites.filter((cs) => cs.sure).length >= highFanInThreshold) sureHighFanIn++;
       const maxLines = activeLineCounts.get(item.path) ?? 1;
       const sampleCallers: Loc[] = [];
       const seenCallerLoc = new Set<string>();
@@ -1328,11 +1368,25 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
       b.distinctCallerFiles - a.distinctCallerFiles ||
       a.path.localeCompare(b.path),
   );
+  const highFanInCount = highFanInImpacts.length;
   if (highFanInImpacts.length > MAX_HIGH_FAN_IN) highFanInImpacts.length = MAX_HIGH_FAN_IN;
+
+  // 8a. A deleted file or a name that is gone, where it is still used.
+  const lost = stillUsed(baseSnapshot, effectiveAfter, rawDiffs);
+  const lostUsers = new Set<string>();
+  for (const { path } of lost.flatMap((l) => l.uses)) {
+    lostUsers.add(path);
+    if (!changedPathSet.has(path)) {
+      impactedFiles.add(path);
+      surelyImpacted.add(path);
+    }
+    const sub = subsystemOfPath(path, depth);
+    if (!touchedSubsystems.has(sub)) impactedSubsystems.add(sub);
+  }
 
   // 8b. Transitive multi-hop reverse blast-radius & shortest impact paths to affected entrypoints/subsystems.
   const prodChangedPaths = changedFiles
-    .filter((f) => !f.isTest && f.status !== 'deleted')
+    .filter((f) => !f.isTest && f.status !== 'deleted' && !f.sameCode)
     .map((f) => f.path);
   const modifiedSymbolNames = [
     ...new Set(
@@ -1340,18 +1394,19 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
         .filter((m) => !isTestPath(m.path) && m.decl.name.length > 0)
         .map((m) => m.decl.name),
     ),
-  ].slice(0, 20);
+  ];
   const transitiveImpact =
     prodChangedPaths.length > 0 || modifiedSymbolNames.length > 0
       ? analyzeTransitiveImpact({
           sourceId: input.sourceId,
           snapshot: effectiveAfter,
           symbols: afterSymbols,
-          precise: afterPrecise ?? basePrecise,
+          precise: nowPrecise,
           sourceLinks: afterLinks,
           workspaceLinks: input.workspaceLinksAfter ?? input.workspaceLinksBefore ?? null,
           symbolsList: modifiedSymbolNames,
-          paths: modifiedSymbolNames.length === 0 ? prodChangedPaths.slice(0, 12) : [],
+          symbolPaths: rawDiffs.map((d) => d.path),
+          paths: modifiedSymbolNames.length === 0 ? prodChangedPaths : [],
           direction: 'reverse',
           maxHops: input.maxImpactHops ?? 5,
           maxPaths: 16,
@@ -1359,6 +1414,27 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
           prefixes: input.prefixes,
         })
       : null;
+
+  // What stands on a user of something that is gone is affected too.
+  const lostImpact =
+    lostUsers.size > 0
+      ? analyzeTransitiveImpact({
+          sourceId: input.sourceId,
+          snapshot: effectiveAfter,
+          symbols: afterSymbols,
+          precise: nowPrecise,
+          sourceLinks: afterLinks,
+          paths: [...lostUsers].filter((p) => !isTestPath(p)),
+          direction: 'reverse',
+          maxHops: input.maxImpactHops ?? 5,
+          archDepth: depth,
+          prefixes: input.prefixes,
+        })
+      : null;
+  for (const f of lostImpact?.affectedFiles ?? []) if (!changedPathSet.has(f)) impactedFiles.add(f);
+
+  for (const f of [...(lostImpact?.sureFiles ?? []), ...(transitiveImpact?.sureFiles ?? [])])
+    if (!changedPathSet.has(f)) surelyImpacted.add(f);
 
   if (transitiveImpact) {
     for (const f of transitiveImpact.affectedFiles) {
@@ -1369,32 +1445,25 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
     }
   }
 
-  // 8c. Re-verify architectural invariants (declared via `.salidium/invariants.json` and/or input.invariants).
-  const repoInvariants = loadRepoInvariants(effectiveAfter);
-  const mergedInvariantsMap = new Map<string, InvariantRule>();
-  for (const r of repoInvariants) mergedInvariantsMap.set(r.id, r);
-  for (const r of input.invariants ?? []) mergedInvariantsMap.set(r.id, r);
-  const activeInvariants = [...mergedInvariantsMap.values()];
-  const invariantReport: InvariantCheckReport | undefined =
-    activeInvariants.length > 0
-      ? verifyInvariants({
-          sourceId: input.sourceId,
-          snapshot: effectiveAfter,
-          rules: activeInvariants,
-          symbols: afterSymbols,
-          precise: afterPrecise ?? basePrecise,
-          sourceLinks: afterLinks,
-          workspaceLinks: input.workspaceLinksAfter ?? input.workspaceLinksBefore ?? null,
-          prefixes: input.prefixes,
-        })
-      : undefined;
+  // 8c. Architectural invariants, from `.salidium/invariants.json` before the change and from input.invariants.
+  const invariantReport: InvariantCheckReport | undefined = verifyInvariantsOfChange({
+    sourceId: input.sourceId,
+    before: input.rulesFrom ?? baseSnapshot,
+    snapshot: effectiveAfter,
+    ...(input.invariants ? { extraRules: input.invariants } : {}),
+    ...(input.rulesNotSeen ? { rulesNotSeen: input.rulesNotSeen } : {}),
+    symbols: afterSymbols,
+    precise: nowPrecise,
+    sourceLinks: afterLinks,
+    workspaceLinks: input.workspaceLinksAfter ?? input.workspaceLinksBefore ?? null,
+    prefixes: input.prefixes,
+  });
+  const editsNotRead = unread.length > 0;
+  if (invariantReport) unread.push(...invariantReport.notRead);
 
   // 9. Boundary test gaps: changed production files exposing contracts or exported symbols without test coverage.
   const modifiedTestPathsLower = changedFiles
     .filter((f) => f.isTest)
-    .map((f) => f.path.toLowerCase());
-  const allTestPathsLower = effectiveAfter.manifest.files
-    .filter((f) => isTestPath(f.path))
     .map((f) => f.path.toLowerCase());
   const endpointsByAfterPath = new Map<string, Endpoint[]>();
   for (const ep of afterLinks.endpoints) {
@@ -1403,9 +1472,46 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
     else endpointsByAfterPath.set(ep.path, [ep]);
   }
 
+  // The same search as `salidium tests`, and only when a file is there that it is about.
+  let affectedTests = input.affectedTests ?? null;
+  const limits = {
+    ...(input.maxImpactHops === undefined ? {} : { maxHops: input.maxImpactHops }),
+    ...(input.prefixes ? { prefixes: input.prefixes } : {}),
+  };
+  const reachOf = (path: string): Pick<ChangedFileReach, 'by' | 'tests' | 'testCount'> => {
+    if (!affectedTests && isLoadedByTest(effectiveAfter, path, limits))
+      return { by: 'sure', tests: [], testCount: 0 };
+    affectedTests ??= selectAffectedTests({
+      sourceId: input.sourceId,
+      baseSnapshot,
+      afterSnapshot: effectiveAfter,
+      afterSymbols,
+      afterPrecise: nowPrecise,
+      afterLinks,
+      changedPaths: rawDiffs.map((d) => d.path),
+      archDepth: depth,
+      ...limits,
+    });
+    const found = affectedTests.reach.find((r) => r.path === path);
+    if (found && found.by !== 'none') return found;
+    // `FooTest.java`, `foo_special_test.rb`: more than nothing, and less than a use.
+    const stem = posix
+      .basename(path)
+      .replace(/\.[^.]+$/, '')
+      .toLowerCase();
+    const tests = /^(?:.{0,2}|index|main|mod|lib)$/.test(stem)
+      ? []
+      : effectiveAfter.manifest.files
+          .map((f) => f.path)
+          .filter((p) => isTestPath(p) && posix.basename(p).toLowerCase().includes(stem));
+    const by = tests.length > 0 ? 'by-name' : 'none';
+    return { by, tests: tests.slice(0, 5), testCount: tests.length };
+  };
+
   const boundaryTestGaps: BoundaryTestGap[] = [];
+  const uncertainTests: UncertainTests[] = [];
   for (const cf of changedFiles) {
-    if (cf.isTest || cf.status === 'deleted') continue;
+    if (cf.isTest || cf.status === 'deleted' || cf.sameCode) continue;
     const fileEps = (endpointsByAfterPath.get(cf.path) ?? []).filter(
       (ep) =>
         ep.role === 'provide' ||
@@ -1416,57 +1522,46 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
     const exportedSyms = cf.modifiedSymbols.filter((s) => s.exported);
     if (fileEps.length === 0 && exportedSyms.length === 0) continue;
 
-    // Check whether any test file calls a modified declaration in this file.
-    let hasExistingTestCaller = false;
+    // Whether a test of this change calls a declaration of the file.
     let hasModifiedTestCaller = false;
-    for (const d of afterDeclsByPath.get(cf.path) ?? []) {
+    for (const d of fileEps.length > 0 ? (afterDeclsByPath.get(cf.path) ?? []) : []) {
       if (!d.exported) continue;
-      const callers = getAfterCallers(d.id);
-      for (const s of callers.resolved) {
-        const callerPath = s.path;
-        if (isTestPath(callerPath)) {
-          hasExistingTestCaller = true;
-          if (changedPathSet.has(callerPath)) {
-            hasModifiedTestCaller = true;
-            break;
-          }
-        }
-      }
-      if (!hasModifiedTestCaller) {
-        for (const s of callers.possible) {
-          const callerPath = s.path;
-          if (isTestPath(callerPath)) {
-            hasExistingTestCaller = true;
-            if (changedPathSet.has(callerPath)) {
-              hasModifiedTestCaller = true;
-              break;
-            }
-          }
-        }
-      }
-      if (hasExistingTestCaller && (fileEps.length === 0 || hasModifiedTestCaller)) break;
+      const { resolved, possible } = getAfterCallers(d.id);
+      hasModifiedTestCaller = [...resolved, ...possible].some(
+        (s) => isTestPath(s.path) && changedPathSet.has(s.path),
+      );
+      if (hasModifiedTestCaller) break;
     }
 
-    // Also check stem-matching test files (e.g., `foo.ts` -> `foo.test.ts`).
+    // Or has its name (`foo.ts` -> `foo.test.ts`).
     const stemLower = (
       cf.path
         .split('/')
         .pop()
         ?.replace(/\.[^.]+$/, '') ?? ''
     ).toLowerCase();
-    const hasStemTest =
-      stemLower.length >= 3 && allTestPathsLower.some((tp) => tp.includes(stemLower));
     const hasModifiedStemTest =
       stemLower.length >= 3 && modifiedTestPathsLower.some((tp) => tp.includes(stemLower));
 
-    if (!hasExistingTestCaller && !hasStemTest) {
+    const reach = reachOf(cf.path);
+    if (reach.by === 'by-name')
+      uncertainTests.push({
+        path: cf.path,
+        tests: [...reach.tests],
+        testCount: reach.testCount,
+      });
+    if (reach.by === 'none') {
+      const unsure = affectedTests?.summary.complete
+        ? ''
+        : ' (one can be missing: not everything could be followed)';
       boundaryTestGaps.push({
         path: cf.path,
         subsystem: cf.subsystem,
-        reason:
+        reason: `${
           fileEps.length > 0
             ? 'Modified boundary handler/contract file has no detected test coverage'
-            : 'Modified file exports public symbols with no detected test coverage',
+            : 'Modified file exports public symbols with no detected test coverage'
+        }${unsure}`,
         loc: cf.loc,
         exposedContracts: [...new Set(fileEps.map((e) => `${e.kind}:${e.key}`))].slice(0, 8),
         exposedSymbols: exportedSyms.map((s) => s.name).slice(0, 8),
@@ -1484,8 +1579,9 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
         suggestedTestScope: `Update boundary tests for ${cf.path}`,
       });
     }
-    if (boundaryTestGaps.length >= MAX_TEST_GAPS) break;
   }
+  const testGapsCount = boundaryTestGaps.length;
+  if (boundaryTestGaps.length > MAX_TEST_GAPS) boundaryTestGaps.length = MAX_TEST_GAPS;
 
   // 10. Session correlations.
   const sessionCorrelations: SessionCorrelation[] = [...sessionOverlapMap.values()]
@@ -1563,7 +1659,7 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
   const changedProdPathsForFlow = changedFiles
     .filter((f) => !f.isTest && f.status !== 'deleted')
     .map((f) => f.path);
-  const dataflowFindings: readonly DataflowFinding[] =
+  const dataflow =
     changedProdPathsForFlow.length > 0
       ? analyzeBoundaryDataflow({
           sourceId: input.sourceId,
@@ -1574,8 +1670,9 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
           prefixes: input.prefixes,
           archDepth: depth,
           maxFindings: 25,
-        }).findings
-      : [];
+        })
+      : null;
+  const dataflowFindings: readonly DataflowFinding[] = dataflow?.findings ?? [];
 
   for (const df of dataflowFindings.slice(0, 4)) {
     behavioralSteps.push({
@@ -1603,44 +1700,69 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
   const deletedFiles = changedFiles.filter((f) => f.status === 'deleted').length;
   const totalAddedLines = changedFiles.reduce((acc, f) => acc + f.addedLines, 0);
   const totalRemovedLines = changedFiles.reduce((acc, f) => acc + f.removedLines, 0);
-  const soundnessRegressionsCount = soundnessDeltas.filter(
-    (d) => d.kind === 'regression' || d.kind === 'open-increase' || d.kind === 'new-unsound',
-  ).length;
-  const removedContractsCount = contractDiffs.filter((c) => c.change === 'removed').length;
   const invariantViolationsCount = invariantReport?.violations.length ?? 0;
   const mustInvariantViolationsCount = invariantReport?.mustFailed ?? 0;
-  const dataflowFindingsCount = dataflowFindings.length;
-  const highDataflowCount = dataflowFindings.filter((f) => f.severity === 'high').length;
+  const dataflowFindingsCount = dataflow?.summary.totalFindings ?? 0;
+  const highDataflowCount = dataflow?.summary.bySeverity.high ?? 0;
   const affectedEntrypoints = transitiveImpact?.affectedEntrypoints ?? [];
   const transitiveImpactPaths = transitiveImpact?.shortestPaths ?? [];
 
+  // What the change itself holds, and beside it how far it surely reaches. A place that only a name
+  // points to is listed and counts for nothing here.
+  const changedFolders = new Set(changedFiles.filter((f) => !f.sameCode).map((f) => f.subsystem));
+  const reachedFolders = new Set(
+    [...surelyImpacted].map((f) => subsystemOfPath(f, depth)).filter((f) => !changedFolders.has(f)),
+  );
+  const own =
+    changedFolders.size * 6 +
+    soundnessRegressionsCount * 15 +
+    removedContractsCount * 18 +
+    newCycles.length * 20 +
+    invariantViolationsCount * 14 +
+    dataflowFindingsCount * 15;
+  const reach =
+    reachedFolders.size * 10 +
+    surelyImpacted.size * 2 +
+    Math.min(MAX_COUNTED_ENTRYPOINTS, transitiveImpact?.sureEntrypointCount ?? 0) * 5 +
+    Math.min(MAX_HIGH_FAN_IN, sureHighFanIn) * 6;
+  const wide = surelyImpacted.size >= WIDE_FILES && reachedFolders.size >= WIDE_FOLDERS;
   const blastRadiusScore = Math.min(
     100,
-    touchedSubsystems.size * 6 +
-      impactedSubsystems.size * 10 +
-      impactedFiles.size * 2 +
-      affectedEntrypoints.length * 5 +
-      soundnessRegressionsCount * 15 +
-      removedContractsCount * 18 +
-      newCycles.length * 20 +
-      invariantViolationsCount * 14 +
-      dataflowFindingsCount * 15 +
-      highFanInImpacts.length * 6,
+    wide || own >= HIGH_SCORE ? own + reach : Math.min(own + reach, HIGH_SCORE - 1),
   );
+
+  const riskReasons = [
+    many(
+      lost.length,
+      'name or file is gone and still used',
+      `${lost.length < MAX_NAMES ? '' : 'or more '}names or files are gone and still used`,
+    ),
+    many(mustInvariantViolationsCount, 'must rule is broken', 'must rules are broken'),
+    many(highDataflowCount, 'data flow of high severity', 'data flows of high severity'),
+    many(newCycles.length, 'new import cycle between folders', 'new import cycles between folders'),
+    many(removedContractsCount, 'contract was removed', 'contracts were removed'),
+    many(soundnessRegressionsCount, 'soundness regression', 'soundness regressions'),
+    wide
+      ? `${surelyImpacted.size} files in ${reachedFolders.size} other folders use what changed`
+      : '',
+  ].filter((reason) => reason !== '');
+  if (riskReasons.length === 0 && blastRadiusScore >= HIGH_SCORE)
+    riskReasons.push(
+      ...[
+        many(changedFolders.size, 'folder is changed', 'folders are changed'),
+        many(invariantViolationsCount, 'should rule is broken', 'should rules are broken'),
+        many(dataflowFindingsCount, 'data flow was found', 'data flows were found'),
+      ].filter((reason) => reason !== ''),
+    );
   const riskLevel: 'low' | 'medium' | 'high' =
-    soundnessRegressionsCount > 0 ||
-    removedContractsCount > 0 ||
-    newCycles.length > 0 ||
-    mustInvariantViolationsCount > 0 ||
-    highDataflowCount > 0 ||
-    blastRadiusScore >= 45
+    riskReasons.length > 0
       ? 'high'
       : highFanInImpacts.length > 0 ||
           contractDiffs.length > 0 ||
           boundaryTestGaps.length > 0 ||
           invariantViolationsCount > 0 ||
           dataflowFindingsCount > 0 ||
-          blastRadiusScore >= 18
+          blastRadiusScore >= MEDIUM_SCORE
         ? 'medium'
         : 'low';
 
@@ -1664,7 +1786,10 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
     diffKind,
     ...(baseRef ? { baseRef } : {}),
     ...(headRef ? { headRef } : {}),
-    dirty,
+    dirty: hasDiffs || editsNotRead,
+    notRead: notReadList([...unread, ...unfinished.values()]),
+    rulesNotes: rulesNotes(effectiveAfter, invariantReport),
+    dataflowNotRead: notReadList(dataflow?.notRead ?? []),
     generatedAt: Date.now(),
     elapsedMs: Math.round((performance.now() - t0) * 100) / 100,
     summary: {
@@ -1676,37 +1801,53 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
       totalRemovedLines,
       affectedSubsystems: touchedSubsystems.size,
       impactedFilesCount: impactedFiles.size,
-      affectedEntrypointsCount: affectedEntrypoints.length,
+      surelyImpactedFilesCount: surelyImpacted.size,
+      affectedEntrypointsCount: transitiveImpact?.affectedEntrypointCount ?? 0,
       blastRadiusScore,
       riskLevel,
+      riskReasons,
       soundnessRegressionsCount,
-      contractDiffsCount: contractDiffs.length,
-      highFanInCount: highFanInImpacts.length,
-      testGapsCount: boundaryTestGaps.length,
+      soundnessDeltasCount,
+      contractDiffsCount,
+      highFanInCount,
+      testGapsCount,
       newCyclesCount: newCycles.length,
       invariantViolationsCount,
       dataflowFindingsCount,
+      ...(dataflow ? { dataflowScope: dataflow.summary.scope } : {}),
+      highDataflowFindingsCount: highDataflowCount,
     },
     changedFiles,
     blastRadius: {
       touchedSubsystems: [...touchedSubsystems].sort(),
       impactedSubsystems: [...impactedSubsystems].sort(),
       impactedFiles: [...impactedFiles].sort(),
+      stillUsed: lost.map((l) => ({
+        name: l.name,
+        path: l.path,
+        uses: l.uses.map((u) =>
+          makeLoc(
+            input.sourceId,
+            effectiveAfter.commit,
+            u.path,
+            u.line,
+            u.line,
+            afterLineCounts.get(u.path) ?? 1,
+          ),
+        ),
+      })),
       crossSubsystemEdgesAdded,
       crossSubsystemEdgesRemoved,
       newCycles,
       maxImpactDepth: transitiveImpact?.maxDepthReached ?? 0,
       affectedEntrypoints,
+      notes: transitiveImpact?.notes ?? [],
       transitiveImpactPaths,
       transitiveSoundness: {
-        backend:
-          transitiveImpact?.soundness.backend ??
-          ((afterPrecise ?? basePrecise) ? 'compiler' : 'syntax'),
+        backend: transitiveImpact?.soundness.backend ?? (nowPrecise ? 'compiler' : 'syntax'),
         complete: transitiveImpact?.soundness.complete ?? false,
         buildComplete:
-          transitiveImpact?.soundness.buildComplete ??
-          (afterPrecise ?? basePrecise)?.buildComplete ??
-          false,
+          transitiveImpact?.soundness.buildComplete ?? nowPrecise?.buildComplete ?? false,
         openSites: transitiveImpact?.soundness.openSites ?? 0,
       },
     },
@@ -1714,6 +1855,7 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
     contractDiffs,
     highFanInImpacts,
     boundaryTestGaps,
+    uncertainTests,
     dataflowFindings,
     ...(invariantReport ? { invariantReport } : {}),
     sessionCorrelations,
@@ -1845,7 +1987,9 @@ export function exportConstraints(
     `Baseline: \`${report.baseCommit.slice(0, 12)}\` -> After: \`${report.afterCommit.slice(0, 12)}\` (risk: ${report.summary.riskLevel}, score: ${report.summary.blastRadiusScore}/100)`,
     '',
   ];
-  if (constraints.length === 0) {
+  for (const edit of report.notRead)
+    lines.push(`- Not covered: ${cleanText(notReadText(edit), roots)}`);
+  if (constraints.length === 0 && report.notRead.length === 0) {
     lines.push('- No blocking structural constraints flagged for this change set.');
   } else {
     for (const c of constraints) {
@@ -1860,6 +2004,7 @@ export function exportConstraints(
     sourceId: report.sourceId,
     baseCommit: report.baseCommit,
     afterCommit: report.afterCommit,
+    notRead: report.notRead,
     constraints,
     markdown: lines.join('\n'),
   };

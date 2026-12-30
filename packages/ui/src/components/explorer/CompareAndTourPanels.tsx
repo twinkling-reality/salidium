@@ -11,6 +11,7 @@ import {
   type ExplorerRepoSummary,
   formatLocShort,
 } from '../../api/explorerClient.ts';
+import { zoneText } from './zoneChoice.tsx';
 
 export interface ComparePanelProps {
   client: ExplorerClient;
@@ -24,7 +25,9 @@ export function ComparePanel({ client, activeRepo, onOpenPack, onAnnounce }: Com
   const [selectedRefId, setSelectedRefId] = useState<string>('');
   const [topic, setTopic] = useState<string>('');
   const [allowPersonal, setAllowPersonal] = useState<boolean>(activeRepo.allowPersonalRecall);
-  const [ndaLock, setNdaLock] = useState<boolean>(activeRepo.ndaLock);
+  const [lockHere, setNdaLock] = useState<boolean>(false);
+  // The lock of the repository cannot be taken off for one comparison.
+  const ndaLock = lockHere || activeRepo.ndaLock;
   const [comparison, setComparison] = useState<CompareResponseDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
@@ -33,7 +36,7 @@ export function ComparePanel({ client, activeRepo, onOpenPack, onAnnounce }: Com
     setError(null);
     try {
       const res = await client.listCatalogRepos({
-        trustZone: activeRepo.trustZone,
+        repoId: activeRepo.repoId,
         allowPersonal,
         ndaLock,
       });
@@ -44,7 +47,7 @@ export function ComparePanel({ client, activeRepo, onOpenPack, onAnnounce }: Com
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to list catalog repositories.');
     }
-  }, [client, activeRepo.trustZone, allowPersonal, ndaLock, selectedRefId]);
+  }, [client, activeRepo.repoId, allowPersonal, ndaLock, selectedRefId]);
 
   useEffect(() => {
     void loadCatalog();
@@ -60,7 +63,6 @@ export function ComparePanel({ client, activeRepo, onOpenPack, onAnnounce }: Com
         repoId: activeRepo.repoId,
         referenceCatalogId: selectedRefId,
         ...(topic.trim() ? { topic: topic.trim() } : {}),
-        trustZone: activeRepo.trustZone,
         allowPersonal,
         ndaLock,
       });
@@ -81,7 +83,7 @@ export function ComparePanel({ client, activeRepo, onOpenPack, onAnnounce }: Com
         <div className="explorer-title-group">
           <h2 className="explorer-section-title">Cross-Repository Comparison</h2>
           <span className="explorer-badge mono" data-testid="compare-trust-zone-badge">
-            TrustZone: {activeRepo.trustZone}
+            TrustZone: {zoneText(activeRepo)}
           </span>
           {ndaLock && (
             <span className="explorer-badge explorer-badge-danger" data-testid="compare-nda-badge">
@@ -134,6 +136,7 @@ export function ComparePanel({ client, activeRepo, onOpenPack, onAnnounce }: Com
             <input
               type="checkbox"
               checked={ndaLock}
+              disabled={activeRepo.ndaLock}
               onChange={(e) => setNdaLock(e.target.checked)}
               data-testid="compare-nda-toggle"
             />

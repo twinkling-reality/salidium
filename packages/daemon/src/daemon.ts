@@ -149,6 +149,12 @@ import { SessionRegistry } from './sessions/sessionRegistry.ts';
 import { WordKeeper } from './sessions/wordKeeper.ts';
 import { compactionShortage } from './storage/compactionRoom.ts';
 import {
+  eraseCodeCopies,
+  eraseCopies,
+  stoppedAfterCopies,
+  withCopies,
+} from './storage/eraseCopies.ts';
+import {
   eraseExplorerRecord,
   eraseOutsideStore,
   REST_IS_ERASED_LATER,
@@ -765,13 +771,14 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   const collectionStatus = (): CollectionStatus => {
     const latest = registry.listSessions()[0];
     const inspections = hookInspections();
-    return observeCollectionStatus({
+    const status = observeCollectionStatus({
       home: config.home,
       retention: retentionInForce(configBackend, store),
       lastIngestAt: latest?.lastEventAt ?? latest?.startedAt,
       daemonReachable: true,
       anyHooksConfigured: inspections.some((inspection) => inspection.status !== 'not-configured'),
     });
+    return tailer.unwatched ? { ...status, unwatched: tailer.unwatched } : status;
   };
   const collectAgain = () => {
     knowPauses();
@@ -1272,6 +1279,14 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
             throw error;
           }
         }
+        const ofCode = scope.kind === 'all' || scope.kind === 'project';
+        if (ofCode && expectedSessions !== undefined) {
+          const current = registry.previewDeletion(scope);
+          if (current.sessions !== expectedSessions) return { status: 'conflict', current };
+        }
+        if (ofCode) await explorer.settle();
+        const first = eraseCodeCopies(config.home, scope);
+        if (ofCode) explorer.dropAll();
         let committed = false;
         let outcome: AppliedStorageDeletion;
         try {
@@ -1280,7 +1295,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
           });
         } catch (error) {
           if (updatedRetention && !committed) rollbackRetention(updatedRetention);
-          throw error;
+          throw stoppedAfterCopies(error, first);
         }
         if (outcome.status !== 'deleted') {
           if (updatedRetention) rollbackRetention(updatedRetention);
@@ -1295,6 +1310,12 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
             });
           }
         }
+        // Once more for what was read in the meantime.
+        if (ofCode) await explorer.settle();
+        const copies = eraseCopies(config.home, scope, config.userHome);
+        // What the Explorer holds open goes too. It opens again what is still in its list.
+        if (ofCode) explorer.dropAll();
+        outcome = { ...outcome, result: withCopies(withCopies(outcome.result, first), copies) };
         const measureAgain = compositionWorker !== undefined || composition.state === 'ready';
         // Its long read would keep the write log from being used again while the rest is erased.
         const measuring = compositionWorker;

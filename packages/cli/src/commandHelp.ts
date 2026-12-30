@@ -34,6 +34,8 @@ const INSTALLER_OPTIONS: Record<string, readonly string[]> = {
     '--agent-hooks',
     '--fail-on-risk',
     '--uninstall',
+    '--shared-hooks',
+    '--remote',
   ],
   mcp: [
     '--dry-run',

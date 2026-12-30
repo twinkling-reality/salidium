@@ -303,6 +303,8 @@ export const StorageDeletionResultSchema = z
     newestAt: CanonicalTimestampSchema.nullable(),
     /** What is still there about those sessions, beside the store. Absent when nothing is. */
     leftBehind: z.array(z.string()).optional(),
+    /** Sentences about what stays of the repositories themselves, or what went with them. */
+    notes: z.array(z.string()).optional(),
   })
   .strict();
 export type StorageDeletionResult = z.infer<typeof StorageDeletionResultSchema>;

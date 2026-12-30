@@ -41,6 +41,16 @@ const versionCheck = `if (Number(process.versions.node.split('.')[0]) < ${major}
   process.exit(1);
 }
 `;
+/*
+ * Node 24 before 24.15 writes two lines about `node:sqlite` with every command, which a git hook then
+ * shows at every commit. Nobody who uses Salidium can do anything about it. Every other warning stays.
+ */
+const quietSqlite = `const emitWarning = process.emitWarning;
+process.emitWarning = function (warning, ...rest) {
+  if (typeof warning === 'string' && warning.startsWith('SQLite is an experimental')) return;
+  return emitWarning.call(this, warning, ...rest);
+};
+`;
 const builtinsByCall = {
   name: 'builtins-by-call',
   setup({ onResolve, onLoad }) {
@@ -75,7 +85,13 @@ const result = await build({
  */
 const bundlePath = join(out, 'salidium.mjs');
 const js = readFileSync(bundlePath, 'utf8').replace(/^#!.*\n/gm, '');
-writeFileSync(bundlePath, `#!/usr/bin/env node\n${versionCheck}${js}`, { mode: 0o755 });
+writeFileSync(
+  bundlePath,
+  `#!/usr/bin/env node\n${versionCheck}{
+${quietSqlite}}
+${js}`,
+  { mode: 0o755 },
+);
 
 cpSync(uiDist, join(out, 'ui'), { recursive: true });
 cpSync(nativeSource, join(out, 'native'), { recursive: true });
@@ -102,7 +118,7 @@ const readme = readFileSync(join(repoRoot, 'README.md'), 'utf8');
 const withImages = readme.replaceAll(/(src|srcset)="(apps\/site\/public\/)/g, `$1="${RAW}$2`);
 if (withImages === readme) throw new Error('README.md has no relative image paths left to rewrite');
 const absolute = withImages.replaceAll(
-  /\]\(((?:docs\/[A-Za-z0-9._/-]+\.md)|CONTRIBUTING\.md|SECURITY\.md)\)/g,
+  /\]\(((?:docs\/[A-Za-z0-9._/-]+\.md)(?:#[A-Za-z0-9_-]+)?|CONTRIBUTING\.md|SECURITY\.md|LICENSE)\)/g,
   `](${BLOB}$1)`,
 );
 if (absolute === withImages) throw new Error('README.md has no relative doc links left to rewrite');

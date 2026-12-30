@@ -8,6 +8,11 @@ Salidium requires Node.js 24 or newer because its daemon uses the built-in `node
 npx salidium
 ```
 
+Do not run this inside a project that you do not trust. npx starts programs that the project brings,
+also before Salidium itself has started. Run it in another folder, or install Salidium with
+`npm install -g salidium` and run `salidium`. See [Which programs Salidium
+starts](../SECURITY.md#which-programs-salidium-starts).
+
 On first run, Salidium detects Claude Code and Codex from their local commands or state directories.
 It shows the settings files it wants to update and asks one combined permission question. Approved
 connections are merged with existing settings; unrelated hooks are preserved. A settings file that is
@@ -193,14 +198,16 @@ It also cancels an explanation already generating. `salidium explanations when-d
 
 `salidium uninstall` takes Salidium out of your agents, the login items and the background. It lists
 what it found and asks before it changes anything. Your sessions and settings are kept, and it prints
-what stays and how to remove it, such as prompts it did not read yet. It looks in the settings
+what stays and how to remove it, such as prompts it did not read yet, and copies of source code from
+repositories you opened in the Explorer or with an engine command. It looks in the settings
 folders your agents use now. If you connected Salidium with another `CLAUDE_CONFIG_DIR` or
 `CODEX_HOME`, run it again with that variable set. To remove everything:
 
 1. `salidium uninstall`, or `npx salidium uninstall`.
 2. Restart agent sessions that are still open. A session can keep the hooks it started with. Those
    save nothing from now on, but they fail once the folder is gone.
-3. Delete `~/.salidium`, or the folder in `SALIDIUM_HOME`. This deletes every stored session.
+3. Delete `~/.salidium`, or the folder in `SALIDIUM_HOME`. This deletes every stored session and every
+   copy of source code.
 4. `npm uninstall -g salidium`, if you installed it that way.
 
 Deleting `~/.salidium` first leaves hooks that fail each time an agent calls them, and login items
@@ -464,14 +471,30 @@ sessions and events, how many bytes, and from when to when.
 - **One session:** **Delete this session** behind **More** on its page, or
   `salidium forget <id> --yes`. Without `--yes` the command names the session and removes nothing.
 - **One project:** **Delete** in its row of the storage panel, or
-  `salidium storage forget --project <path> [--yes]`.
+  `salidium storage forget --project <path> [--yes]`. The copies of its code go too, and its entry in
+  the Explorer.
 - **Everything:** **Clear history…** in the storage panel, or `salidium storage forget --all [--yes]`.
-  Your settings, the credentials of other tools, and the connection to your agents stay.
+  All copies of source code go too, and what the catalog read from your repositories. Your settings,
+  the credentials of other tools, and the connection to your agents stay.
 - **By age:** **Keep session history** under **Retention & alerts**, or
   `salidium config set retention.days 90`. The values are `forever`, 30, 90, and 365. A session you
   pinned with `salidium pin` stays.
 
-All of these work while Salidium runs.
+The copies of the code go first, which makes room on a full disk. When that is not enough, the command
+says so and can be run again. When a file cannot be removed, it names the file with the reason, removes
+the rest and ends with 1.
+
+All of these work while Salidium runs. The two commands of `salidium storage forget` also work when no
+session was ever recorded, as when you only used the engine commands.
+
+The list of folders in the catalog and the list of repositories in the Explorer are settings, because
+they hold your trust zones and NDA locks. Forgetting everything keeps them, with their paths, and says
+so. To delete them as well, run `salidium stop` and delete the folder `engine` in `~/.salidium`. To
+take one folder out of the catalog, use `salidium catalog remove` with its path or its id from
+`salidium catalog roots`. Forgetting one project names the folder that still has it.
+
+A repository that stays in the list of the Explorer is copied again when you open it there, and
+`salidium catalog rescan` reads the folders again.
 
 Deleting changes only what Salidium recorded. The agent's own file of the session stays where the
 agent keeps it, with everything in it. Salidium remembers which sessions you deleted, so it does not
@@ -479,8 +502,7 @@ read them in again from there.
 
 A deletion overwrites what it removes, in the store file and in its write-ahead log, and also
 removes the Explorer's record of those sessions and any hook payload set aside that belongs to
-them. Forgetting everything removes all set aside payloads and the Explorer's copies of source
-files too. If something there cannot be removed, the command and the storage panel name it.
+them. Forgetting everything removes all set aside payloads too. If something there cannot be removed, the command and the storage panel name it.
 
 The sessions leave every list at once. What they recorded is then erased in small steps while
 Salidium goes on recording, so a deletion needs only a little free disk, and the command and the
@@ -803,7 +825,7 @@ at assembly level only. An import that leads to no tracked file is listed as unr
 to something near it. The map is read from committed Git objects, and never with a model. On the page
 of a session, Salidium also reads the files that this session changed and that are not committed yet.
 `salidium check-session` and the tool `salidium_file_impact` also read other source files that are changed
-or new. `salidium map show` and `/project-map/v0` hold only what is committed. The map is built when something asks for it, never in the background, and only for a
+or new, 64 at most, and name the ones they could not read. `salidium map show` and `/project-map/v0` hold only what is committed. The map is built when something asks for it, never in the background, and only for a
 repository you allow:
 
 ```bash
@@ -886,25 +908,196 @@ the limit while it runs.
 | `salidium companion pair [name]` / `status` / `list` / `revoke <id>` / `disable` | Let another device on your network read your sessions. Asks before it opens anything. |
 | `salidium map allow <repository>` / `list` / `revoke <repository>` | Choose which repositories Salidium may map (experimental). |
 | `salidium map show <repository> [commit]` | Print a summary of a repository's map at a commit. |
-| `salidium review [path]` | Run structural change review over working-tree edits or `--base <ref> [--head <ref>]`, emit `--format text\|json\|markdown\|sarif` (including AST/CFG boundary dataflow SARIF rules), enforce CI gates (`--fail-on-invariant`, `--fail-on-risk medium\|high`), attach cross-service `--repo <path>`, or enable `--precise` compiler/SCIP soundness. |
-| `salidium verify [path]` | Run unified deterministic verification combining `ChangeReview`, `InvariantRegistry`, AST/CFG `BoundaryDataflow`, and `AffectedTests` over working-tree edits, `--base <ref> [--head <ref>]`, or `--patch <file>`. Supports `--fail-on-invariant`, `--fail-on-dataflow`, `--fail-on-risk=medium\|high`, `--precise`, `--session=<id>`, and opt-in `--run-tests` (executes only `provedTests` via a strict local runner allowlist: `vitest`, `node --test`, `cargo test`, `pytest`, `go test`, using `execFile` with zero shell interpolation, and records verified outcomes in `session_attributions`). |
+| `salidium review [path]` | Run structural change review over working-tree edits or `--base <ref> [--head <ref>]`, emit `--format text\|json\|markdown\|sarif` (with a SARIF rule for each kind of data flow), enforce CI gates (`--fail-on-invariant`, `--fail-on-risk medium\|high`), attach cross-service `--repo <path>`, or use a SCIP index with `--precise` (see [Names, SCIP and the compiler index](#names-scip-and-the-compiler-index)). |
+| `salidium verify [path]` | Run unified deterministic verification combining `ChangeReview`, `InvariantRegistry`, the search for data flows, and `AffectedTests` over working-tree edits, `--base <ref> [--head <ref>]`, or `--patch <file>`. Supports `--fail-on-invariant`, `--fail-on-dataflow`, `--fail-on-risk=medium\|high`, `--precise`, `--session=<id>`, and opt-in `--run-tests` (executes only `provedTests` via a strict local runner allowlist: `vitest`, `node --test`, `cargo test`, `pytest`, `go test`, using `execFile` with zero shell interpolation, and records verified outcomes in `session_attributions`). |
 | `salidium invariants [init\|check\|drift]` | Bootstrap `.salidium/invariants.json` from deterministic baselines, enforce architectural rules in CI (`--format sarif`), and record or inspect longitudinal coupling and soundness drift (`drift --record`). |
-| `salidium checkpoint [build\|inspect\|export\|import]` | Prebuild, inspect, export, and restore verified commit-pinned `SLCP` v2 zstd compiler checkpoints for sub-30 ms local or CI warm hydration. |
-| `salidium scip [build\|import\|inspect] [arg] [path]` | Detect local SCIP indexers (`rust-analyzer scip`, `scip-python`, `scip-go`, `scip-typescript`) via sandboxed `execFile` (`scip build [--lang=rust\|python\|go\|ts\|auto] [--timeout-ms=N] [--in-repo] [--json]`), validate generated or imported binary indexes through `scip.ts`, and atomically install `.salidium/index.scip` (auto-detected by `--precise`). |
-| `salidium tests [path] [--base <ref>] [--head <ref>]` | Select minimal affected tests using transitive reverse impact and reachability, separating proved-affected tests, heuristic-affected tests, and changed entrypoints with zero test coverage (read-only; never runs tests). |
-| `salidium diagnostics [path]` | Run verified 7-family repository diagnostics including AST/CFG dominance boundary dataflow (`sql`, `shell`, `fs-path`, `raw-html`, `ssrf`, `dynamic-exec`), compiler-backed `proved-unused` dead-code triage, multi-repo `--repo <path>` contracts, and `--precise` mode. |
-| `salidium graph` / `salidium explore [overview\|expand\|trace\|impact]` | Explore Depth 0..3 verified understanding graphs with optional `ComprehensionLens`, `--precise`, and multi-repo `--repo <path>` flags. |
+| `salidium checkpoint [build\|inspect\|export\|import]` | Build, inspect, export and restore a stored compiler index (`SLCP`). The compiler index is not part of the npm package yet, so `build` says that there is nothing to build. |
+| `salidium scip [build\|import\|inspect] [arg] [path]` | Detect local SCIP indexers (`rust-analyzer scip`, `scip-python`, `scip-go`, `scip-typescript`) and start the one that fits. For Rust the indexer runs the build scripts of the project, so use it only in a repository you trust (`scip build [--lang=rust\|python\|go\|ts\|auto] [--timeout-ms=N] [--no-in-repo] [--json]`), validate generated or imported binary indexes through `scip.ts`, and atomically install `.salidium/index.scip` (auto-detected by `--precise`). |
+| `salidium tests [path] [--base <ref>] [--head <ref>]` | Name the tests that a change can affect: the ones that import it over any number of files, the ones that only a name points to, and the changed entrypoints without a test. It follows path aliases, `import()`, `require()`, workspace packages, Python modules and Go packages. When an import could not be followed, the answer names it and claims no reduction (read-only; never runs tests). |
+| `salidium diagnostics [path]` | List seven kinds of findings: extension points, contracts without a counterpart, soundness, churn, test gaps, data flows into a dangerous call ([what the search knows](#what-the-search-for-data-flows-knows)), exports that nothing seems to use, multi-repo `--repo <path>` contracts, and `--precise` mode. |
+| `salidium graph [overview\|expand\|trace\|impact]` / `salidium explore [path]` | Explore Depth 0..3 verified understanding graphs with optional `ComprehensionLens`, `--precise`, and multi-repo `--repo <path>` flags. |
 | `salidium pack [path]` | Build deduplicated, token-budgeted code slices with `--already-shown` range subtraction and `--budget-tokens`. |
-| `salidium catalog` / `salidium compare` | Manage opt-in portfolio roots under fail-closed `TrustZone` / `--nda-lock` isolation and build dual-snapshot comparisons. |
-| `salidium tour [url]` | Generate a sandboxed read-only commit-pinned `GuidedTourView` for a public repository (`oss-reference`). |
+| `salidium catalog` / `salidium compare` | Manage opt-in portfolio roots under fail-closed `TrustZone` / `--nda-lock` isolation and build dual-snapshot comparisons. See [Trust zones and the NDA lock](#trust-zones-and-the-nda-lock). |
+| `salidium tour [path]` | Generate a commit-pinned `GuidedTourView` for this repository, or a sandboxed read-only one for a public repository (`oss-reference`): `--list-curated` and `--curated=<id>` for one that Salidium knows, `--url=<address of a .tar.gz>`, or `--url=<address of a repository> --mode=git`. |
 | `salidium mcp` | Run the local stdio MCP server exposing read-only session and path-scrubbed engine tools (supporting opt-in `precise`, `baseRef`/`headRef`, `workspaceRepos`, `affected_tests`, pre-write `check_patch`, and read-only `verify_change`). |
-| `salidium mcp install [claude-code\|cursor\|codex\|antigravity\|all]` | Safely and idempotently register the local Salidium MCP server for coding-agent clients (`--dry-run` previews without writing, `--with-guardrails` installs opt-in Claude Code / Codex `PreToolUse` and `PostToolUse` guardrail hooks). |
+| `salidium mcp install [claude-code\|cursor\|codex\|antigravity\|all]` | Safely and idempotently register the local Salidium MCP server for coding-agent clients (`--dry-run` previews without writing, `--with-guardrails` also installs the [guardrail for Claude Code and Codex](#checks-in-git-and-in-coding-agents)). |
 | `salidium uninstall [--yes]` | Remove Salidium from every agent, the login items and the background, and keep your data. See [Removing Salidium](#removing-salidium). |
 | `salidium mcp uninstall [claude-code\|cursor\|codex\|antigravity\|all]` | Take the MCP server out of those agents again (`--dry-run` previews). |
-| `salidium hook [install\|uninstall] [pre-commit\|pre-push\|claude-code\|codex\|all] [path]` | Install or remove opt-in git invariant and structural risk gate hooks (`--dry-run`, `--fail-on-risk=medium\|high`, preserves existing hook commands) and Claude Code / Codex `PreToolUse` / `PostToolUse` guardrail hooks (`--agent-hooks=claude-code\|codex\|all`). |
+| `salidium hook [install\|uninstall\|status] [pre-commit\|pre-push\|claude-code\|codex\|all] [path]` | Add or remove a check of each commit or push, and of each edit of Claude Code and Codex, or show which git hooks have it (`--dry-run`, `--fail-on-risk=medium\|high`, `--shared-hooks`, `--agent-hooks=claude-code\|codex\|all`). See [Checks in git and in coding agents](#checks-in-git-and-in-coding-agents). |
 | `salidium restart` | Restart Salidium and reopen the interface. |
 | `salidium stop` | Pause collection, account for the queue, and stop the local daemon. |
 | `salidium --version` | Print the installed version. |
+
+## Edits that are not read
+
+`review`, `verify`, `tests`, the tools for agents and the Explorer look at the edits that your own
+`git status` shows. Your ignore file, your line ends and your setting for new files count. They read the
+files as they are in the folder. What is staged and differs from that is looked at only by the check of a
+commit.
+
+Some edits are not read: a file that is not UTF-8 text or is larger than 1 MB, a link, a hard link, a
+submodule, a file whose name or folder says that it may hold secrets, and what is over 5,000 changed
+files. A file under a filter of git is read only when git stores it as it is on disk, because Salidium
+starts no program that a repository names. A file in Git LFS is compared with what git expects, so an
+unchanged one is no edit. Each edit that is not read is named with the reason, in JSON in the list
+`notRead`. When `git status` gives no answer, the result says that the edits are not known.
+
+Salidium also follows the calls in every edited file and in the files that use it. A gate gives this
+60 seconds, a page and every other answer 2 seconds. A file that was not finished in that time is in
+`notRead` too, because what depends on the edit can be missing. `graph`, `pack`, `diagnostics` and the
+Explorer say it in a note, in JSON in `indexNotes`.
+
+No gate passes over such a file in silence. `verify`, and `review` with a `--fail-on-` option, end with:
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| 0 | `pass` | No gate failed, and everything that was asked for was looked at to the end. |
+| 1 | `fail` | A gate failed. |
+| 2 | | The command line is wrong. An option that the command does not have is one, and the message names the nearest one. So is an option without its value, such as `--base=`, and `--head` without `--base`. |
+| 3 | `incomplete` | No gate failed, and a file that may hold code, a rule or a test was left out or not looked at to the end. |
+
+`verify` and the tool `verify_change` fail for what a `--fail-on-` option or a `failOn` argument asks for.
+Without one `verify` still says `pass`, and the line below the status says how many rules are broken.
+`verify_change` fails without one when a `must` rule is broken, and `gates.ran` names what it was judged
+by. A patch also fails when `check_patch` blocks it. `review --json` holds the same `status`. When `--prefix` names a folder that is not there, nothing was looked at, and
+the status is `incomplete`. A picture, a document, an archive, a lock file or a key is named and stops no
+gate. The [checks in git](#checks-in-git-and-in-coding-agents) say what was left out and let git go on.
+
+`graph`, `pack`, `diagnostics`, `invariants check` and the tools for agents beside them answer about the
+files as they are now. A line of an edited file has the mark `uncommitted` in JSON and names no commit,
+because another text stands in that line of the commit.
+
+### What makes a risk
+
+The risk of a change comes from what is in it, such as broken rules, removed contracts, new cycles and data
+flows, and from how far it reaches. It is `high` when a removed name is still in use, a `must` rule is
+broken, a new cycle is there or a serious data flow was found, or when enough of the others come together.
+The answer says why.
+
+- **An edit of comments reaches nothing.** The same holds for blank lines and spaces. A comment that
+  steers a tool counts as code, such as `@ts-ignore`, `eslint-disable`, `//go:build` or `# type:`.
+- **Only what is surely reached counts.** The list of affected files stays complete. A file that only
+  a name points to is in it, marked "by name only", and does not raise the risk.
+- **Reach alone makes a high risk only when it is wide**: 25 files or more in three other folders.
+
+### Rules, tests and patches
+
+`salidium invariants check` has the same statuses and codes, for the rules in `.salidium/invariants.json`.
+Only a broken `must` rule fails there. `--fail-on-invariant` and the checks in git stop at a broken `should`
+rule too. A rule that could not be checked stops a gate only when it is a `must` rule.
+A repository without that file has no rules, and nothing fails there. `salidium invariants init` writes
+only rules that hold now, and names the ones that it left out because they do not.
+
+- **A change is judged by the rules from before it.** So a change cannot take out the rule that would
+  stop it. When a change edits the rules file, the result names what was added, taken out or changed. New
+  rules count too.
+- **Rules that were not checked are no pass.** The result is `incomplete` when the rules file is gone,
+  is not valid, is too large, has a kind of rule that Salidium does not know, or is ignored by git, and
+  when a `must` rule could not be checked. `soundness-ceiling` needs `--precise`. A `fromPrefix` or
+  `scopePrefix` that matches no file is such a case. A forbidden folder without files is named by
+  `verify`, `review` and `invariants check` and stops nothing, because a build may write it. Only when an
+  edited file has an import that may lead there, the rule was not checked.
+- **A rule follows its folder.** When a change gives a folder of a rule another name or splits it, the
+  result is `incomplete` until the rule names the new folders. When the folder is deleted, take its rule
+  out in the same change.
+- **There is one rules file**, at the top of the repository. One in a folder below it, such as
+  `packages/a/.salidium/`, is named and not used.
+- **Rules about imports and cycles follow every import** of JavaScript, TypeScript, Vue, Svelte, Python,
+  Go, Rust, Java, Kotlin and C: relative ones, the aliases in `tsconfig.json`, packages of the workspace,
+  `import()` and `require()`. When an import that could break the rule leads to no file that was read,
+  the rule was not checked, and the result names the import. To go on, correct the alias, give the rule
+  a `scopePrefix` without the folder in question, or set its severity to `should`. Not seen are a name that
+  is put together while the program runs, `import.meta.glob`, `require.context` and
+  `importlib.import_module`, a Rust or Java path that stands in the code without an import, and imports in
+  MDX files.
+- **Tests are left out.** A rule about imports does not hold for files in folders named `test`, `tests`,
+  `__tests__`, `spec`, `e2e`, `fixture` or `fixtures`, nor for names such as `a.test.ts`, `a_test.go` and
+  `test_a.py`. Data flows are not looked for in them, nor in folders for mocks, examples, samples and docs.
+
+`salidium verify --run-tests` runs the tests that surely cover the change, up to 100 files in two minutes,
+each file on its own with vitest, `node --test`, pytest, `go test` or `cargo test`. The status is
+`incomplete` when code changed and no test ran, when a runner is missing or found nothing to run, and when
+tests were skipped or left out for time. The result names the test that failed. With `--session`, a
+session gets `passed` only when these tests ran and passed. A file that node ran without a test in it
+is no test. Comments, dot files, how CI runs and the scripts in `package.json` need no test, unless one is
+linked to them or other code uses them.
+
+`salidium verify --patch` and the tool `check_patch` take what `git diff` writes, with new, deleted, renamed
+and empty files, changes of mode and names in quotes. A binary file, a link or a submodule in a patch is
+named and not judged. The combined diff of a merge is refused. When `check_patch` says `block`, `verify`
+says `fail`.
+
+## Names, SCIP and the compiler index
+
+Salidium finds what uses a function by its name and by the imports around it. This works in every
+language it reads and needs nothing installed. It can miss a use, for example a call through a
+variable, and it can count a function of the same name. So an answer from names never says that it is
+complete.
+
+`--precise` asks for an index that resolves each call:
+
+- A SCIP index, when you have built or imported one (`salidium scip build`, `salidium scip import`).
+  It speaks only for files that have not changed since it was made. For the others Salidium uses
+  names and tells you that the index is old. Run `salidium scip build` again to renew it. An index
+  that version 0.10.1 or older stored has to be made again once.
+- The compiler index for TypeScript and JavaScript. It is not part of the npm package yet. The
+  command says so and uses names instead.
+
+An answer is not called complete, and an export is not called proved unused, when Salidium could not
+look at everything: a file that may hold code was too large, private or not readable, the list was
+cut, or the name also stands in a template, a script or a workflow. A line under the answer says what
+was left out.
+
+`salidium graph impact` follows calls backward, 5 steps by default and up to 8 with `--max-hops`. It
+lists up to 2,000 places and says how many more there are at least. Tests, examples and
+documentation that use one of them are named apart and not followed. Start it with `--symbol`, `--file` or `--contract`, or with `--symbol` and `--file`
+together when several files have a function of that name. A name or file that is not in the
+repository is an error with exit code 1 and shows names that are close to it. `salidium graph trace` follows one way forward in the same
+manner.
+
+The files that calls and imports surely reach come first. The others are listed under "By name only":
+they call something of the same name, and Salidium could not tell which one is meant.
+
+In JavaScript, TypeScript, Python, Go, Rust, Java and Kotlin, `graph impact` also lists the places that
+use a constant, a type or a function without a call, and in JavaScript and TypeScript it goes through path
+aliases, `import()` and `require()`. These places are found by name, so such an answer is never called
+complete.
+
+Very large repositories: names are read for at most 30 seconds, for a gate 60, and up to 256 MB, which
+is about 1.5 million lines of code. When files are left out, the answer says how many, and a gate ends
+as `incomplete`.
+
+## What the search for data flows knows
+
+`diagnostics`, `review`, `verify` and the Explorer look for input from outside that reaches a dangerous
+call. This is a search for known names. It is no proof: a flow that it does not know is missing, and a
+flow that it reports can be harmless.
+
+| | What is known |
+| --- | --- |
+| Requests in JavaScript and TypeScript | Express, Fastify, Koa, Hono and Next.js handlers: `req.query`, `req.body`, `ctx.params`, `c.req.param()` and the like, also in a handler that is written inside the call or kept in a const. In Next.js also `params` and `searchParams` of a page, a layout or a route in the `app` folder, and the context of `getServerSideProps`. In a controller of NestJS `@Param`, `@Query`, `@Body` and `@Headers`. `event.data` of a window or a worker, and `process.argv`. |
+| Requests in Python | Django, Flask and FastAPI: `request.GET`, `request.args`, `request.data`, `request.files`, `request.cookies`, and the text parameters of a route. `sys.argv`. |
+| Requests in Go and Rust | `r.URL.Query()`, `r.URL.Path`, `r.FormValue()`, `r.PathValue()`, `r.Header.Get()` and `os.Args`. In gin, echo and fiber `c.Query("id")`, `c.Param("id")` and the like, by the name that the handler gives to its context. Tauri commands, `env::args`, and in axum and actix a parameter such as `q: Query<Q>` or `Query(q): Query<Q>`. |
+| Dangerous calls | SQL as text (`query`, `execute`, `prepare`, `$queryRawUnsafe`, `knex.raw`, `db.raw`, `sql.unsafe`, Django's `raw`), a shell (`exec`, also under another name, `os.system`, `subprocess` with `shell=True`), file paths, HTML that is not escaped, requests to a server that the value chooses, `eval` and `pickle.loads`, and a redirect (`res.redirect`, `ctx.redirect`) whose address begins with the value. |
+| Checks that count | A number made of the value, a bound parameter, an escape for the same purpose, and a check with an early return. In an address a fixed host, and for a redirect any question that is asked of it. In NestJS a pipe that makes or checks the value, the type of a number, and a decorator such as `@IsIn` on the field of a class. |
+
+Not followed: a value in a loop over a list, a callback for each element, a body that is taken apart in
+two levels, the arguments of an `ipcMain` handler in Electron, in Go a value that comes together with an
+error (`id, err := ...`) and a body that is read into a variable (`Decode(&in)`, `c.Bind(&in)`), and a
+redirect in Python or Go or with `NextResponse`. What a function gives back for a parameter of Next.js,
+NestJS, gin or axum, as in `await getPost(params.slug)`, counts as an answer and not as the input.
+Next.js hands a part of the address to a page encoded, so a file name made of it is only named once it
+is decoded. In gin, echo and fiber one part of the address cannot hold a `/`, so a file name made of it
+is only named when it stands behind a star in the same file or is called a path. From one function to
+another a value is followed only when the called one is written with `function`, `def`, `func` or `fn`
+or is a method. Of a Vue or a Svelte file the scripts are read, and not what the template does with a
+value. Java, Kotlin, C#, PHP and Ruby files are not read. When nothing is found, the answer says so and
+names how many files it did not read.
+
+A changed file that was not searched, or not to its end, is named with the reason, in JSON in
+`dataflowNotRead`: another language, a template that writes HTML, a statement of more than 1,024 characters,
+a line of more than 10,000, or a function of more than 20,000 statements. With `--fail-on-dataflow` the
+status is `incomplete` then.
 
 ## Interactive Explorer and Local MCP Server
 
@@ -925,21 +1118,21 @@ It provides:
   `Syntax`, `Contract`) clickable directly to Depth 3 code slices, paired with an Affected Tests &
   Export bar showing proved vs heuristic tests, uncovered entrypoints, and one-click actions to
   copy the minimal test command or export SARIF 2.1.0 and Markdown.
-- **Interactive Boundary Dataflow Trace Explorer (`Diagnostics` & `Change Review`):** step-by-step
-  `source -> assignment -> call hop -> sink` flow cards covering `sql`, `shell`, `fs-path`,
-  `raw-html`, `ssrf`, and `dynamic-exec` with field-sensitive taint, early-return dominance
-  sanitizer badges, and one-click Depth 3 `context.pack` pinning.
-- **Live Working-Tree Watch & Resident Incremental Compiler Upgrade:** authenticated
-  `/api/explorer/events` SSE stream backed by a bounded, symlink-safe file watcher, resident warm
-  `ts.BuilderProgram` dirty-edit refreshes (`< 50 ms`), and `QoSScheduler`-isolated background
-  `PreciseIndex` upgrades that auto-refresh `ChangeReview`, invariant violations, and soundness badges.
+- **Data flows step by step (`Diagnostics` & `Change Review`):** each flow with its
+  `source -> assignment -> call -> sink`, for `sql`, `shell`, `fs-path`, `raw-html`, `ssrf`,
+  `dynamic-exec` and `open-redirect`, and one-click Depth 3 `context.pack` pinning. With no flow, the panel says what the
+  search knows.
+- **Live Working-Tree Watch:** authenticated `/api/explorer/events` SSE stream backed by a bounded,
+  symlink-safe file watcher that refreshes `ChangeReview`, invariant violations and the badges. A SCIP
+  index is loaded in the background. The repository menu says which index is in use.
+  Every request looks whether another commit is checked out, and an open page does so every two seconds.
 - **Longitudinal Drift Studio & Bidirectional Session <-> Architecture Cross-Navigation (`Drift`):**
   `TrustZone`-partitioned `drift.db` tracking commit-to-commit coupling, dependency cycles, compiler
   soundness open sites, contract churn, invariant failure history, hotspot shifts, and closed-loop
   per-session / per-turn verification and structural delta badges fused from `salidium.db`. Selecting
   an attributed session highlights its touched subsystems and edges on the Depth 0/1
   `LayeredArchitectureSvg` canvas, and clicking a subsystem filters attributed sessions in Drift Studio.
-- **Diagnostics, Compare & Tour:** 7-family `RepoDiagnostics` triage, fail-closed `TrustZone` /
+- **Diagnostics, Compare & Tour:** the findings of `salidium diagnostics`, fail-closed `TrustZone` /
   `NDA lock` comparisons, optional cross-service linked repositories, and read-only commit-pinned tours.
 
 `salidium mcp` exposes 13 read-only, TrustZone-isolated, path-scrubbed engine tools over stdio
@@ -947,10 +1140,88 @@ It provides:
 `verify_change`, `export_constraints`, `repo_diagnostics`, `affected_tests`, `catalog_recall`,
 `catalog_compare`, `remote_tour`) alongside the local session tools. Use
 `salidium mcp install --dry-run` (optionally with `--with-guardrails`) to preview safe idempotent
-registration and Claude Code / Codex `PreToolUse` and `PostToolUse` guardrail hooks,
-`salidium hook install` to enable opt-in pre-commit / pre-push invariant and risk gates, and
+registration and the guardrail for Claude Code and Codex, `salidium hook install` to check each commit
+or push, and
 [`docs/ci/salidium-review.yml`](ci/salidium-review.yml) for zero-API-key GitHub Actions SARIF 2.1.0
 CI scanning.
+
+### Checks in git and in coding agents
+
+`salidium hook install pre-commit` checks each commit, and `salidium hook install pre-push` each push.
+Git stops when a rule in `.salidium/invariants.json` is broken, and with `--fail-on-risk=high` or
+`medium` also at that risk.
+
+- The check of a commit reads what is staged, and the check of a push reads the commits that are sent:
+  each branch and tag against what the other side has. Files in your folder that are not part of it do
+  not count. A branch for an empty repository has nothing to be compared with, so there only the rules
+  are checked.
+- The rules are the ones from before the change, and the new ones in it. A rules file that git does not
+  have yet is read from the folder.
+- The hook starts the `salidium` command, so install it with `npm install -g salidium`. It takes no
+  program from the repository or from `node_modules/.bin`.
+- **When something cannot be checked, the hook says so and git goes on.** This is so when the command is
+  missing or ends with an error, at the first commit of a repository, with more than 2,000 staged files,
+  and for more than 20 branches and tags in one push. `git commit --no-verify` leaves the check out.
+  To require a check, run `salidium review` in a pull request.
+- Salidium adds its lines at the top of a hook that you have, and leaves the rest as it is. A command
+  below them that changes files, such as a formatter, runs after the check. With Husky 9 the lines go
+  into `.husky/pre-commit`, which is part of the repository. A hook that is not a shell script is not
+  changed. Let it start `salidium hook run pre-commit` itself: 20 means stop, 0 means go on.
+- `hook install` names the file it wrote. If `core.hooksPath` names a folder outside the repository,
+  every repository that uses the folder would get the check, so it writes there only with
+  `--shared-hooks`.
+- Hooks from version 0.10.1 and earlier look at your folder and not at the commit or the push. `salidium
+  hook status` names them, and `salidium hook install` renews them.
+
+`salidium hook install claude-code` and `salidium hook install codex` add a guardrail to the settings of
+the agent. Before the agent changes a file, Salidium puts the edit into the code in memory. It stops the
+edit and tells the agent why when the edit itself breaks a rule or brings in a serious data flow, such as
+input from a request in a shell command, and with `--fail-on-risk` when the edit has that risk. What was
+wrong before does not count.
+
+- It sees the tools that edit files: `Edit`, `Write` and `MultiEdit` in Claude Code, `apply_patch` in
+  Codex. It does not see files that the agent changes with a shell command.
+- When Salidium cannot judge an edit, the edit is made. Claude Code shows the reason.
+- Codex runs a new hook only after you trust it in `/hooks`.
+- On Windows, the guardrail for Codex says what it found but does not stop the edit.
+- The guardrail of version 0.10.1 and earlier stopped no edit. Run the same command again to renew it.
+
+### Trust zones and the NDA lock
+
+A folder that you add with `salidium catalog add <path> --trust-zone=<zone>` can be found and compared
+from your other repositories. The zone says from which ones:
+
+- `client:<id>`: only from repositories of the same client.
+- `personal`: only when you ask for it, with `--allow-personal`, `--trust-zone=personal`, or the box in
+  the Explorer. This is the zone when you name none.
+- `oss-reference`: from every repository, those of all clients included.
+
+**A repository keeps the narrowest zone it was given.** When you add a client's folder and later the
+folder around it as `oss-reference`, the client's repository stays with the client, in whatever order
+you add them. The same holds after a rescan, when you move it, and for a second clone or a linked
+worktree. A zone that you choose in the Explorer counts here as well. When two clients claim one
+repository, neither sees it. To open a repository on purpose, add its folder again with `--widen`. The
+command says which repositories changed and which kept their zone.
+
+**In the Explorer you name the client.** When you add a repository there and choose **Client**, a field
+asks for the name of the client and suggests one from the folder. Repositories see each other only when
+you gave them the same name. Capitals and spaces make no difference: `Quokka Ltd` is
+`client:quokka-ltd`. In version 0.10.0 this choice put every repository in one zone, `client:default`.
+Those repositories keep it, and while more than one has it, the Explorer names them. To separate them,
+add each one again with the name of its client.
+
+**The NDA lock hides a repository from all others.** Set it with `salidium catalog add <path>
+--nda-lock`, or when you add the repository in the Explorer. A locked repository appears in no list,
+search, recall or comparison of another one, and cannot be compared with another one from its own side
+either. That is the same on the command line, in the MCP tools and in the Explorer.
+`salidium catalog add <path> --no-nda-lock` takes a lock of the catalog off. The Explorer asks a second
+time before it takes one off. Your own list in the Explorer still shows the repository.
+
+**An agent cannot choose its zone.** Over MCP the zone comes from the repository that the server was
+started in. A request can name another zone, but only gets what both have in common. In a repository
+without a zone an agent finds only what is `oss-reference`. Give it one with
+`salidium catalog add . --trust-zone=personal`, or `client:<id>`. On the command line you are the one
+who asks, so `--trust-zone` on `salidium catalog repos`, `search` and `recall` shows any zone you name.
 
 The answers of `salidium_check_session`, `salidium_file_impact` and `salidium_repo_coordination` have the
 field `unreadSessions` when the record of another session is damaged and could not be read. All three
@@ -965,8 +1236,11 @@ The server speaks MCP 2024-11-05, 2025-06-18 and 2025-11-25, which begin with `i
 configuration. The file as it was is kept beside it as `.salidium-backup`, a linked file stays a link,
 and a file Salidium cannot read or change safely is left alone with the reason. When `salidium` is not
 installed as a command, as with `npx salidium`, it registers `npx -y salidium@VERSION mcp` with the
-version you ran, so run it again after an update. `salidium mcp uninstall` removes the entry. Both
-leave an entry of that name that Salidium did not add as it is. If you chose a command with
+version you ran, so run it again after an update. An agent starts that in the folder of your project,
+where npx would take a program or a package of the project before the real one. So on a Mac and on
+Linux the entry is a line for `/bin/sh` that goes out of the project first. An entry that version
+0.10.0 or an earlier one made does not do that until you run `salidium mcp install` again.
+`salidium mcp uninstall` removes the entry. Both leave an entry of that name that Salidium did not add as it is. If you chose a command with
 `--command`, name it again.
 
 `all` covers the agents found on this machine; name one to add it anyway. `CLAUDE_CONFIG_DIR` and

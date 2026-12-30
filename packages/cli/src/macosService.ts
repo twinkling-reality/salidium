@@ -105,11 +105,13 @@ interface InstallationManifest {
 }
 
 function commandRunner(environment: NodeJS.ProcessEnv): ServiceCommandRunner {
+  // The compiler looks for programs of its own, and npx puts the ones of a project first.
+  const path = trustedPathEntries({ environment, preserveSymlinks: true }).join(delimiter);
   return (command, args) => {
     const result = spawnSync(command, args, {
       encoding: 'utf8',
       timeout: 60_000,
-      env: environment,
+      env: { ...environment, PATH: path || '/usr/bin:/bin' },
     });
     return {
       status: result.status,

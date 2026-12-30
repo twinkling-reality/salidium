@@ -3,13 +3,14 @@
  *
  * Flat 1px hairline list (zero card-inside-card nesting): separates soundness-honest
  * unreferenced exports (`Proved unused` vs `Withheld, not flagged dead`), collapsible
- * AST/CFG boundary dataflow traces, and 7-family verified structural findings.
+ * data flows, and the other findings.
  */
 import type { Loc } from '@salidium/views';
 import { useCallback, useEffect, useState } from 'react';
 import {
   type BoundaryDataflowDto,
   type ExplorerClient,
+  findingsToLookAt,
   formatLocShort,
   type RepoDiagnosticsDto,
 } from '../../api/explorerClient.ts';
@@ -95,6 +96,10 @@ export function DiagnosticsPanel({
     selectedCategory === 'all'
       ? report.findings
       : report.findings.filter((f) => f.category === selectedCategory);
+  const found =
+    selectedCategory === 'all'
+      ? report.summary.totalFindings
+      : (report.summary.byCategory[selectedCategory] ?? 0);
   const ue = report.unreferencedExports;
   const unprovedItems = (ue?.items ?? []).filter((i) => i.status === 'unproved');
 
@@ -104,7 +109,10 @@ export function DiagnosticsPanel({
         <div>
           <h2 className="ex-page-title">Structural gaps</h2>
           <p className="ex-page-sub mono">
-            {report.findings.length} verified findings · {report.elapsedMs.toFixed(0)} ms
+            {findingsToLookAt(report)} to look at,{' '}
+            {report.summary.totalFindings - findingsToLookAt(report)} that describe the code
+            {report.summary.notShown > 0 && `, ${report.findings.length} listed`} ·{' '}
+            {report.elapsedMs.toFixed(0)} ms
           </p>
         </div>
       </div>
@@ -113,7 +121,7 @@ export function DiagnosticsPanel({
       <nav className="ex-filter-strip" aria-label="Filter gaps by category">
         {Object.entries(CATEGORY_LABELS).map(([key, label]) => {
           const count =
-            key === 'all' ? report.findings.length : (report.summary.byCategory[key] ?? 0);
+            key === 'all' ? report.summary.totalFindings : (report.summary.byCategory[key] ?? 0);
           return (
             <button
               key={key}
@@ -181,25 +189,28 @@ export function DiagnosticsPanel({
         </section>
       )}
 
-      {/* Collapsible AST/CFG Boundary Dataflow Traces */}
-      {dataflow &&
-        dataflow.findings.length > 0 &&
-        (selectedCategory === 'all' || selectedCategory === 'boundary-dataflow') && (
-          <DataflowTraceExplorer
-            findings={dataflow.findings}
-            sanitizedCount={dataflow.summary.sanitizedFlowsRecognized}
-            compilerBacked={dataflow.summary.compilerBacked}
-            heading="Boundary dataflow"
-            onOpenPack={onOpenPack}
-          />
-        )}
+      {/* Data flows. With none, it says what the search knows. */}
+      {dataflow && (selectedCategory === 'all' || selectedCategory === 'boundary-dataflow') && (
+        <DataflowTraceExplorer
+          findings={dataflow.findings}
+          total={dataflow.summary.totalFindings}
+          sanitizedCount={dataflow.summary.sanitizedFlowsRecognized}
+          compilerBacked={dataflow.summary.compilerBacked}
+          scope={dataflow.summary.scope}
+          heading="Boundary dataflow"
+          onOpenPack={onOpenPack}
+        />
+      )}
 
       {/* Flat 1px hairline findings list */}
       <section className="ex-section-block" aria-label="Findings">
         <div className="ex-section-bar">
           <h3 className="ex-section-label">
-            {CATEGORY_LABELS[selectedCategory] ?? 'Findings'} ({filtered.length})
+            {CATEGORY_LABELS[selectedCategory] ?? 'Findings'} ({found})
           </h3>
+          {found > filtered.length && (
+            <span className="ex-quiet mono">{found - filtered.length} not listed</span>
+          )}
         </div>
 
         {filtered.length === 0 ? (

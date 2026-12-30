@@ -5,18 +5,29 @@
  * Every call: argv only, no shell; system and global config off; no prompts, no lazy fetch, no
  * transport (`protocol.allow=never`); fsmonitor and hooks off; and `GIT_CEILING_DIRECTORIES` set
  * to the folder's parent so discovery can never climb into an enclosing repository.
+ *
+ * `HOME` is a place where no file can be. Without one, git stops at a repository whose settings
+ * include a file under `~`. With this one it goes on without that file, as it does for a person who
+ * does not have it. What the person's own settings say about edits is asked for in `gitSettings.ts`.
  */
 import { execFile, execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { gitProgram } from './gitProgram.ts';
 
-/** Apple's git first: this user cannot overwrite it, and it is the version tested. */
-export const GIT_BINARY =
-  ['/usr/bin/git', '/opt/homebrew/bin/git'].find((p) => existsSync(p)) ?? 'git';
+/**
+ * The only transport that git may use, and there is none of this name. The settings of a repository
+ * can allow one again over `protocol.allow=never`, and not over this. The name is new each time
+ * Salidium starts, because those settings can also define a transport of any name they know. An empty
+ * list would still allow the one without a name (`url = ::x`).
+ */
+const NO_TRANSPORT = randomBytes(16).toString('hex');
 
 export function gitEnv(root: string): NodeJS.ProcessEnv {
   return {
     PATH: '/usr/bin:/bin',
+    HOME: '/dev/null',
     LANG: 'C',
     LC_ALL: 'C',
     GIT_CONFIG_NOSYSTEM: '1',
@@ -25,6 +36,8 @@ export function gitEnv(root: string): NodeJS.ProcessEnv {
     GIT_TERMINAL_PROMPT: '0',
     GIT_OPTIONAL_LOCKS: '0',
     GIT_NO_LAZY_FETCH: '1',
+    // An older git does not know the line above, and would fetch a missing object with a program.
+    GIT_ALLOW_PROTOCOL: NO_TRANSPORT,
     GIT_NO_REPLACE_OBJECTS: '1',
     GIT_ASKPASS: '/usr/bin/false',
     SSH_ASKPASS: '/usr/bin/false',
@@ -42,6 +55,9 @@ export function gitArgs(root: string, args: string[]): string[] {
     'protocol.allow=never',
     '-c',
     'core.hooksPath=/dev/null',
+    // `log` and `show` would start the program that the repository names for signatures.
+    '-c',
+    'log.showSignature=false',
     ...args,
   ];
 }
@@ -49,7 +65,7 @@ export function gitArgs(root: string, args: string[]): string[] {
 /** A short synchronous git call; null when git fails. */
 export function gitSync(root: string, args: string[], timeoutMs = 10_000): string | null {
   try {
-    return execFileSync(GIT_BINARY, gitArgs(root, args), {
+    return execFileSync(gitProgram(root), gitArgs(root, args), {
       env: gitEnv(root),
       encoding: 'utf8',
       timeout: timeoutMs,
@@ -67,7 +83,7 @@ export function gitAsync(root: string, args: string[], timeoutMs = 10_000): Prom
     // Unit 30f (auditor-2 note 1): arguments execFile refuses before starting (a NUL) give null, as in gitSync.
     try {
       execFile(
-        GIT_BINARY,
+        gitProgram(root),
         gitArgs(root, args),
         { env: gitEnv(root), encoding: 'utf8', timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 },
         (error, stdout) => resolve(error ? null : String(stdout).trim()),
@@ -99,6 +115,27 @@ export async function runAsync<T>(steps: GitSteps<T>): Promise<T> {
 function nativeReal(path: string): string | null {
   try {
     return realpathSync.native(path);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The top of the working tree that `folder` is in, or null when it is in none. The answer still has
+ * to pass `checkRepoRoot`. Throws a sentence for the person when there is no git to ask.
+ */
+export function workingTreeTop(folder: string): string | null {
+  const git = gitProgram(folder);
+  // The only call that looks in the folders above.
+  const { GIT_CEILING_DIRECTORIES: _, ...env } = gitEnv(folder);
+  try {
+    const top = execFileSync(git, gitArgs(folder, ['rev-parse', '--show-toplevel']), {
+      env,
+      encoding: 'utf8',
+      timeout: 10_000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return realpathSync.native(top.replace(/\r?\n$/, ''));
   } catch {
     return null;
   }
@@ -222,7 +259,7 @@ export function* checkRepoRootSteps(root: string): GitSteps<RepoCheck> {
 
 export function gitVersion(): string {
   try {
-    return execFileSync(GIT_BINARY, ['--version'], {
+    return execFileSync(gitProgram(), ['--version'], {
       env: { PATH: '/usr/bin:/bin' },
       encoding: 'utf8',
       timeout: 5_000,

@@ -15,6 +15,7 @@ import { mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
+import { endsWithUs } from './ends-with-us.ts';
 import type { PartialPreciseMeta } from './extract-parallel.ts';
 import type { PreciseFacts } from './extract-types.ts';
 import { nodeExecArgsForScript, resolveSiblingModulePath } from './module-path.ts';
@@ -80,7 +81,14 @@ export const DEFAULT_PRECISE_LIMITS: PreciseLimits = {
   threads: 2,
 };
 
-export type PreciseFailure = 'timeout' | 'memory' | 'failed' | 'unreadable' | 'too-large';
+/** `not-in-this-version`: the files that run the compiler were not shipped, as in the npm package. */
+export type PreciseFailure =
+  | 'timeout'
+  | 'memory'
+  | 'failed'
+  | 'unreadable'
+  | 'too-large'
+  | 'not-in-this-version';
 
 export interface PreciseBuild {
   facts: PreciseFacts | null;
@@ -99,6 +107,9 @@ export interface SnapshotDirs {
 
 const CHILD_PATH = resolveSiblingModulePath(import.meta.url, 'child');
 const PARALLEL_MODULE_PATH = resolveSiblingModulePath(import.meta.url, 'extract-parallel');
+/** False in a build that has no files to start the compiler with. */
+export const COMPILER_IN_THIS_VERSION =
+  CHILD_PATH !== null && resolveSiblingModulePath(import.meta.url, 'incremental-child') !== null;
 const MIN_PARALLEL_RSS_BYTES = 450_000_000;
 
 export function preciseChildEnv(workDir: string, limits: PreciseLimits): NodeJS.ProcessEnv {
@@ -221,7 +232,7 @@ async function buildPreciseSerial(
   hooks: PreciseHooks = {},
 ): Promise<PreciseBuild> {
   if (!CHILD_PATH) {
-    return { facts: null, failure: 'failed', ms: 0, peakRssBytes: 0 };
+    return { facts: null, failure: 'not-in-this-version', ms: 0, peakRssBytes: 0 };
   }
   const lim: PreciseLimits = { ...DEFAULT_PRECISE_LIMITS, ...limits };
   const started = performance.now();
@@ -229,6 +240,8 @@ async function buildPreciseSerial(
   mkdirSync(workDir, { mode: 0o700 });
   const outFile = hooks.outFile ?? join(workDir, 'facts.json');
   let peak = 0;
+  const groups: number[] = [];
+  const over = endsWithUs(workDir, groups);
   try {
     const failure = await new Promise<PreciseFailure | null>((resolveOnce) => {
       let settled = false;
@@ -280,7 +293,10 @@ async function buildPreciseSerial(
         // The child itself, whether or not its group exists yet.
         child.kill('SIGKILL');
       };
-      if (child.pid) hooks.onSpawn?.(child.pid);
+      if (child.pid) {
+        groups.push(child.pid);
+        hooks.onSpawn?.(child.pid);
+      }
       const timer = setTimeout(() => killGroup('timeout'), lim.timeoutMs);
       let watching = true;
       const watch = async () => {
@@ -359,5 +375,6 @@ async function buildPreciseSerial(
     };
   } finally {
     rmSync(workDir, { recursive: true, force: true });
+    over();
   }
 }

@@ -359,6 +359,14 @@
   gap: 8px;
 }
 
+.ex-client-name {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
 .ex-check-inline {
   display: inline-flex;
   align-items: center;
@@ -2399,6 +2407,13 @@
 .ex-pack-stats {
   font-size: 11px;
   margin-top: 2px;
+}
+
+.ex-pack-changed {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--ex-border);
 }
 
 .ex-pack-locs {

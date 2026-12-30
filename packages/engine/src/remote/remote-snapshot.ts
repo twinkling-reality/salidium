@@ -43,7 +43,7 @@ import {
   type Loc,
   lineCount,
   overlaySensitiveEntry,
-  redact,
+  redactFile,
   safeRelPath,
   scrubText,
   type ViewProfile,
@@ -52,7 +52,8 @@ import {
 } from '@salidium/views';
 import { analyzeRepoDiagnostics } from '../diagnostics/repo-diagnostics.ts';
 import { buildUnderstandingGraph } from '../graph/understanding.ts';
-import { GIT_BINARY, gitVersion } from '../repo/git.ts';
+import { gitVersion } from '../repo/git.ts';
+import { gitProgram } from '../repo/gitProgram.ts';
 import {
   buildSnapshot,
   type Manifest,
@@ -660,7 +661,12 @@ export function parseTarBounded(tar: Buffer, maxEntries: number): ParsedTarEntry
     zeroBlocks = 0;
 
     if (!verifyTarChecksum(tar, offset)) {
-      throw new RemoteSnapshotError('malformed-archive', 'Tar header checksum verification failed');
+      throw new RemoteSnapshotError(
+        'malformed-archive',
+        offset === 0
+          ? 'This address gave something else than a tar archive, such as a page. Give the address of a .tar.gz, or add --mode=git to the address of a repository.'
+          : 'Tar header checksum verification failed',
+      );
     }
 
     const nameField = readTarString(tar, offset, 100);
@@ -939,7 +945,7 @@ export async function ingestTarballToSnapshot(
         continue;
       }
 
-      const { text: clean, redactions } = redact(text, { data: isDataFile(cand.relPath) });
+      const { text: clean, redactions } = redactFile(text, { data: isDataFile(cand.relPath) });
       const parts = cand.relPath.split('/');
       const full = join(filesDir, ...parts);
 
@@ -1054,7 +1060,7 @@ export interface FetchRemoteSnapshotOptions {
 function runSandboxedGit(cwd: string, args: string[], timeoutMs: number): Promise<string> {
   return new Promise((resolvePromise, rejectPromise) => {
     execFile(
-      GIT_BINARY,
+      gitProgram(cwd),
       [
         '--no-pager',
         '-C',

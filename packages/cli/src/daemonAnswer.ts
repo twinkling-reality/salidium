@@ -50,8 +50,8 @@ export const OTHER_VERSION =
   'the daemon that runs is another version of Salidium than this command; run `npx salidium restart`';
 
 /** Why the daemon did not do what it was asked. */
-export const refusal = (what: string, status: number): string =>
-  status === 404 ? OTHER_VERSION : `daemon refused ${what} (${status})`;
+export const refusal = (what: string, status: number, why?: string): string =>
+  status === 404 ? OTHER_VERSION : `daemon refused ${what} (${status})${why ? `: ${why}` : ''}`;
 
 /** With a question about a session, a 404 can also mean that the session is gone. The answer says so. */
 export async function notFound(answer: Response, sessionId: string): Promise<Error> {

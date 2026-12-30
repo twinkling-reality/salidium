@@ -20,6 +20,7 @@ import { performance } from 'node:perf_hooks';
 
 import { isTestPath, langOf } from '@salidium/views';
 import { type SanitizedVfsOverlay, sanitizeVfsOverlay, type VfsOverlay } from '../precise/vfs.ts';
+import type { NotRead } from '../review/notRead.ts';
 import { type FileScan, type RawCall, scanFile } from './scan.ts';
 
 /** What the index reads: a snapshot's manifest and its `read`. */
@@ -134,6 +135,8 @@ const MANIFESTS = new Set(['package.json', 'pyproject.toml', 'setup.py', 'go.mod
 
 /** Most files one re-export lookup visits (unit 1j, F7). */
 const MAX_WALK_FILES = 256;
+/** How many open sites are kept by their name for the next one who asks. */
+const MAX_POSSIBLE_KEPT = 100_000;
 
 /** How often the deadline is looked at: every this many calls or references resolved. */
 const DEADLINE_EVERY = 256;
@@ -148,6 +151,10 @@ export interface IndexStats {
   resolved: Record<How, number>;
   ms: number;
   partial: boolean;
+  /** Set with `partial` when it was the time that ran out. Another try can get further. */
+  outOfTime?: boolean;
+  /** With edits on top of a commit: the files of which not everything was looked at. */
+  unfinished?: { path: string; why: 'time' | 'size' | 'part' }[];
   /** Bytes held by the index's arrays and an estimate for its objects. */
   approxBytes: number;
 }
@@ -161,7 +168,7 @@ export interface WorkingTreeSymbolOverlayOptions {
   maxTokensPerFile?: number;
   /** Maximum byte size per dirty file (default 1,000,000). */
   maxFileBytes?: number;
-  /** Deadline for dirty delta build in milliseconds (default 2,000). */
+  /** Deadline for dirty delta build in milliseconds (default 2,000, which a page can wait for). */
   deadlineMs?: number;
   /** Override commit SHA on the returned delta index (used by `withSnapshotDiff`). */
   targetCommit?: string;
@@ -340,11 +347,16 @@ class Columns {
   }
 }
 
+/** A file as it is stored. JSON keeps nothing of a map, so the names it exports again are a list. */
+type StoredFile = Omit<FileInfo, 'reach' | 'reexports'> & {
+  reexports: { from: string; names: [string, string][] | null }[];
+};
+
 export interface SerializedSymbolIndexMeta {
-  readonly schema: 2;
+  readonly schema: 3;
   readonly sourceId: string | null;
   readonly commit: string;
-  readonly files: Array<Omit<FileInfo, 'reach'>>;
+  readonly files: StoredFile[];
   readonly declImpls: string[][];
   readonly manifestMeta: Array<[string, ManifestMetaEntry]>;
   readonly packages: Array<[string, { dir: string; entry: string | null }]>;
@@ -414,6 +426,8 @@ export class SymbolIndex {
   private readonly sitesByTarget = new Map<number, number[]>();
   private readonly sitesByCaller = new Map<number, number[]>();
   private readonly openSitesByName = new Map<number, number[]>();
+  private readonly possible = new Map<string, Site[]>();
+  private possibleCount = 0;
   private readonly refsByName = new Map<number, number[]>();
   private siteMapsBuilt = true;
   private refMapsBuilt = true;
@@ -525,7 +539,7 @@ export class SymbolIndex {
    */
   toCachePayload(): SymbolIndexCachePayload | null {
     if (this.isWorkingTree || this.baseIndex !== null) return null;
-    const files: Array<Omit<FileInfo, 'reach'>> = new Array(this.files.length);
+    const files: StoredFile[] = new Array(this.files.length);
     for (let i = 0; i < this.files.length; i++) {
       const f = this.files[i]!;
       files[i] = {
@@ -539,7 +553,7 @@ export class SymbolIndex {
         firstRef: f.firstRef,
         refCount: f.refCount,
         imports: f.imports,
-        reexports: f.reexports,
+        reexports: f.reexports.map((r) => ({ from: r.from, names: r.names && [...r.names] })),
         defaultExport: f.defaultExport,
         pkg: f.pkg,
       };
@@ -582,7 +596,7 @@ export class SymbolIndex {
 
     return {
       meta: {
-        schema: 2,
+        schema: 3,
         sourceId: this.sourceId,
         commit: this.commit,
         files,
@@ -612,7 +626,7 @@ export class SymbolIndex {
    */
   static fromCachePayload(payload: SymbolIndexCachePayload): SymbolIndex | null {
     const meta = payload?.meta;
-    if (!meta || meta.schema !== 2 || typeof meta.commit !== 'string') return null;
+    if (!meta || meta.schema !== 3 || typeof meta.commit !== 'string') return null;
     if (
       !Array.isArray(meta.files) ||
       !Array.isArray(meta.declImpls) ||
@@ -641,8 +655,11 @@ export class SymbolIndex {
 
     for (let i = 0; i < fileCount; i++) {
       const f = meta.files[i];
-      if (!f || typeof f.path !== 'string') return null;
-      ix.files.push(f);
+      if (!f || typeof f.path !== 'string' || !Array.isArray(f.reexports)) return null;
+      ix.files.push({
+        ...f,
+        reexports: f.reexports.map((r) => ({ from: r.from, names: r.names && new Map(r.names) })),
+      });
       ix.fileIds.set(f.path, i);
     }
 
@@ -855,6 +872,7 @@ export class SymbolIndex {
       if (langOf(entry.path) === null) continue;
       if (scans.length >= maxFiles || late()) {
         ix.stats.partial = true;
+        if (scans.length < maxFiles) ix.stats.outOfTime = true;
         ix.stats.skippedFiles++;
         continue;
       }
@@ -950,6 +968,11 @@ export class SymbolIndex {
     // Pass 2: sites and references, resolved until the deadline; past it, sites are kept unresolved.
     let work = 0;
     let resolving = !late();
+    // The time can also end while the last file is read.
+    if (!resolving) {
+      ix.stats.partial = true;
+      ix.stats.outOfTime = true;
+    }
     for (const [fileId, scan] of scans.entries()) {
       const f = ix.files[fileId] as FileInfo;
       const base = f.firstDecl;
@@ -959,6 +982,7 @@ export class SymbolIndex {
           if (resolving && late()) {
             resolving = false;
             ix.stats.partial = true;
+            ix.stats.outOfTime = true;
           }
           yield;
         }
@@ -999,7 +1023,10 @@ export class SymbolIndex {
       }
       f.refCount = ix.refsCols.length - f.firstRef;
     }
-    if (resolving && late()) ix.stats.partial = true;
+    if (resolving && late()) {
+      ix.stats.partial = true;
+      ix.stats.outOfTime = true;
+    }
     // Queries after the build are not bound by the build's deadline.
     ix.deadlineAt = Number.POSITIVE_INFINITY;
     // The resolution caches are for the build; queries refill what they need.
@@ -1131,6 +1158,18 @@ export class SymbolIndex {
     return this.replacedFileIds !== null && this.replacedFileIds.has(fileId);
   }
 
+  /** `decls` still holds what the commit declares in a file that was edited or deleted since. */
+  isOutdated(d: Decl): boolean {
+    return this.isReplacedFile(d.file);
+  }
+
+  /** `files` without what the commit has of a file that was edited or deleted since. */
+  get filesNow(): readonly FileInfo[] {
+    return this.replacedFileIds === null
+      ? this.files
+      : this.files.filter((_, id) => !this.isReplacedFile(id));
+  }
+
   private isSiteShadowed(fileId: number): boolean {
     return this.shadowedSiteFileIds !== null && this.shadowedSiteFileIds.has(fileId);
   }
@@ -1245,6 +1284,7 @@ export class SymbolIndex {
     }
     // 2. Go cross-file receiver methods: connect `func (r *T) M()` to `type T struct` in the same package folder.
     let hasGoInterfaces = false;
+    const ownersOf = new Map<string, number[]>();
     for (const d of this.decls) {
       const f = this.files[d.file] as FileInfo;
       if (f.lang !== 'go') continue;
@@ -1255,16 +1295,21 @@ export class SymbolIndex {
       const ownerName = d.qualified.slice(0, dot);
       const dir = posix.dirname(f.path);
       this.ensureDeclsByName();
-      const owners = (this.declsByName.get(ownerName) ?? []).filter((id) => {
-        const od = this.decls[id] as Decl;
-        const of = this.files[od.file] as FileInfo;
-        return (
-          od.container === null &&
-          (od.kind === 'class' || od.kind === 'type') &&
-          of.lang === 'go' &&
-          posix.dirname(of.path) === dir
-        );
-      });
+      const key = `${dir}\0${ownerName}`;
+      let owners = ownersOf.get(key);
+      if (!owners) {
+        owners = (this.declsByName.get(ownerName) ?? []).filter((id) => {
+          const od = this.decls[id] as Decl;
+          const of = this.files[od.file] as FileInfo;
+          return (
+            od.container === null &&
+            (od.kind === 'class' || od.kind === 'type') &&
+            of.lang === 'go' &&
+            posix.dirname(of.path) === dir
+          );
+        });
+        ownersOf.set(key, owners);
+      }
       if (owners.length === 1) {
         const ownerId = owners[0] as number;
         d.container = ownerId;
@@ -1272,14 +1317,24 @@ export class SymbolIndex {
           push(this.externalMembers, ownerId, d.id);
       }
     }
-    // 3. Go structural interface satisfaction: attach Go interface names to structs implementing every
-    //    required method (including methods promoted from embedded structs).
-    if (!hasGoInterfaces) return;
+    if (hasGoInterfaces) this.linkGoInterfaces(null, (id) => this.decls[id] as Decl);
+  }
+
+  /**
+   * Go structural interface satisfaction: attach Go interface names to structs implementing every required
+   * method (including methods promoted from embedded structs). `outdated` files count no more, and `mutable`
+   * gives the declaration that may be changed.
+   */
+  private linkGoInterfaces(
+    outdated: ReadonlySet<number> | null,
+    mutable: (id: number) => Decl,
+  ): void {
     const ifaceMethods = new Map<number, string[]>();
     const directStructMethods = new Map<number, Set<string>>();
     const goStructs: number[] = [];
     const initialEmbeds = new Map<number, string[]>();
     for (const d of this.decls) {
+      if (outdated?.has(d.file)) continue;
       const f = this.files[d.file] as FileInfo;
       if (f.lang !== 'go' || f.test) continue;
       if (d.kind === 'class' && d.container === null) {
@@ -1292,6 +1347,7 @@ export class SymbolIndex {
       }
       if (!d.member || !d.callable || d.container === null) continue;
       const owner = this.decls[d.container] as Decl;
+      if (outdated?.has(owner.file)) continue;
       if (owner.kind === 'interface') {
         let list = ifaceMethods.get(owner.id);
         if (!list) {
@@ -1327,7 +1383,7 @@ export class SymbolIndex {
           if (target !== null && target !== sId) {
             const td = this.decls[target] as Decl;
             const tf = this.files[td.file] as FileInfo;
-            if (td.kind === 'class' && tf.lang === 'go' && !tf.test) {
+            if (td.kind === 'class' && tf.lang === 'go' && !tf.test && !outdated?.has(td.file)) {
               for (const m of resolveGoStructMethods(target, visiting, depth + 1)) set.add(m);
             }
           }
@@ -1355,7 +1411,7 @@ export class SymbolIndex {
         const sId = candidates[i] as number;
         const have = structMethods.get(sId);
         if (!have || !req.every((m) => have.has(m))) continue;
-        const sd = this.decls[sId] as Decl;
+        const sd = mutable(sId);
         if (!sd.impls.includes(iface.name) && sd.impls.length < 256) sd.impls.push(iface.name);
         if (!this.extraImplFiles.has(`${sd.id}\0${iface.name}`))
           this.extraImplFiles.set(`${sd.id}\0${iface.name}`, iface.file);
@@ -1922,12 +1978,14 @@ export class SymbolIndex {
     if (imp) {
       const r = this.resolveModule(f.path, imp.from, f.lang);
       if (r === null) return { target: null, how: 'external', candidates: 0 };
-      if (imp.imported === '*') return { target: null, how: 'none', candidates: 0 };
+      if (imp.imported === '*' && !(imp.whole && 'file' in r))
+        return { target: null, how: 'none', candidates: 0 };
       if ('file' in r) {
-        const t = this.exported(r.file, imp.imported);
+        const t = this.exported(r.file, imp.imported === '*' ? 'default' : imp.imported);
         if (t !== null) return { target: t, how: 'import', candidates: 1 };
       }
       const dir = 'dir' in r ? r.dir : posix.dirname((this.files[r.file] as FileInfo).path);
+      if (imp.imported === '*') return { target: null, how: 'none', candidates: 0 };
       const hits = this.inDir(dir, imp.imported === 'default' ? name : imp.imported);
       // A declaration found by name in the imported module's folder is a guess, not a followed import (1i).
       if (hits.length === 1) return { target: hits[0] as number, how: 'folder', candidates: 1 };
@@ -2393,6 +2451,12 @@ export class SymbolIndex {
         if ('file' in r) {
           const t = this.exported(r.file, c.name);
           if (t !== null) return { target: t, how: 'namespace', candidates: 1 };
+          if (ns.whole) {
+            const all = this.exported(r.file, 'default');
+            const hit = all === null ? null : this.memberOf(all, c.name);
+            if (hit !== null) return { target: hit, how: 'static', candidates: 1 };
+            return this.byMemberName(c.name, false, file);
+          }
         } else {
           const hits = this.inDir(r.dir, c.name);
           // A Go package is its folder; anywhere else a name found in a folder is a guess (1i).
@@ -2655,12 +2719,27 @@ export class SymbolIndex {
       }
     }
     if (resolved.length > directCount) resolved.sort((a, b) => a.id - b.id);
-    const possible = this.openSitesNamed(d.name).filter(
-      (s) =>
-        s.how === 'ambiguous' &&
-        (d.member ? s.qual !== 'none' : s.qual === 'none' || s.qual === 'new'),
-    );
-    return { resolved, possible };
+    return { resolved, possible: this.possibleSites(d.name, d.member) };
+  }
+
+  /** Open sites that may be a declaration of this name. Kept: thousands of methods can be called `get`. */
+  private possibleSites(name: string, member: boolean): Site[] {
+    const key = `${member ? '.' : ''}${name}`;
+    let possible = this.possible.get(key);
+    if (!possible) {
+      possible = this.openSitesNamed(name).filter(
+        (s) =>
+          s.how === 'ambiguous' &&
+          (member ? s.qual !== 'none' : s.qual === 'none' || s.qual === 'new'),
+      );
+      this.possibleCount += possible.length;
+      if (this.possibleCount > MAX_POSSIBLE_KEPT) {
+        this.possible.clear();
+        this.possibleCount = possible.length;
+      }
+      this.possible.set(key, possible);
+    }
+    return possible.slice();
   }
 
   /** What a bare name means in a file at file level (scope, import or unique), for views that must not take a same-named name for it (unit 5f). */
@@ -2858,10 +2937,20 @@ export class SymbolIndex {
     const deadline = t0 + (options.deadlineMs ?? 2_000);
     ix.deadlineAt = deadline;
     const maxFileBytes = options.maxFileBytes ?? 1_000_000;
+    const unfinished: NonNullable<IndexStats['unfinished']> = [];
+    // Of these the index would go on to hold what the commit has.
+    for (const path of sanitized.rejectedPaths)
+      if (langOf(path) !== null) unfinished.push({ path, why: 'size' });
 
     // 1. Shallow-copy file/decl pointer arrays and small maps (~0.2 ms total; zero mutation of `this`).
-    ix.files.push(...this.files);
-    ix.decls.push(...this.decls);
+    // One by one: a call takes no more than about 120,000 arguments.
+    for (const f of this.files) ix.files.push(f);
+    for (const d of this.decls) ix.decls.push(d);
+    // What is missing in the index of the commit is missing here too.
+    ix.stats.skippedFiles = this.stats.skippedFiles;
+    ix.stats.truncatedFiles = this.stats.truncatedFiles;
+    ix.stats.partial = this.stats.partial;
+    if (this.stats.outOfTime) ix.stats.outOfTime = true;
     for (const [p, fid] of this.fileIds) {
       if (!sanitized.deleted.has(p)) ix.fileIds.set(p, fid);
     }
@@ -3001,11 +3090,15 @@ export class SymbolIndex {
       recordStem(p);
       if (ov.size > maxFileBytes) {
         ix.stats.skippedFiles++;
+        unfinished.push({ path: p, why: 'size' });
         continue;
       }
       const scan = scanFile(p, ov.text, options.maxTokensPerFile);
       if (!scan) continue;
-      if (scan.truncated) ix.stats.truncatedFiles++;
+      if (scan.truncated) {
+        ix.stats.truncatedFiles++;
+        unfinished.push({ path: p, why: 'part' });
+      }
       const fileId = ix.files.length;
       const baseDeclId = ix.decls.length;
       ix.fileIds.set(scan.path, fileId);
@@ -3129,6 +3222,7 @@ export class SymbolIndex {
 
     if (hasGoChange) {
       // Re-link Go receiver methods in dirty files and clean files sharing a dirty Go package directory.
+      const ownersOf = new Map<string, number[]>();
       for (let fid = 0; fid < ix.files.length; fid++) {
         if (replacedFileIds.has(fid)) continue;
         const f = ix.files[fid] as FileInfo;
@@ -3152,16 +3246,21 @@ export class SymbolIndex {
             }
           }
           const ownerName = raw.qualified.slice(0, dot);
-          const owners = ix.declIdsNamed(ownerName).filter((oid) => {
-            const od = ix.decls[oid] as Decl;
-            const of = ix.files[od.file] as FileInfo;
-            return (
-              od.container === null &&
-              (od.kind === 'class' || od.kind === 'type') &&
-              of.lang === 'go' &&
-              posix.dirname(of.path) === dir
-            );
-          });
+          const key = `${dir}\0${ownerName}`;
+          let owners = ownersOf.get(key);
+          if (!owners) {
+            owners = ix.declIdsNamed(ownerName).filter((oid) => {
+              const od = ix.decls[oid] as Decl;
+              const of = ix.files[od.file] as FileInfo;
+              return (
+                od.container === null &&
+                (od.kind === 'class' || od.kind === 'type') &&
+                of.lang === 'go' &&
+                posix.dirname(of.path) === dir
+              );
+            });
+            ownersOf.set(key, owners);
+          }
           if (owners.length === 1) {
             const ownerId = owners[0] as number;
             const copy = mutableDecl(id);
@@ -3174,56 +3273,22 @@ export class SymbolIndex {
           }
         }
       }
-      // Recompute Go structural interface satisfaction for active Go interfaces and structs.
-      const ifaceMethods = new Map<number, string[]>();
-      const structMethods = new Map<number, Set<string>>();
-      const methodToStructs = new Map<string, number[]>();
-      for (let fid = 0; fid < ix.files.length; fid++) {
-        if (replacedFileIds.has(fid)) continue;
-        const f = ix.files[fid] as FileInfo;
-        if (f.lang !== 'go' || f.test) continue;
-        for (let id = f.firstDecl; id < f.firstDecl + f.declCount; id++) {
-          const d = ix.decls[id] as Decl;
-          if (!d.member || !d.callable || d.container === null) continue;
-          const owner = ix.decls[d.container] as Decl;
-          if (replacedFileIds.has(owner.file)) continue;
-          if (owner.kind === 'interface') {
-            let list = ifaceMethods.get(owner.id);
-            if (!list) {
-              list = [];
-              ifaceMethods.set(owner.id, list);
-            }
-            if (list.length < 32 && !list.includes(d.name)) list.push(d.name);
-          } else if (owner.kind === 'class') {
-            let set = structMethods.get(owner.id);
-            if (!set) {
-              set = new Set();
-              structMethods.set(owner.id, set);
-            }
-            if (!set.has(d.name)) {
-              set.add(d.name);
-              const list = methodToStructs.get(d.name);
-              if (list) list.push(owner.id);
-              else methodToStructs.set(d.name, [owner.id]);
-            }
-          }
-        }
+      // Which struct satisfies which interface is found anew: a method can stand in another file, also in that
+      // of an embedded struct.
+      const before: { id: number; name: string }[] = [];
+      for (const key of [...ix.extraImplFiles.keys()]) {
+        const sep = key.indexOf('\0');
+        const id = Number(key.slice(0, sep));
+        const name = key.slice(sep + 1);
+        if ((ix.files[(ix.decls[id] as Decl).file] as FileInfo).lang !== 'go') continue;
+        const copy = mutableDecl(id);
+        copy.impls = copy.impls.filter((other) => other !== name);
+        ix.extraImplFiles.delete(key);
+        before.push({ id, name });
       }
-      for (const [ifaceId, req] of ifaceMethods) {
-        if (req.length === 0) continue;
-        const iface = ix.decls[ifaceId] as Decl;
-        const candidates = methodToStructs.get(req[0] as string) ?? [];
-        const limit = Math.min(candidates.length, 256);
-        for (let i = 0; i < limit; i++) {
-          const sId = candidates[i] as number;
-          const have = structMethods.get(sId);
-          if (!have || !req.every((m) => have.has(m))) continue;
-          const sd = mutableDecl(sId);
-          if (!sd.impls.includes(iface.name) && sd.impls.length < 256) sd.impls.push(iface.name);
-          if (!ix.extraImplFiles.has(`${sd.id}\0${iface.name}`))
-            ix.extraImplFiles.set(`${sd.id}\0${iface.name}`, iface.file);
-        }
-      }
+      ix.linkGoInterfaces(replacedFileIds, mutableDecl);
+      for (const { id, name } of before)
+        if (!ix.extraImplFiles.has(`${id}\0${name}`)) prunedTraitTargets.add(id);
     }
 
     // 6. Identify clean base files whose call sites could change due to dirty edits.
@@ -3332,10 +3397,14 @@ export class SymbolIndex {
     // 7. Resolve calls & record refs for dirty files, plus re-resolve calls for impacted clean files.
     let work = 0;
     let resolving = performance.now() <= deadline;
+    /** After each file, because a walk inside it also ends with the time, and then answers less. */
+    const finish = (path: string, calls: number): void => {
+      if (resolving && performance.now() > deadline) resolving = false;
+      if (!resolving && calls > 0) unfinished.push({ path, why: 'time' });
+    };
     const resolveAndPush = (fileId: number, c: RawCall, caller: number | null): void => {
       if (++work % DEADLINE_EVERY === 0 && resolving && performance.now() > deadline) {
         resolving = false;
-        ix.stats.partial = true;
       }
       const r = resolving
         ? ix.resolve(fileId, c, caller)
@@ -3367,6 +3436,7 @@ export class SymbolIndex {
         const caller = c.container === null ? null : baseDeclId + c.container;
         resolveAndPush(fileId, c, caller);
       }
+      finish(f.path, scan.calls.length);
       const siteCount = ix.sites.length - firstSite;
       f.firstSite = firstSite;
       f.siteCount = siteCount;
@@ -3404,12 +3474,18 @@ export class SymbolIndex {
         };
         resolveAndPush(cleanFid, c, callerId < 0 ? null : callerId);
       }
+      finish(f.path, f.siteCount);
       ix.overlayFileSiteRange!.set(cleanFid, {
         first: firstSite,
         count: ix.sites.length - firstSite,
       });
     }
 
+    if (unfinished.length > 0) {
+      ix.stats.unfinished = unfinished;
+      if (unfinished.some(({ why }) => why !== 'part')) ix.stats.partial = true;
+      if (unfinished.some(({ why }) => why === 'time')) ix.stats.outOfTime = true;
+    }
     ix.deadlineAt = Number.POSITIVE_INFINITY;
     ix.exportedMemo.clear();
     ix.moduleMemo.clear();
@@ -3431,6 +3507,11 @@ export class SymbolIndex {
       ix.refsCols.length * BYTES_PER_REF +
       ix.names.reduce((a, n) => a + 2 * n.length + 60, 0);
     return ix;
+  }
+
+  /** The index of the commit below the edits, or this one. */
+  get committed(): SymbolIndex {
+    return this.baseIndex ?? this;
   }
 
   /** True when this declaration belongs to an active (non-replaced, non-deleted) file. */
@@ -3464,6 +3545,7 @@ export class SymbolIndex {
     if (this.baseIndex || this.stats.partial) {
       return SymbolIndex.build(targetSnapshot, {
         ...(this.sourceId ? { sourceId: this.sourceId } : {}),
+        ...(options.deadlineMs !== undefined ? { deadlineMs: options.deadlineMs } : {}),
         ...(options.maxTokensPerFile ? { maxTokensPerFile: options.maxTokensPerFile } : {}),
         ...(options.maxFileBytes ? { maxFileBytes: options.maxFileBytes } : {}),
       });
@@ -3488,6 +3570,7 @@ export class SymbolIndex {
     if (changedPaths.length > deltaLimit) {
       return SymbolIndex.build(targetSnapshot, {
         ...(this.sourceId ? { sourceId: this.sourceId } : {}),
+        ...(options.deadlineMs !== undefined ? { deadlineMs: options.deadlineMs } : {}),
         ...(options.maxTokensPerFile ? { maxTokensPerFile: options.maxTokensPerFile } : {}),
         ...(options.maxFileBytes ? { maxFileBytes: options.maxFileBytes } : {}),
       });
@@ -3513,4 +3596,52 @@ function push(map: Map<number, number[]>, key: number, value: number): void {
   const list = map.get(key);
   if (list) list.push(value);
   else map.set(key, [value]);
+}
+
+const WHY = {
+  time: 'the time ran out before the calls in it were followed, so what depends on the change can be missing',
+  size: 'left out, because it is too large or its name differs from another one only in capital letters',
+  part: 'too long, so only the first part of it was looked at',
+} as const;
+
+/**
+ * What a review cannot answer for because the index of names stopped early, for its list `notRead`:
+ * each changed file and each user of one that was not finished, and in one line that files of the
+ * commit are missing.
+ */
+export function cutShort(symbols: SymbolIndex): NotRead[] {
+  const files = (symbols.stats.unfinished ?? []).map(({ path, why }) => ({
+    path,
+    reason: WHY[why],
+  }));
+  const { partial, skippedFiles } = symbols.committed.stats;
+  if (!partial) return files;
+  const what =
+    skippedFiles > 0
+      ? `${skippedFiles.toLocaleString('en-US')} ${skippedFiles === 1 ? 'file of this repository is' : 'files of this repository are'} missing in the index of names`
+      : 'not every call in this repository was followed';
+  return [
+    ...files,
+    { path: null, reason: `${what}, so what depends on the change can be missing` },
+  ];
+}
+
+/** What a person has to know when files are missing in the index of names. Empty when it is whole. */
+export function symbolIndexNotes({ stats }: SymbolIndex): string[] {
+  if (!stats.partial && stats.truncatedFiles === 0) return [];
+  const files = (n: number): string => `${n.toLocaleString('en-US')} ${n === 1 ? 'file' : 'files'}`;
+  const notes: string[] = [];
+  if (stats.partial)
+    notes.push(
+      `${
+        stats.outOfTime
+          ? 'Salidium ran out of time while it read the names in this repository.'
+          : 'This repository has more names than Salidium keeps.'
+      } ${stats.skippedFiles > 0 ? `${files(stats.skippedFiles)} ${stats.skippedFiles === 1 ? 'is' : 'are'} missing in this answer.` : 'Some calls are missing in this answer.'}`,
+    );
+  if (stats.truncatedFiles > 0)
+    notes.push(
+      `${files(stats.truncatedFiles)} ${stats.truncatedFiles === 1 ? 'was' : 'were'} too long and read only in part.`,
+    );
+  return notes;
 }

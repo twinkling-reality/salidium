@@ -8,12 +8,12 @@
  * - Warm in-memory `UnderstandingGraph` cache delivers `< 5 ms` click-to-expand responses.
  * - Fail-closed `TrustZone`, `ndaLock`, and `audit` enforcement on catalog recall and comparison.
  */
-import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync, rmSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import type { Worker } from 'node:worker_threads';
 import type { SessionStructuralSummary } from '@salidium/core';
 import {
   type AffectedTestsReport,
@@ -29,6 +29,7 @@ import {
   CURATED_OSS_REFERENCES,
   canMountFromTrustZone,
   checkRepoRoot,
+  clientZoneOf,
   computeStructuralMetrics,
   createWorkingTreeOverlay,
   type DiagnosticCategory,
@@ -45,14 +46,19 @@ import {
   graphOverview,
   graphTrace,
   type InvariantRule,
+  isClientTrustZone,
   LexicalIndex,
   loadOrBuildIndexCache,
   loadPreciseRuntime,
   loadRepoInvariants,
   type NormalizedSession,
+  narrowPolicy,
+  noCompilerIndexText,
+  noStartText,
   type OpenSnapshot,
   openSnapshot,
   PortfolioCatalog,
+  type PreciseFailure,
   type PreciseIncrementalPool,
   type PreciseIndex,
   packContext,
@@ -61,18 +67,31 @@ import {
   parseTrustZone,
   QoSScheduler,
   type RecallPolicyInput,
+  type RegisteredRepo,
+  RegisteredReposError,
   type RepoDiagnosticsReport,
+  readRegisteredRepos,
+  registeredReposPath,
   repoLinkBlobCachePath,
+  resolveGitRefToCommit,
   resolveLinks,
+  rulesOnDiskOnly,
+  SnapshotError,
   type SourceLinks,
-  SymbolIndex,
+  type SymbolIndex,
   selectAffectedTests,
+  suggestClient,
+  symbolIndexNotes,
   type TrustZone,
+  UNNAMED_CLIENT,
   type UnderstandingGraph,
+  unreadNotes,
   verifyInvariants,
+  verifyInvariantsOfChange,
   type WorkingTreeOverlay,
   type WorkspaceLinks,
-  writePrivateFile,
+  workingTreeTop,
+  writeRegisteredRepos,
 } from '@salidium/engine';
 import {
   displayName,
@@ -82,8 +101,10 @@ import {
   safeRelPath,
   scrubText,
 } from '@salidium/views';
+import { readCheckedOutCommit } from '../projectMap/head.ts';
 import { listOptedInRepositories } from '../projectMap/optIn.ts';
 import type { SalidiumStore } from '../storage/salidiumStore.ts';
+import { indexMadeAside } from './indexAside.ts';
 import {
   computeAndRecordSessionAttribution,
   computeSessionStructuralSummary,
@@ -104,7 +125,8 @@ export interface ExplorerRoutesOptions {
   readonly watchDebounceMs?: number;
 }
 
-export type ExplorerPreciseStatus = 'idle' | 'building' | 'ready' | 'failed';
+/** `unavailable`: this version has no compiler index, so there is nothing to build or to try again. */
+export type ExplorerPreciseStatus = 'idle' | 'building' | 'ready' | 'failed' | 'unavailable';
 
 export interface ExplorerRepoSummary {
   readonly repoId: string;
@@ -113,22 +135,17 @@ export interface ExplorerRepoSummary {
   readonly dirty: boolean;
   readonly trustZone: TrustZone;
   readonly ndaLock: boolean;
+  /** The clients, when more than one claims it. Then it is hidden from all of them, as with a lock. */
+  readonly claimedBy?: readonly TrustZone[];
   readonly allowPersonalRecall: boolean;
   readonly readOnly: boolean;
   readonly preciseStatus: ExplorerPreciseStatus;
+  /** What a person has to know about the index, in whole sentences. */
+  readonly preciseNotes: readonly string[];
   readonly compilerBacked: boolean;
   readonly compilerBuildComplete: boolean | null;
   readonly compilerOpenSites: number | null;
   readonly checkpointHit: boolean;
-}
-
-interface PersistedRepoEntry {
-  repoId: string;
-  realRoot: string;
-  displayName: string;
-  trustZone: TrustZone;
-  ndaLock: boolean;
-  allowPersonalRecall: boolean;
 }
 
 export type ExplorerSearchKind = 'subsystem' | 'symbol' | 'file' | 'contract' | 'diagnostic';
@@ -161,10 +178,12 @@ interface BuiltSearchIndex {
 }
 
 interface WarmRepoState {
-  readonly entry: PersistedRepoEntry;
+  readonly entry: RegisteredRepo;
   baseSnapshot: OpenSnapshot;
   overlay: WorkingTreeOverlay | null;
   activeSnapshot: OpenSnapshot;
+  /** The names of the commit. Those of the edits are read on top of them. */
+  readonly baseSymbols: SymbolIndex;
   symbols: SymbolIndex;
   lexical?: LexicalIndex;
   baseLinks: SourceLinks;
@@ -172,8 +191,12 @@ interface WarmRepoState {
   graph: UnderstandingGraph;
   overlayRevision: number;
   basePrecise: PreciseIndex | null;
+  /** Which SCIP file `basePrecise` was made with, and what was said about it. */
+  scipState: string | null;
+  scipNotes: readonly string[];
   afterPrecise: PreciseIndex | null;
   preciseStatus: ExplorerPreciseStatus;
+  preciseNotes: readonly string[];
   preciseBuildComplete: boolean | null;
   preciseOpenSites: number | null;
   preciseCheckpointHit: boolean;
@@ -202,6 +225,11 @@ const MAX_BODY_BYTES = 256 * 1024;
 const MAX_WARM_REPOS = 12;
 const MAX_SSE_CLIENTS = 32;
 const MAX_WORKSPACE_ATTACH = 8;
+/**
+ * How often an open page looks whether another commit is checked out. The watcher does not see `.git`.
+ * In a repository with more folders than it follows, the page looks for edits as well.
+ */
+const HEAD_LOOK_MS = 2_000;
 const REPO_ID_RE = /^[0-9a-f]{16}$/;
 const TS_JS_FILE_RE = /\.(?:[cm]?ts|tsx|[cm]?js|jsx)$/i;
 
@@ -257,19 +285,18 @@ function resolveGitRepoRoot(rawPath: string): string {
   } catch {
     throw Object.assign(new Error('Target repository path does not exist.'), { statusCode: 400 });
   }
-  let top: string;
+  let realRoot: string | null;
   try {
-    top = execFileSync(
-      'git',
-      ['-c', 'protocol.allow=never', '-C', real, 'rev-parse', '--show-toplevel'],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-    ).trim();
-  } catch {
+    realRoot = workingTreeTop(real);
+  } catch (error) {
+    // There is no git that can be started, and the sentence says so.
+    throw Object.assign(error as Error, { statusCode: 400 });
+  }
+  if (realRoot === null) {
     throw Object.assign(new Error('Target path is not inside a git repository.'), {
       statusCode: 400,
     });
   }
-  const realRoot = realpathSync.native(top);
   const check = checkRepoRoot(realRoot);
   if (check !== 'ok') {
     throw Object.assign(new Error(`Repository rejected by safety check: ${check}`), {
@@ -355,30 +382,75 @@ function parsePrefixes(raw: unknown): string[] | undefined {
   return out.length > 0 ? out : undefined;
 }
 
+/**
+ * What a request may see. From a repository, its own zone and lock count and the request can only narrow
+ * them. Whether personal repositories are shown too is asked each time, in the panel.
+ */
 function parseTrustPolicy(
   body: Record<string, unknown>,
-  repo?: PersistedRepoEntry,
+  repo?: Pick<RegisteredRepo, 'trustZone' | 'ndaLock' | 'allowPersonalRecall'>,
 ): RecallPolicyInput {
-  let workspaceTrustZone: TrustZone | undefined = repo?.trustZone;
+  let trustZone: TrustZone | undefined;
   if (body.trustZone !== undefined && body.trustZone !== '') {
-    const parsed = parseTrustZone(body.trustZone);
-    if (!parsed) {
+    trustZone = parseTrustZone(body.trustZone) ?? undefined;
+    if (!trustZone) {
       throw Object.assign(new Error('Invalid trustZone value.'), { statusCode: 400 });
     }
-    workspaceTrustZone = parsed;
   }
-  const allowPersonalRecall =
-    body.allowPersonal !== undefined
-      ? body.allowPersonal === true
-      : (repo?.allowPersonalRecall ?? false);
-  const ndaLock = body.ndaLock !== undefined ? body.ndaLock === true : (repo?.ndaLock ?? false);
-  const audit = body.audit === true;
-  return {
-    ...(workspaceTrustZone ? { workspaceTrustZone } : {}),
-    allowPersonalRecall,
-    ndaLock,
-    ...(audit ? { roomKind: 'audit' } : {}),
+  const request = {
+    ...(trustZone ? { trustZone } : {}),
+    allowPersonal:
+      body.allowPersonal !== undefined
+        ? body.allowPersonal === true
+        : (repo?.allowPersonalRecall ?? false),
+    ndaLock: body.ndaLock === true,
+    audit: body.audit === true,
   };
+  if (repo) return narrowPolicy({ ...repo, allowPersonalRecall: true }, request);
+  return {
+    ...(trustZone ? { workspaceTrustZone: trustZone } : {}),
+    allowPersonalRecall: request.allowPersonal,
+    ndaLock: request.ndaLock,
+    ...(request.audit ? { roomKind: 'audit' } : {}),
+  };
+}
+
+/** A repository's zone and lock, whoever set them. */
+type Standing = Pick<RegisteredRepo, 'trustZone' | 'ndaLock' | 'allowPersonalRecall'> &
+  Pick<ExplorerRepoSummary, 'claimedBy'>;
+
+/** What a new entry would take away from the one that is there. The person has to say that twice. */
+function whatItOpens(before: RegisteredRepo, entry: RegisteredRepo): string[] {
+  const wider =
+    before.trustZone !== entry.trustZone &&
+    before.trustZone !== 'oss-reference' &&
+    (before.trustZone !== 'personal' || before.zoneChosen === true);
+  return [
+    ...(wider ? [`take it from ${before.trustZone} to ${entry.trustZone}`] : []),
+    ...(before.ndaLock && !entry.ndaLock ? ['take its NDA lock off'] : []),
+  ];
+}
+
+/** Said when the catalog or a copy keeps a repository narrower than the person asked for here. */
+function whyNarrower(entry: RegisteredRepo, chosen: TrustZone | null, now: Standing): string[] {
+  const command = 'npx salidium catalog add <its folder>';
+  if (now.claimedBy) {
+    return [
+      `${entry.displayName} is hidden from both ${now.claimedBy.join(' and ')}, because the catalog and the Explorer each name another client for it or a copy of it. To change that, give it the same client in both.`,
+    ];
+  }
+  return [
+    ...(now.ndaLock && !entry.ndaLock
+      ? [
+          `${entry.displayName} stays under an NDA lock, because the catalog has it or a copy of it locked. To take that off: ${command} --no-nda-lock`,
+        ]
+      : []),
+    ...(chosen && now.trustZone !== chosen
+      ? [
+          `${entry.displayName} stays in ${now.trustZone}, because the catalog has it or a copy of it there. To change that: ${command} --trust-zone=${chosen} --widen`,
+        ]
+      : []),
+  ];
 }
 
 export function isExplorerPath(pathname: string): boolean {
@@ -392,11 +464,17 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
   const remoteSnapshotsRoot = join(engineDir, 'remote');
   const catalogDir = join(engineDir, 'catalog');
   const driftDir = join(engineDir, 'drift');
-  const registryPath = join(engineDir, 'explorer-repos.json');
+  const registryPath = registeredReposPath(engineDir);
   const catalogHome = options.catalogHome ?? homedir();
 
   const warmRepos = new Map<string, WarmRepoState>();
-  const watchers = new Map<string, { watcher: ExplorerRepoWatcher; refCount: number }>();
+  /** What is being built, so that two requests at once wait for the same build. */
+  const builds = new Map<string, Promise<WarmRepoState>>();
+  const indexWorkers = new Set<Worker>();
+  const watchers = new Map<
+    string,
+    { watcher: ExplorerRepoWatcher; refCount: number; headLook: ReturnType<typeof setInterval> }
+  >();
   const sseClients = new Set<SseClient>();
   const qos = new QoSScheduler({ maxConcurrent: 4, maxBackgroundConcurrent: 1 });
   const autoPrecise = options.autoPrecise !== false;
@@ -440,22 +518,31 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
     }
   }
 
-  function rebuildWarmWorkingTree(warm: WarmRepoState): boolean {
-    if (!warm.overlay) return false;
-    const beforeRev = warm.overlay.revision;
-    warm.overlay.refresh(true);
-    if (warm.overlay.revision === beforeRev) return false;
+  /** Edits that were noticed and are not in the index in memory. */
+  const hasNewerEdits = ({ overlay, overlayRevision }: WarmRepoState): boolean =>
+    overlay !== null && overlay.revision !== overlayRevision;
 
-    warm.activeSnapshot = warm.overlay.wrapSnapshot(warm.baseSnapshot);
-    warm.symbols = SymbolIndex.build(warm.activeSnapshot);
+  function rebuildWarmWorkingTree(warm: WarmRepoState, look = true): boolean {
+    if (!warm.overlay) return false;
+    if (look) warm.overlay.refresh(true);
+    // Not what this look found: another question can have noticed the edit before.
+    if (!hasNewerEdits(warm)) return false;
+
+    const active = warm.overlay.wrapSnapshot(warm.baseSnapshot);
+    warm.activeSnapshot = active;
+    warm.symbols = warm.overlay.summary().dirty
+      ? warm.baseSymbols.withWorkingTreeOverlay(warm.overlay)
+      : warm.baseSymbols;
     warm.lexical = undefined;
     warm.sourceLinks = extractLinksWithOverlay(warm.entry.repoId, warm.baseSnapshot, warm.overlay);
-    warm.overlayRevision = warm.overlay.revision;
+    // An edit that comes while the index is made is for the next one.
+    warm.overlayRevision = active.overlayRevision;
     warm.cachedChangeReview = undefined;
     if (warm.overlay.summary().dirty) {
       warm.afterPrecise = null;
     } else {
-      warm.afterPrecise = warm.basePrecise;
+      warm.afterPrecise =
+        warm.basePrecise?.withEditsNotRead(warm.overlay.summary().notRead) ?? null;
     }
     warm.graph = buildUnderstandingGraph({
       sourceId: warm.entry.repoId,
@@ -466,6 +553,30 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
     });
     warm.expandCache.clear();
     return true;
+  }
+
+  const fileState = (path: string): string | null => {
+    try {
+      const st = lstatSync(path);
+      return `${path}:${st.size}:${st.mtimeMs}`;
+    } catch {
+      return null;
+    }
+  };
+
+  /** What a person has to know about the two indexes of a repository. */
+  const notesOf = (warm: WarmRepoState): string[] => [
+    ...warm.preciseNotes,
+    ...symbolIndexNotes(warm.symbols),
+  ];
+
+  /** An open Explorer waits for the index. It is told as well when there will be none. */
+  function sayPreciseStatus(warm: WarmRepoState): void {
+    broadcastRepoEvent(warm.entry.repoId, 'precise-status', {
+      repoId: warm.entry.repoId,
+      preciseStatus: warm.preciseStatus,
+      notes: notesOf(warm),
+    });
   }
 
   function schedulePreciseUpgrade(warm: WarmRepoState, force = false): Promise<void> {
@@ -503,34 +614,51 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
           if (closed || signal.aborted) return;
           const runtime = await loadPreciseRuntime();
           if (closed || signal.aborted) return;
-          const scipLoaded = runtime.loadRepoScipPrecise(
-            warm.entry.realRoot,
-            warm.baseSnapshot,
-            snapshotsRoot,
-            repoId,
-          );
-          const scipIndex = scipLoaded?.ok ? scipLoaded.index : null;
+          const dirty = warm.overlay?.summary().dirty === true;
+          const scipFile = findRepoScipFile(warm.entry.realRoot, snapshotsRoot, repoId);
+          const scipState = scipFile ? fileState(scipFile.filePath) : null;
+          if (scipState !== warm.scipState) {
+            // Built or imported again while this repository was open.
+            warm.scipState = scipState;
+            warm.basePrecise = null;
+          }
+          let scipSays: readonly string[] = warm.scipNotes;
+          const scipOf = (snapshot: OpenSnapshot) => {
+            const loaded = runtime.loadRepoScipPrecise(
+              warm.entry.realRoot,
+              snapshot,
+              snapshotsRoot,
+              repoId,
+            );
+            scipSays = loaded?.notes ?? [];
+            return loaded?.ok ? loaded.index : null;
+          };
+          let failure: PreciseFailure | null = null;
+          if (hasTsJs && !precisePool) {
+            precisePool = new runtime.PreciseIncrementalPool({ maxResidentRepos: 2 });
+          }
 
-          if (!hasTsJs && scipIndex) {
-            warm.basePrecise = scipIndex;
-          } else {
-            if (!precisePool) {
-              precisePool = new runtime.PreciseIncrementalPool({ maxResidentRepos: 2 });
-            }
-            const cpPath = runtime.repoCheckpointPath(snapshotsRoot, repoId);
-
-            // Step 1: Committed baseline PreciseIndex (reusing/saving SLCP v2 checkpoint).
-            if (!warm.basePrecise) {
+          // Step 1: Committed baseline PreciseIndex (reusing/saving SLCP v2 checkpoint).
+          if (!warm.basePrecise) {
+            const scipIndex = scipOf(warm.baseSnapshot);
+            warm.scipNotes = scipSays;
+            if (!hasTsJs || !precisePool) {
+              warm.basePrecise = scipIndex;
+            } else {
+              const checkpointPath = runtime.repoCheckpointPath(snapshotsRoot, repoId);
               const baseLoaded = await runtime.loadOrBuildPrecise(
                 warm.baseSnapshot,
                 { timeoutMs: 45_000, threads: 1 },
-                { repoKey: repoId, pool: precisePool, checkpointPath: cpPath },
+                {
+                  repoKey: repoId,
+                  pool: precisePool,
+                  checkpointPath,
+                },
               );
-              if (closed || signal.aborted) return;
-              if ((!baseLoaded.index || baseLoaded.failure) && !scipIndex) {
-                warm.preciseStatus = 'failed';
-                return;
-              }
+              // Its copy was deleted while this ran, so what it left beside the copy goes too.
+              if (!copyIsThere(warm)) rmSync(checkpointPath, { force: true });
+              if (closed || signal.aborted || !copyIsThere(warm)) return;
+              failure = baseLoaded.failure;
               warm.basePrecise =
                 baseLoaded.index && scipIndex
                   ? runtime.mergePreciseIndexes(baseLoaded.index, scipIndex, warm.baseSnapshot)
@@ -539,28 +667,37 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
             }
           }
 
-          // Step 2: Live working-tree overlay PreciseIndex if dirty.
+          // Step 2: Live working-tree overlay PreciseIndex if dirty. The index of the commit does
+          // not know the edits, so it never stands in when this one cannot be made.
           let effectiveAfter: PreciseIndex | null = warm.basePrecise;
-          if (hasTsJs && warm.overlay?.summary().dirty && precisePool) {
-            const vfsExport = warm.overlay.exportVfsOverlay();
-            const wtLoaded = await runtime.buildWorkingTreePrecise(
-              warm.baseSnapshot,
-              { overrides: vfsExport.overrides, deleted: vfsExport.deleted },
-              { timeoutMs: 45_000, threads: 1 },
-              {
-                repoKey: repoId,
-                pool: precisePool,
-                workingTreeRevision: targetRev,
-                signal,
-              },
-            );
-            if (closed || signal.aborted) return;
-            if (wtLoaded.index && !wtLoaded.failure) {
-              effectiveAfter = scipIndex
-                ? runtime.mergePreciseIndexes(wtLoaded.index, scipIndex, warm.activeSnapshot)
-                : wtLoaded.index;
+          if (dirty && warm.overlay) {
+            const scipIndex = scipOf(warm.activeSnapshot);
+            effectiveAfter = scipIndex;
+            if (hasTsJs && precisePool) {
+              const vfsExport = warm.overlay.exportVfsOverlay();
+              const wtLoaded = await runtime.buildWorkingTreePrecise(
+                warm.baseSnapshot,
+                { overrides: vfsExport.overrides, deleted: vfsExport.deleted },
+                { timeoutMs: 45_000, threads: 1 },
+                {
+                  repoKey: repoId,
+                  pool: precisePool,
+                  workingTreeRevision: targetRev,
+                  signal,
+                },
+              );
+              if (closed || signal.aborted) return;
+              failure = wtLoaded.failure ?? failure;
+              if (wtLoaded.index && !wtLoaded.failure) {
+                effectiveAfter = scipIndex
+                  ? runtime.mergePreciseIndexes(wtLoaded.index, scipIndex, warm.activeSnapshot)
+                  : wtLoaded.index;
+              }
             }
           }
+
+          effectiveAfter =
+            effectiveAfter?.withEditsNotRead(warm.overlay?.summary().notRead ?? []) ?? null;
 
           // Only apply if this repo is still warm and at the same working-tree revision.
           if (
@@ -571,10 +708,21 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
           ) {
             return;
           }
+          warm.preciseNotes = [
+            ...(failure ? [noCompilerIndexText(failure, effectiveAfter ? 'scip' : 'names')] : []),
+            ...scipSays,
+            ...unreadNotes(effectiveAfter?.unread ?? []),
+          ];
           warm.afterPrecise = effectiveAfter;
           warm.preciseBuildComplete = effectiveAfter ? effectiveAfter.buildComplete : null;
           warm.preciseOpenSites = countOpenSites(effectiveAfter);
-          warm.preciseStatus = effectiveAfter ? 'ready' : 'failed';
+          if (!effectiveAfter) {
+            warm.preciseStatus =
+              failure === 'not-in-this-version' && !scipFile ? 'unavailable' : 'failed';
+            sayPreciseStatus(warm);
+            return;
+          }
+          warm.preciseStatus = 'ready';
           warm.graph = buildUnderstandingGraph({
             sourceId: repoId,
             snapshot: warm.activeSnapshot,
@@ -591,6 +739,7 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
             buildComplete: warm.preciseBuildComplete,
             openSites: warm.preciseOpenSites,
             checkpointHit: warm.preciseCheckpointHit,
+            notes: notesOf(warm),
             elapsedMs: Math.round(performance.now() - started),
           });
         },
@@ -598,6 +747,8 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
       .catch(() => {
         if (warm.preciseAbort === ac && warm.preciseStatus === 'building') {
           warm.preciseStatus = 'failed';
+          warm.preciseNotes = [noCompilerIndexText('failed', 'names')];
+          sayPreciseStatus(warm);
         }
       })
       .finally(() => {
@@ -606,6 +757,34 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
 
     warm.precisePromise = task;
     return task;
+  }
+
+  async function tellPages(repoId: string, changedPaths: readonly string[]): Promise<void> {
+    if (closed) return;
+    // What was deleted comes back when somebody opens it, and not because a file changed.
+    const open = warmRepos.get(repoId);
+    if (!open) return;
+    if (!copyIsThere(open)) return dropWarm(repoId);
+    try {
+      const warm = await ensureWarmRepo(repoId, true);
+      if (closed) return;
+      broadcastRepoEvent(repoId, 'working-tree-changed', {
+        repoId,
+        commit: warm.baseSnapshot.commit,
+        overlayRevision: warm.overlayRevision,
+        dirty: isDirty(warm),
+        changedFilesCount: warm.overlay?.summary().files.length ?? changedPaths.length,
+        changedPaths: changedPaths.slice(0, 24),
+      });
+    } catch {
+      // The next request says what is wrong with the folder.
+    }
+  }
+
+  /** An edit that was not read is an edit too. */
+  function isDirty(warm: WarmRepoState): boolean {
+    const summary = warm.overlay?.summary();
+    return summary !== undefined && (summary.dirty || summary.notRead.length > 0);
   }
 
   function retainRepoWatcher(warm: WarmRepoState): () => void {
@@ -617,25 +796,33 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
       const watcher = new ExplorerRepoWatcher({
         repoRoot: warm.entry.realRoot,
         debounceMs: watchDebounceMs,
-        onChange: (changedPaths) => {
-          if (closed) return;
-          const current = warmRepos.get(repoId);
-          if (!current) return;
-          const changed = rebuildWarmWorkingTree(current);
-          const summary = current.overlay?.summary();
-          broadcastRepoEvent(repoId, 'working-tree-changed', {
-            repoId,
-            overlayRevision: current.overlayRevision,
-            dirty: summary?.dirty ?? false,
-            changedFilesCount: summary?.files.length ?? changedPaths.length,
-            changedPaths: changedPaths.slice(0, 24),
-          });
-          if (changed && autoPrecise) {
-            void schedulePreciseUpgrade(current, true);
-          }
-        },
+        onChange: (changedPaths) => void tellPages(repoId, changedPaths),
       });
-      watchers.set(repoId, { watcher, refCount: 1 });
+      let told = warm.baseSnapshot.commit;
+      let looking = false;
+      let editsAfter = 0;
+      const headLook = setInterval(async () => {
+        if (looking) return;
+        looking = true;
+        try {
+          const head = await checkedOutCommit(warm.entry.realRoot);
+          if (head !== null && head !== told) {
+            told = head;
+            await tellPages(repoId, []);
+          } else if (watcher.stats().incomplete && Date.now() >= editsAfter) {
+            const began = Date.now();
+            const open = warmRepos.get(repoId);
+            await open?.overlay?.refreshAsync(true);
+            // At most a tenth of the time, also where git is slow.
+            editsAfter = Date.now() + (Date.now() - began) * 9;
+            if (open && hasNewerEdits(open)) await tellPages(repoId, []);
+          }
+        } finally {
+          looking = false;
+        }
+      }, HEAD_LOOK_MS);
+      headLook.unref();
+      watchers.set(repoId, { watcher, refCount: 1, headLook });
     }
     let released = false;
     return () => {
@@ -646,6 +833,7 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
       rec.refCount--;
       if (rec.refCount <= 0) {
         rec.watcher.close();
+        clearInterval(rec.headLook);
         watchers.delete(repoId);
       }
     };
@@ -690,7 +878,8 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
         extraScrubRoots: [],
       };
     }
-    const policy = parseTrustPolicy({}, primary.entry);
+    const active = standingOf(primary.entry);
+    const policy = parseTrustPolicy({}, active);
     if (policy.ndaLock || policy.roomKind === 'audit') {
       throw Object.assign(
         new Error('Multi-repository workspace linking blocked: NDA lock is enabled.'),
@@ -702,15 +891,19 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
     const attachedSummaries: ExplorerRepoSummary[] = [];
     const extraScrubRoots: string[] = [];
     for (const id of ids) {
-      const sibling = await ensureWarmRepo(id, false);
-      if (!canMountFromTrustZone(sibling.entry.trustZone, policy)) {
+      const entry = entryOf(id);
+      const other = entry && standingOf(entry);
+      if (other && (other.ndaLock || !canMountFromTrustZone(other.trustZone, policy))) {
         throw Object.assign(
           new Error(
-            `Multi-repository linking blocked by TrustZone isolation policy (${sibling.entry.trustZone}).`,
+            other.ndaLock
+              ? 'Multi-repository workspace linking blocked: one of the repositories is under an NDA lock.'
+              : `Multi-repository linking blocked by TrustZone isolation policy (${other.trustZone}).`,
           ),
           { statusCode: 403 },
         );
       }
+      const sibling = await ensureWarmRepo(id, false);
       attachedLinks.push(sibling.sourceLinks);
       attachedSummaries.push(summarizeEntry(sibling.entry, sibling));
       extraScrubRoots.push(sibling.entry.realRoot);
@@ -736,10 +929,31 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
   function getCatalog(): PortfolioCatalog {
     if (!catalogInstance) {
       ensureDirs();
-      catalogInstance = PortfolioCatalog.open({ dataDir: catalogDir, home: catalogHome });
+      catalogInstance = PortfolioCatalog.open({
+        dataDir: catalogDir,
+        home: catalogHome,
+        snapshotsRoot,
+      });
     }
     return catalogInstance;
   }
+
+  /** The zone and the lock of a repository, with what the catalog and its copies say about it. */
+  function standingsOf(entries: readonly RegisteredRepo[]): Standing[] {
+    const known = getCatalog().standingsOf(entries.map((entry) => entry.realRoot));
+    return entries.map((entry, i) => {
+      const { ndaLock = false, zones = [], trustZone = null } = known[i] ?? {};
+      const claimed = trustZone === null && zones.length > 0;
+      return {
+        // Two clients claim it: then it is nobody's to compare.
+        ndaLock: ndaLock || claimed,
+        ...(claimed ? { claimedBy: zones } : {}),
+        trustZone: trustZone ?? entry.trustZone,
+        allowPersonalRecall: entry.allowPersonalRecall,
+      };
+    });
+  }
+  const standingOf = (entry: RegisteredRepo): Standing => standingsOf([entry])[0] as Standing;
 
   function getDriftStore(): ArchitectureDriftStore {
     if (!driftInstance) {
@@ -805,49 +1019,15 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
     return value;
   }
 
-  function loadPersistedRepos(): Map<string, PersistedRepoEntry> {
-    const out = new Map<string, PersistedRepoEntry>();
-    try {
-      if (!existsSync(registryPath)) return out;
-      const st = lstatSync(registryPath);
-      if (!st.isFile() || st.isSymbolicLink() || st.size > 200_000) return out;
-      const raw = JSON.parse(readFileSync(registryPath, 'utf8')) as unknown;
-      if (!Array.isArray(raw)) return out;
-      for (const item of raw) {
-        if (!item || typeof item !== 'object') continue;
-        const o = item as Record<string, unknown>;
-        if (
-          typeof o.repoId !== 'string' ||
-          !/^[0-9a-f]{16}$/.test(o.repoId) ||
-          typeof o.realRoot !== 'string'
-        ) {
-          continue;
-        }
-        const tz = parseTrustZone(o.trustZone) ?? 'personal';
-        out.set(o.repoId, {
-          repoId: o.repoId,
-          realRoot: o.realRoot,
-          displayName: displayName(
-            typeof o.displayName === 'string' ? o.displayName : basename(o.realRoot),
-            'repository',
-          ),
-          trustZone: tz,
-          ndaLock: o.ndaLock === true,
-          allowPersonalRecall: o.allowPersonalRecall === true,
-        });
-      }
-    } catch {
-      // Fail-open on corrupt persisted file.
-    }
-    return out;
-  }
+  // Not fail-open: the list holds the locks, so a damaged one is an error and is never written over.
+  const loadPersistedRepos = () => readRegisteredRepos(registryPath);
 
-  function savePersistedRepos(map: Map<string, PersistedRepoEntry>): void {
+  function savePersistedRepos(map: Map<string, RegisteredRepo>): void {
     ensureDirs();
-    writePrivateFile(registryPath, JSON.stringify([...map.values()], null, 2));
+    writeRegisteredRepos(registryPath, map);
   }
 
-  function discoverKnownRepos(): Map<string, PersistedRepoEntry> {
+  function discoverKnownRepos(): Map<string, RegisteredRepo> {
     const map = loadPersistedRepos();
 
     // Also discover opted-in project-map repositories (read-only)
@@ -906,18 +1086,61 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
     return map;
   }
 
+  /** Two or three small files, so that every request can ask. Git answers where they do not. */
+  async function checkedOutCommit(root: string): Promise<string | null> {
+    return (await readCheckedOutCommit(root)) ?? resolveGitRefToCommit(root, 'HEAD');
+  }
+
+  /** Whether the stored copy that an open repository was read from is still there. */
+  const copyIsThere = (warm: WarmRepoState) =>
+    existsSync(join(warm.baseSnapshot.dir, 'manifest.json'));
+
+  /** What is in memory, if its commit is still the one checked out and its stored copy is still there. */
+  async function currentWarm(repoId: string): Promise<WarmRepoState | null> {
+    const warm = warmRepos.get(repoId);
+    if (!warm || !copyIsThere(warm)) return null;
+    const head = await checkedOutCommit(warm.entry.realRoot);
+    return head === null || head === warm.baseSnapshot.commit ? warm : null;
+  }
+
+  /** Looks for it where that is quick first: the others are found by asking git about recent sessions. */
+  const entryOf = (repoId: string): RegisteredRepo | undefined =>
+    loadPersistedRepos().get(repoId) ??
+    warmRepos.get(repoId)?.entry ??
+    discoverKnownRepos().get(repoId);
+
+  function dropWarm(repoId: string): void {
+    warmRepos.get(repoId)?.preciseAbort?.abort();
+    warmRepos.delete(repoId);
+  }
+
+  function dropAll(): void {
+    for (const repoId of [...warmRepos.keys()]) dropWarm(repoId);
+  }
+
   async function ensureWarmRepo(
     repoId: string,
     refreshWorkingTree = false,
   ): Promise<WarmRepoState> {
-    const existing = warmRepos.get(repoId);
+    const existing = await currentWarm(repoId);
     if (existing) {
-      if (refreshWorkingTree && rebuildWarmWorkingTree(existing) && autoPrecise) {
+      if (rebuildWarmWorkingTree(existing, refreshWorkingTree) && autoPrecise) {
         void schedulePreciseUpgrade(existing, true);
       }
       return existing;
     }
+    const running = builds.get(repoId);
+    if (running) {
+      await running;
+      // It may have begun before the last commit.
+      return ensureWarmRepo(repoId, refreshWorkingTree);
+    }
+    const build = buildWarmRepo(repoId).finally(() => builds.delete(repoId));
+    builds.set(repoId, build);
+    return build;
+  }
 
+  async function buildWarmRepo(repoId: string): Promise<WarmRepoState> {
     const known = discoverKnownRepos();
     const entry = known.get(repoId);
     if (!entry) {
@@ -931,23 +1154,29 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
       repoId: entry.repoId,
     });
     const baseSnapshot = openSnapshot(built.dir);
+    const madeAside = await indexMadeAside(
+      { snapshotDir: built.dir, snapshotsRoot, repoId },
+      indexWorkers,
+    );
+    if (closed) throw Object.assign(new Error('Salidium is stopping.'), { statusCode: 503 });
     const overlay = createWorkingTreeOverlay(entry.realRoot, baseSnapshot);
-    let activeSnapshot: OpenSnapshot = baseSnapshot;
-    if (overlay) {
-      overlay.refresh(true);
-      activeSnapshot = overlay.wrapSnapshot(baseSnapshot);
-    }
+    // Going on would show the committed files as if nothing had been edited.
+    if (!overlay) throw new Error('The edits in this folder could not be read.');
+    overlay.refresh(true);
+    const activeSnapshot = overlay.wrapSnapshot(baseSnapshot);
     const linkBlobCachePath = repoLinkBlobCachePath(snapshotsRoot, repoId) ?? undefined;
-    const loadedBase = loadOrBuildIndexCache({
-      sourceId: repoId,
-      snapshot: baseSnapshot,
-      ...(linkBlobCachePath ? { linkBlobCachePath } : {}),
-    });
+    const loadedBase =
+      madeAside ??
+      loadOrBuildIndexCache({
+        sourceId: repoId,
+        snapshot: baseSnapshot,
+        ...(linkBlobCachePath ? { linkBlobCachePath } : {}),
+      });
     const baseLinks = loadedBase.sourceLinks;
-    const symbols = overlay?.summary().dirty
+    const symbols = overlay.summary().dirty
       ? loadedBase.symbols.withWorkingTreeOverlay(overlay)
       : loadedBase.symbols;
-    const sourceLinks = overlay?.summary().dirty
+    const sourceLinks = overlay.summary().dirty
       ? extractLinksWithOverlay(repoId, baseSnapshot, overlay)
       : baseLinks;
     const graph = buildUnderstandingGraph({
@@ -957,27 +1186,28 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
       sourceLinks,
     });
 
-    if (warmRepos.size >= MAX_WARM_REPOS) {
+    warmRepos.get(repoId)?.preciseAbort?.abort();
+    if (!warmRepos.has(repoId) && warmRepos.size >= MAX_WARM_REPOS) {
       const oldestKey = warmRepos.keys().next().value;
-      if (oldestKey) {
-        const evicted = warmRepos.get(oldestKey);
-        evicted?.preciseAbort?.abort();
-        warmRepos.delete(oldestKey);
-      }
+      if (oldestKey) dropWarm(oldestKey);
     }
     const state: WarmRepoState = {
       entry,
       baseSnapshot,
       overlay,
       activeSnapshot,
+      baseSymbols: loadedBase.symbols,
       symbols,
       baseLinks,
       sourceLinks,
       graph,
-      overlayRevision: overlay?.revision ?? 0,
+      overlayRevision: activeSnapshot.overlayRevision,
       basePrecise: null,
+      scipState: null,
+      scipNotes: [],
       afterPrecise: null,
       preciseStatus: 'idle',
+      preciseNotes: [],
       preciseBuildComplete: null,
       preciseOpenSites: null,
       preciseCheckpointHit: false,
@@ -1056,20 +1286,8 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
         affectedTests: warm.cachedChangeReview.affectedTests,
       };
     }
-    const report = analyzeChangeReview({
-      sourceId: warm.entry.repoId,
-      baseSnapshot: warm.baseSnapshot,
-      workingTree: warm.overlay,
-      afterSnapshot: warm.activeSnapshot,
-      afterSymbols: warm.symbols,
-      ...(warm.basePrecise ? { basePrecise: warm.basePrecise } : {}),
-      ...(warm.afterPrecise ? { afterPrecise: warm.afterPrecise } : {}),
-      baseLinks: warm.baseLinks,
-      afterLinks: warm.sourceLinks,
-      invariants: loadRepoInvariants(warm.activeSnapshot),
-    });
     const affectedTests =
-      report.changedFiles.length > 0
+      (warm.overlay?.summary().files.length ?? 0) > 0
         ? selectAffectedTests({
             sourceId: warm.entry.repoId,
             baseSnapshot: warm.baseSnapshot,
@@ -1080,6 +1298,18 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
             afterLinks: warm.sourceLinks,
           })
         : null;
+    const report = analyzeChangeReview({
+      affectedTests,
+      sourceId: warm.entry.repoId,
+      baseSnapshot: warm.baseSnapshot,
+      workingTree: warm.overlay,
+      afterSnapshot: warm.activeSnapshot,
+      afterSymbols: warm.symbols,
+      ...(warm.basePrecise ? { basePrecise: warm.basePrecise } : {}),
+      ...(warm.afterPrecise ? { afterPrecise: warm.afterPrecise } : {}),
+      baseLinks: warm.baseLinks,
+      afterLinks: warm.sourceLinks,
+    });
     warm.cachedChangeReview = {
       overlayRevision: warm.overlayRevision,
       preciseStatus: warm.preciseStatus,
@@ -1351,22 +1581,36 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
     };
   }
 
-  function summarizeEntry(entry: PersistedRepoEntry, warm?: WarmRepoState): ExplorerRepoSummary {
+  function summarizeEntry(
+    entry: RegisteredRepo,
+    warm?: WarmRepoState,
+    { trustZone, ndaLock, claimedBy } = standingOf(entry),
+  ): ExplorerRepoSummary {
     return {
       repoId: entry.repoId,
       displayName: entry.displayName,
       commit: warm?.baseSnapshot.commit ?? '',
-      dirty: warm?.overlay ? warm.overlay.summary().dirty : false,
-      trustZone: entry.trustZone,
-      ndaLock: entry.ndaLock,
+      dirty: warm ? isDirty(warm) : false,
+      trustZone,
+      ndaLock,
+      ...(claimedBy ? { claimedBy } : {}),
       allowPersonalRecall: entry.allowPersonalRecall,
       readOnly: false,
       preciseStatus: warm?.preciseStatus ?? 'idle',
+      preciseNotes: warm ? notesOf(warm) : [],
       compilerBacked: Boolean(warm?.afterPrecise),
       compilerBuildComplete: warm?.preciseBuildComplete ?? null,
       compilerOpenSites: warm?.preciseOpenSites ?? null,
       checkpointHit: warm?.preciseCheckpointHit === true,
     };
+  }
+
+  /** The repository that a catalog request is made from, when it names one. */
+  function askingRepo(raw: unknown): Standing | undefined {
+    if (raw === undefined || raw === null || raw === '') return undefined;
+    const entry = typeof raw === 'string' ? entryOf(raw.trim()) : undefined;
+    if (!entry) throw Object.assign(new Error('Unknown repository id.'), { statusCode: 404 });
+    return standingOf(entry);
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
@@ -1458,12 +1702,34 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
 
       // GET /api/explorer/repos
       if (req.method === 'GET' && url.pathname === '/api/explorer/repos') {
-        const known = discoverKnownRepos();
+        const known = [...discoverKnownRepos().values()];
+        const standings = standingsOf(known);
         const repos: ExplorerRepoSummary[] = [];
-        for (const entry of known.values()) {
-          repos.push(summarizeEntry(entry, warmRepos.get(entry.repoId)));
+        for (const [i, entry] of known.entries()) {
+          const warm = (await currentWarm(entry.repoId)) ?? undefined;
+          repos.push(summarizeEntry(entry, warm, standings[i]));
         }
         sendJson(res, 200, { repos });
+        return true;
+      }
+
+      // POST /api/explorer/repos/zone: what a repository is now, before the person chooses a zone for it
+      if (req.method === 'POST' && url.pathname === '/api/explorer/repos/zone') {
+        const body = await readJsonBody(req);
+        if (typeof body.path !== 'string' || body.path.trim().length === 0) {
+          sendJson(res, 400, { error: 'path is required.' });
+          return true;
+        }
+        const realRoot = resolveGitRepoRoot(body.path.trim());
+        const { zones } = getCatalog().standingOf(realRoot);
+        const listed = discoverKnownRepos().has(folderId(realRoot));
+        const client = zones.find((zone) => isClientTrustZone(zone) && zone !== UNNAMED_CLIENT);
+        sendJson(res, 200, {
+          zone: zones.length > 0 ? zones.join(' and ') : listed ? 'personal' : null,
+          client:
+            client?.slice('client:'.length) ??
+            suggestClient(realRoot, getCatalog().zonesInUse(realRoot)),
+        });
         return true;
       }
 
@@ -1475,9 +1741,17 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
           return true;
         }
         const realRoot = resolveGitRepoRoot(body.path.trim());
-        const trustZone =
-          body.trustZone !== undefined ? parseTrustZone(body.trustZone) : 'personal';
-        if (!trustZone) {
+        const named = body.trustZone !== undefined && body.trustZone !== '';
+        const client = typeof body.client === 'string' ? body.client : null;
+        const chosen =
+          client !== null ? clientZoneOf(client) : named ? parseTrustZone(body.trustZone) : null;
+        if (client !== null && !chosen) {
+          sendJson(res, 400, {
+            error: `${client.trim() === '' ? 'An empty field' : `"${displayName(client, '?')}"`} cannot be the name of a client. Use letters a to z, numbers, spaces, - and _, at most 63, and begin with a letter or a number.`,
+          });
+          return true;
+        }
+        if (named && !chosen) {
           sendJson(res, 400, { error: 'Invalid trustZone.' });
           return true;
         }
@@ -1488,20 +1762,44 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
             : basename(realRoot),
           'repository',
         );
-        const entry: PersistedRepoEntry = {
+        const persisted = loadPersistedRepos();
+        const before = persisted.get(repoId);
+        const entry: RegisteredRepo = {
           repoId,
           realRoot,
           displayName: label,
-          trustZone,
-          ndaLock: body.ndaLock === true,
-          allowPersonalRecall: body.allowPersonalRecall === true,
+          trustZone: chosen ?? before?.trustZone ?? 'personal',
+          ndaLock: typeof body.ndaLock === 'boolean' ? body.ndaLock : (before?.ndaLock ?? false),
+          allowPersonalRecall:
+            typeof body.allowPersonalRecall === 'boolean'
+              ? body.allowPersonalRecall
+              : (before?.allowPersonalRecall ?? false),
+          ...(chosen || before?.zoneChosen ? { zoneChosen: true as const } : {}),
         };
-        const persisted = loadPersistedRepos();
+        const opens = before ? whatItOpens(before, entry) : [];
+        if (opens.length > 0 && body.widen !== true) {
+          sendJson(res, 409, {
+            error: `${label} is here already, and this would ${opens.join(' and ')}.`,
+          });
+          return true;
+        }
         persisted.set(repoId, entry);
         savePersistedRepos(persisted);
-        warmRepos.delete(repoId);
-        const warm = await ensureWarmRepo(repoId, true);
-        sendJson(res, 200, { repo: summarizeEntry(entry, warm) });
+        // A build that began before knows the old zone and lock.
+        await builds.get(repoId)?.catch(() => undefined);
+        dropWarm(repoId);
+        const warm = await ensureWarmRepo(repoId, true).catch((error: unknown) => {
+          // Not added, so not in the list either. One that was there keeps what was set now.
+          const now = loadPersistedRepos();
+          if (!before && now.delete(repoId)) savePersistedRepos(now);
+          throw error;
+        });
+        const standing = standingOf(entry);
+        const notes = whyNarrower(entry, chosen, standing);
+        sendJson(res, 200, {
+          repo: summarizeEntry(entry, warm, standing),
+          ...(notes.length > 0 ? { notes } : {}),
+        });
         return true;
       }
 
@@ -1556,7 +1854,7 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
           return true;
         }
         const warm =
-          warmRepos.get(repoId) ??
+          (await currentWarm(repoId)) ??
           (await qos.schedule({ lane: 'live-call', label: 'graph.expand' }, () =>
             ensureWarmRepo(repoId),
           ));
@@ -1642,6 +1940,10 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
           ...(line !== undefined ? { line } : {}),
           maxHops,
         });
+        if (trace.hops.length === 0) {
+          sendJson(res, 404, { error: noStartText(activeGraph, { symbol, path }) });
+          return true;
+        }
         sendJson(
           res,
           200,
@@ -1681,10 +1983,14 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
           : warm.graph;
         const impact = graphImpact(activeGraph, {
           ...(symbol ? { symbol } : {}),
-          ...(file ? { file } : {}),
+          ...(file ? { path: file } : {}),
           direction,
           maxHops,
         });
+        if (impact.seeds.length === 0) {
+          sendJson(res, 404, { error: noStartText(activeGraph, { symbol, path: file }) });
+          return true;
+        }
         sendJson(
           res,
           200,
@@ -1730,7 +2036,12 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
           ...(prefixes ? { prefixes } : {}),
           budgetTokens,
         });
-        sendJson(res, 200, scrubDeep({ pack }, warm.scrubRoots));
+        const indexNotes = symbolIndexNotes(warm.symbols);
+        sendJson(
+          res,
+          200,
+          scrubDeep({ pack, ...(indexNotes.length > 0 ? { indexNotes } : {}) }, warm.scrubRoots),
+        );
         return true;
       }
 
@@ -1790,9 +2101,10 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
         // Fail-closed TrustZone isolation check when caller asserts a TrustZone.
         const reqZoneRaw =
           req.method === 'POST' ? body.trustZone : (url.searchParams.get('trustZone') ?? undefined);
+        const standing = standingOf(warm.entry);
         if (reqZoneRaw !== undefined) {
           const parsedZone = parseTrustZone(reqZoneRaw);
-          if (!parsedZone || parsedZone !== warm.entry.trustZone) {
+          if (!parsedZone || parsedZone !== standing.trustZone) {
             sendJson(res, 403, { error: 'Search blocked by TrustZone isolation policy.' });
             return true;
           }
@@ -1804,8 +2116,8 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
           scrubDeep(
             {
               repoId: warm.entry.repoId,
-              trustZone: warm.entry.trustZone,
-              ndaLock: warm.entry.ndaLock,
+              trustZone: standing.trustZone,
+              ndaLock: standing.ndaLock,
               query: stripControlChars(rawQ).trim().slice(0, 160),
               totalIndexed: searchRes.totalIndexed,
               elapsedMs: searchRes.elapsedMs,
@@ -1836,7 +2148,18 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
           customInvariants = parsed.rules;
         }
         const sessions = loadSessionsForRepo(warm.entry.realRoot);
+        const affectedTests = selectAffectedTests({
+          sourceId: warm.entry.repoId,
+          baseSnapshot: warm.baseSnapshot,
+          workingTree: warm.overlay,
+          afterSnapshot: warm.activeSnapshot,
+          afterSymbols: warm.symbols,
+          ...(warm.afterPrecise ? { afterPrecise: warm.afterPrecise } : {}),
+          afterLinks: warm.sourceLinks,
+          ...(prefixes ? { prefixes } : {}),
+        });
         const review = analyzeChangeReview({
+          affectedTests,
           sourceId: warm.entry.repoId,
           baseSnapshot: warm.baseSnapshot,
           workingTree: warm.overlay,
@@ -1851,16 +2174,6 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
           sessions,
           ...(prefixes ? { prefixes } : {}),
           ...(customInvariants ? { invariants: customInvariants } : {}),
-        });
-        const affectedTests = selectAffectedTests({
-          sourceId: warm.entry.repoId,
-          baseSnapshot: warm.baseSnapshot,
-          workingTree: warm.overlay,
-          afterSnapshot: warm.activeSnapshot,
-          afterSymbols: warm.symbols,
-          ...(warm.afterPrecise ? { afterPrecise: warm.afterPrecise } : {}),
-          afterLinks: warm.sourceLinks,
-          ...(prefixes ? { prefixes } : {}),
         });
         const constraints = exportConstraints(review);
         sendJson(
@@ -2017,12 +2330,15 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
 
       // GET /api/explorer/catalog/repos
       if (req.method === 'GET' && url.pathname === '/api/explorer/catalog/repos') {
-        const policy = parseTrustPolicy({
-          trustZone: url.searchParams.get('trustZone') ?? undefined,
-          allowPersonal: url.searchParams.get('allowPersonal') === 'true',
-          ndaLock: url.searchParams.get('ndaLock') === 'true',
-          audit: url.searchParams.get('audit') === 'true',
-        });
+        const policy = parseTrustPolicy(
+          {
+            trustZone: url.searchParams.get('trustZone') ?? undefined,
+            allowPersonal: url.searchParams.get('allowPersonal') === 'true',
+            ndaLock: url.searchParams.get('ndaLock') === 'true',
+            audit: url.searchParams.get('audit') === 'true',
+          },
+          askingRepo(url.searchParams.get('repoId')),
+        );
         const listed = getCatalog().listRepos(policy, { limit: 60 });
         sendJson(res, 200, scrubDeep(listed, collectScrubRoots()));
         return true;
@@ -2033,8 +2349,10 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
         const body = await readJsonBody(req);
         const report = getCatalog().addRoot({
           path: body.path,
-          trustZone: body.trustZone ?? 'oss-reference',
+          ...(body.trustZone !== undefined ? { trustZone: body.trustZone } : {}),
           ...(body.label !== undefined ? { label: body.label } : {}),
+          ...(typeof body.ndaLock === 'boolean' ? { ndaLock: body.ndaLock } : {}),
+          widen: body.widen === true,
         });
         sendJson(res, 200, scrubDeep({ report }, collectScrubRoots()));
         return true;
@@ -2043,7 +2361,7 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
       // POST /api/explorer/catalog/recall
       if (req.method === 'POST' && url.pathname === '/api/explorer/catalog/recall') {
         const body = await readJsonBody(req);
-        const policy = parseTrustPolicy(body);
+        const policy = parseTrustPolicy(body, askingRepo(body.repoId));
         const query = typeof body.query === 'string' ? body.query.slice(0, 240) : '';
         const limit =
           typeof body.limit === 'number' && Number.isInteger(body.limit)
@@ -2065,10 +2383,10 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
           return true;
         }
         const warm = await ensureWarmRepo(repoId);
-        const policy = parseTrustPolicy(body, warm.entry);
+        const policy = parseTrustPolicy(body, standingOf(warm.entry));
         const cat = getCatalog();
         const refMeta = cat.getRepo(referenceCatalogId, policy);
-        if (!refMeta || !canMountFromTrustZone(refMeta.trustZone, policy)) {
+        if (!refMeta) {
           sendJson(res, 403, {
             error: policy.ndaLock
               ? 'Cross-repository comparison blocked: NDA lock is enabled for this workspace.'
@@ -2237,23 +2555,32 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
         const body = await readJsonBody(req);
         const repoId = typeof body.repoId === 'string' ? body.repoId.trim() : '';
         const warm = await ensureWarmRepo(repoId, true);
-        let rules = loadRepoInvariants(warm.activeSnapshot);
+        let extraRules: InvariantRule[] = [];
         if (body.rules !== undefined) {
           const parsed = parseInvariantConfig(body.rules);
           if (!parsed.ok) {
             sendJson(res, 400, { error: parsed.error });
             return true;
           }
-          rules = [...rules, ...parsed.rules];
+          extraRules = parsed.rules;
         }
-        const report = verifyInvariants({
+        const check = {
           sourceId: warm.entry.repoId,
           snapshot: warm.activeSnapshot,
-          rules,
           symbols: warm.symbols,
           precise: warm.afterPrecise,
           sourceLinks: warm.sourceLinks,
-        });
+        };
+        const report =
+          verifyInvariantsOfChange({
+            ...check,
+            before: warm.baseSnapshot,
+            extraRules,
+            rulesNotSeen: rulesOnDiskOnly(warm.entry.realRoot, [
+              warm.baseSnapshot,
+              warm.activeSnapshot,
+            ]),
+          }) ?? verifyInvariants({ ...check, rules: [] });
         sendJson(res, 200, scrubDeep({ report }, collectScrubRoots([warm.entry.realRoot])));
         return true;
       }
@@ -2521,10 +2848,14 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
       sendJson(res, 404, { error: 'Explorer endpoint not found.' });
       return true;
     } catch (error) {
+      // Each is looked over when it is opened again, and built again where something is missing.
+      if (error instanceof SnapshotError && error.code === 'copy-gone') dropAll();
       const status =
         typeof (error as { statusCode?: unknown })?.statusCode === 'number'
           ? (error as { statusCode: number }).statusCode
-          : 400;
+          : error instanceof RegisteredReposError
+            ? 500
+            : 400;
       const msg = error instanceof Error ? error.message : String(error);
       sendJson(res, status, { error: scrubText(msg, collectScrubRoots(), 300) });
       return true;
@@ -2545,12 +2876,11 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
     sseClients.clear();
     for (const entry of watchers.values()) {
       entry.watcher.close();
+      clearInterval(entry.headLook);
     }
     watchers.clear();
-    for (const warm of warmRepos.values()) {
-      warm.preciseAbort?.abort();
-    }
-    warmRepos.clear();
+    dropAll();
+    for (const worker of indexWorkers) void worker.terminate();
     precisePool?.close();
     precisePool = null;
     catalogInstance?.close();
@@ -2570,8 +2900,15 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
     const session = options.store.getSession(sessionId);
     if (!session) return undefined;
     for (const warm of warmRepos.values()) {
-      if (!warm.cachedChangeReview) continue;
+      if (!warm.cachedChangeReview || !copyIsThere(warm)) continue;
       if (!sessionMatchesRepo(session, warm.entry.realRoot)) continue;
+      try {
+        // A lock of the catalog holds here like one of the Explorer.
+        if (standingOf(warm.entry).ndaLock) return undefined;
+      } catch {
+        // Nobody can tell whether it is locked, and the brief has to be answered without it.
+        return undefined;
+      }
       const repoCtx: SessionAttributionRepoContext = {
         repoId: warm.entry.repoId,
         realRoot: warm.entry.realRoot,
@@ -2598,5 +2935,10 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
     return undefined;
   }
 
-  return { handle, close, getCachedSessionStructuralSummary };
+  /** Waits for what is being opened: it writes a copy, and that must not land behind a deletion. */
+  async function settle(): Promise<void> {
+    await Promise.allSettled([...builds.values()]);
+  }
+
+  return { handle, close, dropAll, settle, getCachedSessionStructuralSummary };
 }

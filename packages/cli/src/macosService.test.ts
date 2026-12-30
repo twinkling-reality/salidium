@@ -175,6 +175,34 @@ describe('macOS always-on service', () => {
     expect(plist).toContain('<key>LimitLoadToSessionType</key>\n  <string>Aqua</string>');
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'starts the compiler without the programs of a project',
+    () => {
+      const value = fixture();
+      const bin = join(value.root, 'node_modules', '.bin');
+      mkdirSync(bin, { recursive: true });
+      const script = `#!/bin/sh\necho "$PATH" > '${value.root}/path'\nfor out; do :; done\necho binary > "$out"\n`;
+      writeFileSync(value.swiftc, script);
+      chmodSync(value.swiftc, 0o755);
+      prepareMacOSService({
+        home: value.home,
+        userHome: value.userHome,
+        platform: 'darwin',
+        uid: 501,
+        nodeExecutable: value.node,
+        launchctl: '/bin/true',
+        swiftc: value.swiftc,
+        sources: value.sources,
+        environment: { PATH: `${bin}:.:/usr/bin:/bin` },
+        version: '1.2.3',
+      });
+      const path = readFileSync(join(value.root, 'path'), 'utf8');
+      expect(path).toContain('/usr/bin');
+      expect(path).not.toContain('node_modules');
+      expect(path.split(':')).not.toContain('.');
+    },
+  );
+
   it('stages a private stable runtime and never writes the daemon token to login files', () => {
     const value = fixture();
     const launchctl = launchctlRunner(value.swiftc);

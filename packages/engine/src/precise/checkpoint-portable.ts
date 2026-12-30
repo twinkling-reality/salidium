@@ -74,7 +74,7 @@ export interface CheckpointTransferResult {
 
 export type CheckpointTransferOutcome =
   | CheckpointTransferResult
-  | { readonly ok: false; readonly reason: string };
+  | { readonly ok: false; readonly reason: string; readonly commit?: string };
 
 const COMMIT_RE = /^[0-9a-f]{7,64}$/;
 const REPO_ID_RE = /^[0-9a-f]{16}$/;
@@ -293,6 +293,8 @@ export function importPreciseCheckpoint(
   options: {
     confineDestRoot?: string;
     expectedCommit?: string;
+    /** Whether the repository it is for has a commit. A checkpoint of another one is refused. */
+    hasCommit?: (commit: string) => boolean;
     expectedPlanKey?: string;
     requireExactAnalyzer?: boolean;
     maxBytes?: number;
@@ -323,6 +325,9 @@ export function importPreciseCheckpoint(
     !loaded.commit.startsWith(options.expectedCommit)
   ) {
     return { ok: false, reason: 'commit-mismatch' };
+  }
+  if (options.hasCommit && !options.hasCommit(loaded.commit)) {
+    return { ok: false, reason: 'commit-not-in-repository', commit: loaded.commit };
   }
 
   // Re-verify path confinement of every stored file and project entry.

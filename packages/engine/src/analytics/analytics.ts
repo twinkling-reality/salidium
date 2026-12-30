@@ -5,8 +5,6 @@
  * the filesystem directly, never executes code, and never exposes paths that fail `safeRelPath`,
  * `excludeReason`, `overlaySensitiveEntry`, or scope `prefixes`.
  */
-import { posix } from 'node:path';
-
 import {
   dedupeVerifiedNumbers,
   excludeReason,
@@ -15,6 +13,8 @@ import {
   type ReadRange,
   safeRelPath,
 } from '@salidium/views';
+import { followsImports } from '../links/import-map.ts';
+import { importFamily, type RepoImports, readRepoImports } from '../links/repo-imports.ts';
 import type { ManifestFile, OpenSnapshot } from '../repo/snapshot.ts';
 export interface ToolContext {
   readonly snapshot: OpenSnapshot;
@@ -102,10 +102,6 @@ const ARCH_MIN_DEPTH = 1;
 const ARCH_MAX_DEPTH = 3;
 const ARCH_MAX_MODULES = 24;
 const ARCH_MAX_EDGES = 24;
-const ARCH_MAX_SCAN_FILES = 300;
-const ARCH_MAX_SCAN_LINES = 60;
-const ARCH_MAX_SCAN_FILE_BYTES = 512_000;
-const ARCH_MAX_LINE_LEN = 500;
 const ARCH_MAX_SHOWN = 32;
 const ARCH_MAX_CHARS = 16_000;
 
@@ -127,7 +123,8 @@ function pct(part: number, total: number): number {
 }
 
 function inScopePrefixes(path: string, prefixes?: readonly string[]): boolean {
-  if (prefixes === undefined) return true;
+  // An empty list is a command without `--prefix`: all folders, as everywhere else in the engine.
+  if (prefixes === undefined || prefixes.length === 0) return true;
   return prefixes.some(
     (p) => p === '' || path === p || path.startsWith(p.endsWith('/') ? p : `${p}/`),
   );
@@ -1180,38 +1177,6 @@ export function runListFilesAcross(
   };
 }
 
-const CODE_EXTS = new Set([
-  'ts',
-  'tsx',
-  'mts',
-  'cts',
-  'js',
-  'jsx',
-  'mjs',
-  'cjs',
-  'rs',
-  'py',
-  'go',
-  'java',
-  'c',
-  'cc',
-  'cpp',
-  'cxx',
-  'h',
-  'hpp',
-  'hh',
-]);
-
-const JS_TS_EXTS = new Set(['ts', 'tsx', 'mts', 'cts', 'js', 'jsx', 'mjs', 'cjs']);
-const C_CPP_EXTS = new Set(['c', 'cc', 'cpp', 'cxx', 'h', 'hpp', 'hh']);
-
-function extOf(path: string): string {
-  const slash = path.lastIndexOf('/');
-  const base = slash >= 0 ? path.slice(slash + 1) : path;
-  const dot = base.lastIndexOf('.');
-  return dot > 0 && dot < base.length - 1 ? base.slice(dot + 1).toLowerCase() : '';
-}
-
 function basenameOf(path: string): string {
   const slash = path.lastIndexOf('/');
   return slash >= 0 ? path.slice(slash + 1) : path;
@@ -1248,157 +1213,6 @@ function moduleOf(path: string, pathPrefix: string, depth: number): string {
   return pathPrefix !== '' ? `${pathPrefix}/${sub}` : sub;
 }
 
-const JS_FROM_RE = /(?:^|[\s;}])from\s+['"](\.\.?\/[^'"\s]{1,240})['"]/g;
-const JS_SIDE_EFFECT_RE = /^\s*import\s+['"](\.\.?\/[^'"\s]{1,240})['"]/;
-const JS_CALL_IMPORT_RE = /(?:require|import)\(\s*['"](\.\.?\/[^'"\s]{1,240})['"]\s*\)/g;
-const RUST_MOD_RE = /^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;/;
-const RUST_USE_CRATE_RE =
-  /^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+crate::([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)/;
-const RUST_USE_SUPER_RE = /^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+super::([A-Za-z_][A-Za-z0-9_]*)/;
-const PY_REL_IMPORT_RE =
-  /^\s*from\s+(\.+)([A-Za-z_][A-Za-z0-9_.]*)?\s+import\s+([A-Za-z_][A-Za-z0-9_]*)/;
-const C_INCLUDE_RE = /^\s*#\s*include\s+"([^"\s]{1,240})"/;
-
-const JS_RESOLVE_EXTS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json'];
-const JS_INDEX_FILES = [
-  '/index.ts',
-  '/index.tsx',
-  '/index.mts',
-  '/index.js',
-  '/index.jsx',
-  '/index.mjs',
-];
-const JS_SWAP_TS: Readonly<Record<string, readonly string[]>> = {
-  '.js': ['.ts', '.tsx', '.mts', '.d.ts'],
-  '.jsx': ['.tsx', '.ts'],
-  '.mjs': ['.mts', '.ts'],
-  '.cjs': ['.cts', '.ts'],
-};
-
-function resolveJsImport(
-  fromPath: string,
-  spec: string,
-  manifestSet: ReadonlySet<string>,
-): string | null {
-  const cleanSpec = spec.split(/[?#]/)[0] ?? '';
-  if (!cleanSpec) return null;
-  const dir = posix.dirname(fromPath);
-  const base = posix.normalize(dir === '.' ? cleanSpec : posix.join(dir, cleanSpec));
-  if (base === '' || base === '.' || base.startsWith('..') || base.startsWith('/')) return null;
-  if (manifestSet.has(base)) return base;
-  for (const [jsExt, tsExts] of Object.entries(JS_SWAP_TS)) {
-    if (base.endsWith(jsExt)) {
-      const stem = base.slice(0, -jsExt.length);
-      for (const alt of tsExts) {
-        const cand = `${stem}${alt}`;
-        if (manifestSet.has(cand)) return cand;
-      }
-    }
-  }
-  for (const ext of JS_RESOLVE_EXTS) {
-    const cand = `${base}${ext}`;
-    if (manifestSet.has(cand)) return cand;
-  }
-  for (const idx of JS_INDEX_FILES) {
-    const cand = `${base}${idx}`;
-    if (manifestSet.has(cand)) return cand;
-  }
-  return null;
-}
-
-function joinRel(dir: string, tail: string): string {
-  return dir === '' || dir === '.' ? tail : `${dir}/${tail}`;
-}
-
-function resolveRustMod(
-  fromPath: string,
-  modName: string,
-  manifestSet: ReadonlySet<string>,
-): string | null {
-  const base = basenameOf(fromPath);
-  const dir = posix.dirname(fromPath);
-  const modDir =
-    base === 'lib.rs' || base === 'main.rs' || base === 'mod.rs'
-      ? dir === '.'
-        ? ''
-        : dir
-      : fromPath.replace(/\.rs$/, '');
-  for (const cand of [joinRel(modDir, `${modName}.rs`), joinRel(modDir, `${modName}/mod.rs`)]) {
-    if (manifestSet.has(cand)) return cand;
-  }
-  return null;
-}
-
-function findRustSrcRoot(fromPath: string): string {
-  const parts = fromPath.split('/');
-  for (let i = parts.length - 2; i >= 0; i--) {
-    if (parts[i] === 'src') return parts.slice(0, i + 1).join('/');
-  }
-  return parts.length > 1 ? parts[0]! : '';
-}
-
-function resolveRustCrateUse(
-  fromPath: string,
-  pathExpr: string,
-  manifestSet: ReadonlySet<string>,
-): string | null {
-  const srcRoot = findRustSrcRoot(fromPath);
-  const segs = pathExpr.split('::').slice(0, 3);
-  for (let len = segs.length; len >= 1; len--) {
-    const rel = segs.slice(0, len).join('/');
-    for (const cand of [joinRel(srcRoot, `${rel}.rs`), joinRel(srcRoot, `${rel}/mod.rs`)]) {
-      if (manifestSet.has(cand)) return cand;
-    }
-  }
-  return null;
-}
-
-function resolveRustSuperUse(
-  fromPath: string,
-  seg: string,
-  manifestSet: ReadonlySet<string>,
-): string | null {
-  const dir = posix.dirname(fromPath);
-  if (dir === '.' || dir === '') return null;
-  const parent = posix.dirname(dir);
-  const parentDir = parent === '.' ? '' : parent;
-  for (const cand of [joinRel(parentDir, `${seg}.rs`), joinRel(parentDir, `${seg}/mod.rs`)]) {
-    if (manifestSet.has(cand)) return cand;
-  }
-  return null;
-}
-
-function resolvePythonRelative(
-  fromPath: string,
-  dots: number,
-  modulePart: string | undefined,
-  importedName: string,
-  manifestSet: ReadonlySet<string>,
-): string | null {
-  let dir = posix.dirname(fromPath);
-  if (dir === '.') dir = '';
-  const parts = dir === '' ? [] : dir.split('/');
-  const up = dots - 1;
-  if (up > parts.length) return null;
-  const baseDir = parts.slice(0, parts.length - up).join('/');
-  const rel = modulePart ? modulePart.replace(/\./g, '/') : importedName;
-  for (const cand of [joinRel(baseDir, `${rel}.py`), joinRel(baseDir, `${rel}/__init__.py`)]) {
-    if (manifestSet.has(cand)) return cand;
-  }
-  return null;
-}
-
-function resolveCInclude(
-  fromPath: string,
-  spec: string,
-  manifestSet: ReadonlySet<string>,
-): string | null {
-  const dir = posix.dirname(fromPath);
-  const cand = posix.normalize(dir === '.' ? spec : posix.join(dir, spec));
-  if (cand === '' || cand === '.' || cand.startsWith('..') || cand.startsWith('/')) return null;
-  return manifestSet.has(cand) ? cand : null;
-}
-
 export interface ArchModule {
   name: string;
   files: number;
@@ -1411,6 +1225,8 @@ export interface ArchEdge {
   from: string;
   to: string;
   count: number;
+  /** The language of all these imports, when it is one and not TypeScript or JavaScript. */
+  lang?: string;
   example: { fromFile: string; line: number; toFile: string; isTest: boolean };
 }
 
@@ -1423,31 +1239,72 @@ export interface ArchMapData {
   modules: ArchModule[];
   totalEdges: number;
   edges: ArchEdge[];
+  /** Code files whose imports were read, of `codeFiles`. */
   scannedFiles: number;
+  codeFiles: number;
+  /** Imports that look like the repository's own and lead to no file that was read. */
+  unresolved: number;
+  /** Languages whose imports are not followed, most files first. */
+  notFollowed: { language: string; files: number }[];
+  /** Something above kept an import out of `edges`, so every count is "at least". */
+  partial: boolean;
 }
 
-const ARCH_MAP_CACHE = new WeakMap<OpenSnapshot, Map<string, CachedSnapshotEntry<ArchMapData>>>();
-
-interface ArchMapFileEdgeRecord {
-  readonly sha256: string;
-  readonly fromModule: string;
-  readonly isTest: boolean;
-  readonly hasUnresolved: boolean;
-  readonly edges: ReadonlyArray<{
-    readonly toModule: string;
-    readonly toFile: string;
-    readonly line: number;
-  }>;
+/** An import that is not in `edges`, because where it leads is not known. */
+export interface ArchGap {
+  from: string;
+  /** The modules it may lead to. */
+  to: readonly string[];
+  /** How many imports it stands for at most. */
+  atMost: number;
+  /** What was not looked at, in plain words. */
+  reason: string;
 }
 
-interface ArchMapInternal {
-  readonly pathPrefix: string;
-  readonly depth: number;
-  readonly prefixesKey: string;
-  readonly byFile: Map<string, ArchMapFileEdgeRecord>;
+export interface WholeArchMap extends ArchMapData {
+  gaps: readonly ArchGap[];
 }
 
-const ARCH_MAP_INTERNAL = new WeakMap<ArchMapData, ArchMapInternal>();
+/** All of a map, and the part of it that is shown. */
+interface ArchMaps {
+  readonly whole: WholeArchMap;
+  readonly shown: ArchMapData;
+}
+
+const ARCH_MAP_CACHE = new WeakMap<OpenSnapshot, Map<string, CachedSnapshotEntry<ArchMaps>>>();
+const IMPORTS_CACHE = new WeakMap<OpenSnapshot, Map<string, CachedSnapshotEntry<RepoImports>>>();
+
+/**
+ * Every import between the files of a snapshot, and what could not be followed. With `reference`, a
+ * snapshot whose imports are known, only the files that differ are read.
+ */
+export function repoImportsOf(
+  snapshot: OpenSnapshot,
+  prefixes?: readonly string[],
+  reference?: OpenSnapshot,
+): RepoImports {
+  const key = prefixes ? prefixes.join('\u0001') : '*';
+  const fp = snapshotFingerprint(snapshot);
+  const cached = getSnapshotCached(IMPORTS_CACHE, snapshot, key, fp);
+  if (cached.hit) return cached.value;
+  const known = reference
+    ? getSnapshotCached(IMPORTS_CACHE, reference, key, snapshotFingerprint(reference))
+    : null;
+  const value = readRepoImports(
+    snapshot,
+    eligibleFilesOf(snapshot, { prefixes }),
+    eligibleFilesOf(snapshot),
+    [
+      ...(snapshot.manifest.dropped ?? []),
+      ...snapshot.manifest.files.flatMap((f) =>
+        isAllowedManifestFile(f.path) ? [] : [{ path: f.path, reason: 'sensitive' }],
+      ),
+    ].filter((f) => inScopePrefixes(f.path, prefixes)),
+    known?.hit ? known.value : undefined,
+  );
+  setSnapshotCached(IMPORTS_CACHE, snapshot, key, fp, value);
+  return value;
+}
 
 /** Returns true when `computeArchMap` already has a valid cached result for `snapshot`. */
 export function hasCachedArchMap(
@@ -1460,208 +1317,11 @@ export function hasCachedArchMap(
   const fp = snapshotFingerprint(snapshot);
   return getSnapshotCached(ARCH_MAP_CACHE, snapshot, cacheKey, fp).hit;
 }
-const ARCH_IMPORT_LINES_MAX_ENTRIES = 8_000;
-const ARCH_HEX64_RE = /^[0-9a-f]{64}$/;
-
-type CachedArchSpec =
-  | { lineNo: number; kind: 'js'; spec: string }
-  | { lineNo: number; kind: 'rs-mod' | 'rs-crate' | 'rs-super'; spec: string }
-  | { lineNo: number; kind: 'py'; dots: number; mod: string | undefined; names: string }
-  | { lineNo: number; kind: 'c'; spec: string };
-
-const ARCH_IMPORT_SPECS_CACHE = new Map<string, readonly CachedArchSpec[]>();
-
-function extractLineSpecs(
-  ext: string,
-  rawLine: string,
-  lineNo: number,
-  out: CachedArchSpec[],
-): void {
-  const line = rawLine.length > ARCH_MAX_LINE_LEN ? rawLine.slice(0, ARCH_MAX_LINE_LEN) : rawLine;
-  const trimmed = line.trim();
-  if (trimmed.length === 0) return;
-
-  if (JS_TS_EXTS.has(ext)) {
-    if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) return;
-    const hasFrom = line.includes('from');
-    const hasImport = line.includes('import');
-    const hasRequire = line.includes('require');
-    if (!hasFrom && !hasImport && !hasRequire) return;
-    const seen = new Set<string>();
-    const pushJs = (spec: string): void => {
-      if (seen.has(spec)) return;
-      seen.add(spec);
-      out.push({ lineNo, kind: 'js', spec: Buffer.from(spec, 'utf8').toString('utf8') });
-    };
-    if (hasFrom) {
-      JS_FROM_RE.lastIndex = 0;
-      for (const m of line.matchAll(JS_FROM_RE)) {
-        if (m[1]) pushJs(m[1]);
-      }
-    }
-    if (hasImport && trimmed.startsWith('import')) {
-      const side = JS_SIDE_EFFECT_RE.exec(line);
-      if (side?.[1]) pushJs(side[1]);
-    }
-    if ((hasRequire || hasImport) && line.includes('(')) {
-      JS_CALL_IMPORT_RE.lastIndex = 0;
-      for (const m of line.matchAll(JS_CALL_IMPORT_RE)) {
-        if (m[1]) pushJs(m[1]);
-      }
-    }
-    return;
-  }
-
-  if (ext === 'rs') {
-    if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) return;
-    if (line.includes('mod ')) {
-      const modM = RUST_MOD_RE.exec(line);
-      if (modM?.[1]) {
-        out.push({ lineNo, kind: 'rs-mod', spec: Buffer.from(modM[1], 'utf8').toString('utf8') });
-      }
-    }
-    if (line.includes('use ')) {
-      if (line.includes('crate::')) {
-        const crateM = RUST_USE_CRATE_RE.exec(line);
-        if (crateM?.[1]) {
-          out.push({
-            lineNo,
-            kind: 'rs-crate',
-            spec: Buffer.from(crateM[1], 'utf8').toString('utf8'),
-          });
-        }
-      }
-      if (line.includes('super::')) {
-        const superM = RUST_USE_SUPER_RE.exec(line);
-        if (superM?.[1]) {
-          out.push({
-            lineNo,
-            kind: 'rs-super',
-            spec: Buffer.from(superM[1], 'utf8').toString('utf8'),
-          });
-        }
-      }
-    }
-    return;
-  }
-
-  if (ext === 'py') {
-    if (trimmed.startsWith('#') || !line.includes('from ')) return;
-    const pyM = PY_REL_IMPORT_RE.exec(line);
-    if (pyM?.[1] && pyM[3]) {
-      out.push({
-        lineNo,
-        kind: 'py',
-        dots: pyM[1].length,
-        mod: pyM[2] ? Buffer.from(pyM[2], 'utf8').toString('utf8') : undefined,
-        names: Buffer.from(pyM[3], 'utf8').toString('utf8'),
-      });
-    }
-    return;
-  }
-
-  if (C_CPP_EXTS.has(ext)) {
-    if (
-      trimmed.startsWith('//') ||
-      trimmed.startsWith('*') ||
-      trimmed.startsWith('/*') ||
-      !line.includes('#')
-    )
-      return;
-    const incM = C_INCLUDE_RE.exec(line);
-    if (incM?.[1]) {
-      out.push({ lineNo, kind: 'c', spec: Buffer.from(incM[1], 'utf8').toString('utf8') });
-    }
-  }
-}
-
-function getOrScanArchImportSpecs(
-  snapshot: OpenSnapshot,
-  path: string,
-  ext: string,
-  sha256: string,
-): readonly CachedArchSpec[] | null {
-  const useCache = ARCH_HEX64_RE.test(sha256);
-  const cacheKey = useCache ? `${path}\u0000${sha256}` : '';
-  if (useCache) {
-    const hit = ARCH_IMPORT_SPECS_CACHE.get(cacheKey);
-    if (hit !== undefined) {
-      ARCH_IMPORT_SPECS_CACHE.delete(cacheKey);
-      ARCH_IMPORT_SPECS_CACHE.set(cacheKey, hit);
-      return hit;
-    }
-  }
-  const file = snapshot.read(path);
-  if (!file) return null;
-  const text = file.text;
-  const maxScanOffset = Math.min(text.length, ARCH_MAX_SCAN_LINES * ARCH_MAX_LINE_LEN);
-  const kept: CachedArchSpec[] = [];
-  if (JS_TS_EXTS.has(ext)) {
-    // Every relative JS/TS import specifier contains `./` (including `../`), so jump directly to
-    // candidate lines via native SIMD `indexOf('./')` instead of slicing every line in large files.
-    let searchPos = 0;
-    let countedPos = 0;
-    let currentLineNo = 1;
-    let lastLineStart = -1;
-    while (searchPos < maxScanOffset) {
-      const hit = text.indexOf('./', searchPos);
-      if (hit === -1 || hit >= maxScanOffset) break;
-      const lineStart = hit === 0 ? 0 : text.lastIndexOf('\n', hit - 1) + 1;
-      if (lineStart === lastLineStart) {
-        searchPos = hit + 2;
-        continue;
-      }
-      let p = text.indexOf('\n', countedPos);
-      while (p !== -1 && p < lineStart) {
-        currentLineNo++;
-        p = text.indexOf('\n', p + 1);
-      }
-      countedPos = lineStart;
-      if (currentLineNo > ARCH_MAX_SCAN_LINES) break;
-      const nl = text.indexOf('\n', hit);
-      const lineEnd = nl === -1 ? maxScanOffset : Math.min(nl, maxScanOffset);
-      extractLineSpecs(ext, text.slice(lineStart, lineEnd), currentLineNo, kept);
-      lastLineStart = lineStart;
-      searchPos = nl === -1 ? maxScanOffset : nl + 1;
-    }
-  } else {
-    let pos = 0;
-    for (let i = 0; i < ARCH_MAX_SCAN_LINES && pos <= maxScanOffset; i++) {
-      const nl = text.indexOf('\n', pos);
-      const lineText = nl === -1 ? text.slice(pos, maxScanOffset) : text.slice(pos, nl);
-      pos = nl === -1 ? maxScanOffset + 1 : nl + 1;
-      extractLineSpecs(ext, lineText, i + 1, kept);
-    }
-  }
-  if (useCache) {
-    if (ARCH_IMPORT_SPECS_CACHE.size >= ARCH_IMPORT_LINES_MAX_ENTRIES) {
-      const oldest = ARCH_IMPORT_SPECS_CACHE.keys().next().value;
-      if (oldest !== undefined) ARCH_IMPORT_SPECS_CACHE.delete(oldest);
-    }
-    ARCH_IMPORT_SPECS_CACHE.set(cacheKey, kept);
-  }
-  return kept;
-}
-
-function resolveCachedArchSpec(
-  fromPath: string,
-  entry: CachedArchSpec,
-  manifestSet: ReadonlySet<string>,
-): string | null {
-  switch (entry.kind) {
-    case 'js':
-      return resolveJsImport(fromPath, entry.spec, manifestSet);
-    case 'rs-mod':
-      return resolveRustMod(fromPath, entry.spec, manifestSet);
-    case 'rs-crate':
-      return resolveRustCrateUse(fromPath, entry.spec, manifestSet);
-    case 'rs-super':
-      return resolveRustSuperUse(fromPath, entry.spec, manifestSet);
-    case 'py':
-      return resolvePythonRelative(fromPath, entry.dots, entry.mod, entry.names, manifestSet);
-    case 'c':
-      return resolveCInclude(fromPath, entry.spec, manifestSet);
-  }
+/** The language of an import between modules, as it is named beside the edge. */
+function importLanguage(path: string): string | undefined {
+  const language = inferLanguage(path);
+  // Vue and Svelte files hold TypeScript or JavaScript.
+  return /^(?:TypeScript|JavaScript|Config\/Other)$/.test(language) ? undefined : language;
 }
 
 function pathSegmentDepth(path: string): number {
@@ -1678,48 +1338,47 @@ export function computeArchMap(
   depth: number,
   prefixes?: readonly string[],
 ): ArchMapData {
-  return computeArchMapCore(snapshot, pathPrefix, depth, undefined, prefixes);
+  return archMaps(snapshot, pathPrefix, depth, prefixes).shown;
+}
+
+/** The same map with every module and every edge, for an answer that must not miss one. */
+export function computeWholeArchMap(
+  snapshot: OpenSnapshot,
+  pathPrefix: string,
+  depth: number,
+  prefixes?: readonly string[],
+): WholeArchMap {
+  return archMaps(snapshot, pathPrefix, depth, prefixes).whole;
 }
 
 /**
- * Incrementally computes an `ArchMapData` for `snapshot` by reusing per-file resolved import
- * edges from `reference.arch` for every file whose content hash (`sha256`), module bucket,
- * and resolved targets remain unchanged. Guarantees exact parity with full `computeArchMap`.
+ * Computes an `ArchMapData` for `snapshot` by reusing the imports of every file that `reference` holds
+ * with the same content, when both snapshots have the same paths and the same settings for imports.
+ * Guarantees exact parity with full `computeArchMap`.
  */
 export function computeArchMapIncremental(
   snapshot: OpenSnapshot,
   pathPrefix: string,
   depth: number,
-  reference: { readonly snapshot: OpenSnapshot; readonly arch: ArchMapData },
+  reference: { readonly snapshot: OpenSnapshot },
   prefixes?: readonly string[],
 ): ArchMapData {
-  return computeArchMapCore(snapshot, pathPrefix, depth, reference, prefixes);
+  repoImportsOf(snapshot, prefixes, reference.snapshot);
+  return computeArchMap(snapshot, pathPrefix, depth, prefixes);
 }
 
-function computeArchMapCore(
+function archMaps(
   snapshot: OpenSnapshot,
   pathPrefix: string,
   depth: number,
-  reference: { readonly snapshot: OpenSnapshot; readonly arch: ArchMapData } | undefined,
   prefixes?: readonly string[],
-): ArchMapData {
-  const prefixesKey = prefixes ? prefixes.join('\u0001') : '*';
-  const cacheKey = `${pathPrefix}\0${depth}\0${prefixesKey}`;
+): ArchMaps {
+  const cacheKey = `${pathPrefix}\0${depth}\0${prefixes ? prefixes.join('\u0001') : '*'}`;
   const fp = snapshotFingerprint(snapshot);
   const cached = getSnapshotCached(ARCH_MAP_CACHE, snapshot, cacheKey, fp);
   if (cached.hit) return cached.value;
 
-  const refInternalRaw = reference ? ARCH_MAP_INTERNAL.get(reference.arch) : undefined;
-  const refInternal =
-    refInternalRaw &&
-    refInternalRaw.pathPrefix === pathPrefix &&
-    refInternalRaw.depth === depth &&
-    refInternalRaw.prefixesKey === prefixesKey
-      ? refInternalRaw
-      : undefined;
-
   const files = eligibleFilesOf(snapshot, { pathPrefix, prefixes });
-  const manifestSet = new Set<string>();
   const fileModule = new Map<string, string>();
 
   interface ModAcc {
@@ -1731,8 +1390,6 @@ function computeArchMapCore(
   }
   interface CodeCandidate {
     path: string;
-    ext: string;
-    sha256: string;
     isTest: boolean;
     testBit: number;
     epBit: number;
@@ -1744,7 +1401,6 @@ function computeArchMapCore(
   let totalLines = 0;
 
   for (const f of files) {
-    manifestSet.add(f.path);
     const lines = safeLineCount(f);
     const modName = moduleOf(f.path, pathPrefix, depth);
     fileModule.set(f.path, modName);
@@ -1762,8 +1418,7 @@ function computeArchMapCore(
     acc.langLines.set(lang, (acc.langLines.get(lang) ?? 0) + lines);
 
     const rank = entrypointRank(f.path);
-    const ext = extOf(f.path);
-    const isCode = CODE_EXTS.has(ext) && f.size <= ARCH_MAX_SCAN_FILE_BYTES;
+    const isCode = followsImports(f.path);
     const isTest = rank > 0 || isCode ? isTestLikePath(f.path) : false;
 
     if (rank > 0) {
@@ -1778,8 +1433,6 @@ function computeArchMapCore(
     if (isCode) {
       codeCandidates.push({
         path: f.path,
-        ext,
-        sha256: f.sha256,
         isTest,
         testBit: isTest ? 1 : 0,
         epBit: rank > 0 ? 0 : 1,
@@ -1816,135 +1469,139 @@ function computeArchMapCore(
     (a, b) =>
       a.testBit - b.testBit || a.epBit - b.epBit || b.lines - a.lines || cmpStr(a.path, b.path),
   );
-  const scanLimit = Math.min(codeCandidates.length, ARCH_MAX_SCAN_FILES);
 
+  const imports = repoImportsOf(snapshot, prefixes);
   const edgeMap = new Map<string, ArchEdge>();
-  const seenToModOnLine = new Set<string>();
-  const byFile = new Map<string, ArchMapFileEdgeRecord>();
+  const gaps: ArchGap[] = [];
   let scannedFiles = 0;
+  let unresolved = 0;
 
-  let hasAddedFiles = false;
-  if (refInternal && reference) {
-    const refPaths = new Set<string>();
-    for (const f of reference.snapshot.manifest.files) refPaths.add(f.path);
-    for (const p of manifestSet) {
-      if (!refPaths.has(p)) {
-        hasAddedFiles = true;
-        break;
-      }
-    }
-  }
-
-  const addResolvedEdge = (
-    fromModule: string,
-    toModule: string,
-    fromFile: string,
-    line: number,
-    toFile: string,
-    isTest: boolean,
-  ): void => {
-    const key = `${fromModule}\u0000${toModule}`;
-    const existing = edgeMap.get(key);
-    if (!existing) {
-      edgeMap.set(key, {
-        from: fromModule,
-        to: toModule,
-        count: 1,
-        example: { fromFile, line, toFile, isTest },
-      });
-    } else {
-      existing.count++;
-      if (existing.example.isTest && !isTest) {
-        existing.example = { fromFile, line, toFile, isTest };
-      }
-    }
+  /** The module a path is in, also for a folder and for a file that is not there. */
+  const moduleAt = (path: string): string | undefined => {
+    const known = fileModule.get(path);
+    if (known !== undefined) return known;
+    if (pathPrefix !== '' && !path.startsWith(`${pathPrefix}/`)) return undefined;
+    return [`${path}/x`, path]
+      .map((p) => moduleOf(p, pathPrefix, depth))
+      .find((m) => modMap.has(m));
   };
 
-  for (let ci = 0; ci < scanLimit; ci++) {
-    const c = codeCandidates[ci]!;
-    const fromModule = fileModule.get(c.path);
-    if (!fromModule) continue;
-
-    // Fast path: reuse verified per-file resolved edges when content hash & targets are intact.
-    if (refInternal && c.sha256) {
-      const prev = refInternal.byFile.get(c.path);
-      if (
-        prev &&
-        prev.sha256 === c.sha256 &&
-        prev.fromModule === fromModule &&
-        (!hasAddedFiles || !prev.hasUnresolved)
-      ) {
-        let targetsValid = true;
-        for (let ei = 0; ei < prev.edges.length; ei++) {
-          const e = prev.edges[ei]!;
-          if (!manifestSet.has(e.toFile) || fileModule.get(e.toFile) !== e.toModule) {
-            targetsValid = false;
-            break;
-          }
-        }
-        if (targetsValid) {
-          scannedFiles++;
-          byFile.set(c.path, prev);
-          for (let ei = 0; ei < prev.edges.length; ei++) {
-            const e = prev.edges[ei]!;
-            addResolvedEdge(fromModule, e.toModule, c.path, e.line, e.toFile, c.isTest);
-          }
-          continue;
-        }
-      }
+  const inMap = (path: string): boolean =>
+    pathPrefix === '' || path === pathPrefix || path.startsWith(`${pathPrefix}/`);
+  const familyModules = new Map<string, string[]>();
+  /** The other modules with files that this one can import. */
+  const anyFor = (path: string, from: string): string[] => {
+    const family = importFamily(path) ?? '';
+    let all = familyModules.get(family);
+    if (!all) {
+      const paths = (imports.families.get(family) ?? []).filter(inMap);
+      all = [...new Set(paths.map((p) => moduleOf(p, pathPrefix, depth)))];
+      familyModules.set(family, all);
     }
+    return all.filter((m) => m !== from);
+  };
 
-    const specs = getOrScanArchImportSpecs(snapshot, c.path, c.ext, c.sha256);
-    if (!specs) continue;
+  for (const c of codeCandidates) {
+    const own = imports.files.get(c.path);
+    if (!own) continue;
     scannedFiles++;
-    const fileEdges: Array<{ toModule: string; toFile: string; line: number }> = [];
-    let hasUnresolved = false;
-    let lastLineNo = -1;
-    for (const specEntry of specs) {
-      if (specEntry.lineNo !== lastLineNo) {
-        if (seenToModOnLine.size > 0) seenToModOnLine.clear();
-        lastLineNo = specEntry.lineNo;
-      }
-      const targetPath = resolveCachedArchSpec(c.path, specEntry, manifestSet);
-      if (!targetPath) {
-        hasUnresolved = true;
+    const from = fileModule.get(c.path) as string;
+    const lang = importLanguage(c.path);
+    const onLine = new Set<string>();
+    for (const e of own.edges) {
+      const to = moduleAt(e.toPath);
+      if (to === undefined && !e.read) unresolved++;
+      if (to === undefined || to === from || onLine.has(`${e.line}\0${to}`)) continue;
+      onLine.add(`${e.line}\0${to}`);
+      const example = { fromFile: c.path, line: e.line, toFile: e.toPath, isTest: c.isTest };
+      const existing = edgeMap.get(`${from}\0${to}`);
+      if (!existing) {
+        edgeMap.set(`${from}\0${to}`, {
+          from,
+          to,
+          count: 1,
+          ...(lang !== undefined ? { lang } : {}),
+          example,
+        });
         continue;
       }
-      const toModule = fileModule.get(targetPath);
-      if (!toModule || toModule === fromModule || seenToModOnLine.has(toModule)) continue;
-      seenToModOnLine.add(toModule);
-      fileEdges.push({ toModule, toFile: targetPath, line: specEntry.lineNo });
-      addResolvedEdge(fromModule, toModule, c.path, specEntry.lineNo, targetPath, c.isTest);
+      existing.count++;
+      if (existing.lang !== lang) delete existing.lang;
+      if (existing.example.isTest && !c.isTest) existing.example = example;
     }
-    if (c.sha256) {
-      byFile.set(c.path, {
-        sha256: c.sha256,
-        fromModule,
-        isTest: c.isTest,
-        hasUnresolved,
-        edges: fileEdges,
-      });
+    for (const o of own.open) {
+      unresolved++;
+      const to =
+        o.places.length === 0
+          ? anyFor(c.path, from)
+          : o.places.flatMap((p) => moduleAt(p) ?? []).filter((m) => m !== from);
+      if (to.length > 0)
+        gaps.push({
+          from,
+          to,
+          atMost: 1,
+          reason: `${c.path}:${o.line} imports ${o.spec}, and it is not clear which file that is`,
+        });
     }
   }
+  for (const { path, reason } of imports.notRead) {
+    if (!inMap(path)) continue;
+    const from = moduleOf(path, pathPrefix, depth);
+    const to = anyFor(path, from);
+    if (to.length > 0)
+      gaps.push({ from, to, atMost: Infinity, reason: `${path} was not read: ${reason}` });
+  }
+  const notFollowed: { language: string; files: number }[] = [];
+  for (const [language, paths] of imports.notFollowed) {
+    const here = paths.filter(inMap);
+    if (here.length === 0) continue;
+    notFollowed.push({ language, files: here.length });
+    const first = new Map(here.map((p) => [fileModule.get(p) as string, p]));
+    for (const [from, path] of first) {
+      const to = anyFor(path, from);
+      if (to.length > 0)
+        gaps.push({
+          from,
+          to,
+          atMost: Infinity,
+          reason: `imports in ${language} files are not followed`,
+        });
+    }
+  }
+  notFollowed.sort((a, b) => b.files - a.files || cmpStr(a.language, b.language));
 
   const allEdges = [...edgeMap.values()].sort(
     (a, b) => b.count - a.count || cmpStr(a.from, b.from) || cmpStr(a.to, b.to),
   );
+  const codeFiles =
+    codeCandidates.length +
+    imports.notRead.filter((f) => inMap(f.path) && !fileModule.has(f.path)).length;
 
-  const result: ArchMapData = {
+  const whole: WholeArchMap = {
     pathPrefix,
     depth,
     totalFiles,
     totalLines,
     totalModules: allModules.length,
-    modules: allModules.slice(0, ARCH_MAX_MODULES),
+    modules: allModules,
     totalEdges: allEdges.length,
-    edges: allEdges.slice(0, ARCH_MAX_EDGES),
+    edges: allEdges,
     scannedFiles,
+    codeFiles,
+    unresolved,
+    notFollowed,
+    partial: scannedFiles < codeFiles || unresolved > 0 || notFollowed.length > 0,
+    gaps,
   };
-  ARCH_MAP_INTERNAL.set(result, { pathPrefix, depth, prefixesKey, byFile });
-  setSnapshotCached(ARCH_MAP_CACHE, snapshot, cacheKey, fp, result);
-  return result;
+  const { gaps: _, ...map } = whole;
+  const shown: ArchMapData = {
+    ...map,
+    modules: allModules.slice(0, ARCH_MAX_MODULES),
+    edges: allEdges.slice(0, ARCH_MAX_EDGES),
+  };
+  const maps = { whole, shown };
+  setSnapshotCached(ARCH_MAP_CACHE, snapshot, cacheKey, fp, maps);
+  return maps;
 }
 
 function formatArchMap(data: ArchMapData, label?: string): string {
@@ -1959,7 +1616,7 @@ function formatArchMap(data: ArchMapData, label?: string): string {
 
   const out: string[] = [
     head,
-    `Summary: ${fmtInt(data.totalModules)} modules, ${fmtInt(data.totalFiles)} files, ${fmtInt(data.totalLines)} lines, ${fmtInt(data.totalEdges)} verified inter-module edges (scanned ${fmtInt(data.scannedFiles)} code files).`,
+    `Summary: ${fmtInt(data.totalModules)} modules, ${fmtInt(data.totalFiles)} files, ${fmtInt(data.totalLines)} lines, ${fmtInt(data.totalEdges)} verified inter-module edges (from ${fmtInt(data.scannedFiles)} of ${fmtInt(data.codeFiles)} code files${data.partial ? ', and some imports could not be followed' : ''}).`,
     '',
     'Modules (by lines):',
   ];
@@ -1988,7 +1645,12 @@ function formatArchMap(data: ArchMapData, label?: string): string {
       out.push(`(${fmtInt(data.totalEdges - data.edges.length)} more edges not listed)`);
     }
   } else {
-    out.push('', 'Verified inter-module edges: none detected.');
+    out.push(
+      '',
+      data.partial
+        ? 'Verified inter-module edges: none could be followed, which does not mean that there are none.'
+        : 'Verified inter-module edges: none detected.',
+    );
   }
 
   return out.join('\n');
@@ -2033,6 +1695,7 @@ function archVerifiedNumbers(data: ArchMapData): number[] {
     data.totalLines,
     data.totalEdges,
     data.scannedFiles,
+    data.codeFiles,
     data.depth,
   ];
   if (data.totalModules > data.modules.length) nums.push(data.totalModules - data.modules.length);

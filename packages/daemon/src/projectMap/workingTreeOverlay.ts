@@ -70,6 +70,8 @@ export interface WorkingTreeOverlayOptions {
   candidatePaths: ReadonlyArray<string>;
   isOptedIn: (mainRoot: string) => boolean;
   isAllowedPath?: (relPath: string) => boolean;
+  /** Told of every candidate whose text is not in the result: too large, a link, held back, one too many. */
+  onNotRead?: (path: string) => void;
 }
 
 const dirOf = (p: string): string => {
@@ -265,11 +267,18 @@ export function applyWorkingTreeOverlay(
 
   const normalizedCandidates: string[] = [];
   const seenCandidates = new Set<string>();
+  const notRead = (path: string) => options.onNotRead?.(path);
   for (const raw of options.candidatePaths) {
-    if (normalizedCandidates.length >= MAX_OVERLAY_FILES) break;
     const rel = normalizeOverlayCandidatePath(raw, options.worktreeRoot);
-    if (!rel || seenCandidates.has(rel)) continue;
-    if (options.isAllowedPath && !options.isAllowedPath(rel)) continue;
+    if (rel && seenCandidates.has(rel)) continue;
+    if (
+      !rel ||
+      normalizedCandidates.length >= MAX_OVERLAY_FILES ||
+      options.isAllowedPath?.(rel) === false
+    ) {
+      notRead(raw);
+      continue;
+    }
     seenCandidates.add(rel);
     normalizedCandidates.push(rel);
   }
@@ -280,10 +289,10 @@ export function applyWorkingTreeOverlay(
 
   let realWorktreeRoot: string;
   try {
-    const wtStat = lstatSync(options.worktreeRoot);
-    if (!wtStat.isDirectory() && !wtStat.isSymbolicLink()) return baseMap;
     realWorktreeRoot = realpathSync(options.worktreeRoot);
+    if (!lstatSync(realWorktreeRoot).isDirectory()) throw new Error('no folder');
   } catch {
+    normalizedCandidates.forEach(notRead);
     return baseMap;
   }
 
@@ -299,7 +308,7 @@ export function applyWorkingTreeOverlay(
         buffer: readRes.buffer,
         isExecutable: readRes.isExecutable,
       });
-    }
+    } else notRead(relPath);
   }
 
   if (deletedPaths.size === 0 && liveFiles.size === 0) {

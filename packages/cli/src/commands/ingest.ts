@@ -1,15 +1,20 @@
 import { existsSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { formatBytes, localTime, basename as pathBasename } from '@salidium/core';
 import {
   chooseRetentionPolicy,
+  codeCopiesSize,
   compactionShortage,
   configurationStamp,
   createFileOperationalConfigBackend,
   daemonPaths,
+  eraseCodeCopies,
+  eraseCopies,
   eraseOutsideStore,
   historyIsClaimed,
   inDatabaseUsedSince,
+  insideRepository,
   inspectStoreLayout,
   readDaemonJson,
   reconcileRetention,
@@ -17,13 +22,17 @@ import {
   retentionInForce,
   runRetentionCompactionMaintenance,
   SqliteStore,
+  stoppedAfterCopies,
   storeDamage,
   storeFileSizes,
+  withCopies,
 } from '@salidium/daemon';
 import {
   type DaemonInfo,
+  OPERATIONS_CONTRACT_VERSION,
   RetentionDaysSchema,
   StorageDeletionPreviewSchema,
+  type StorageDeletionResult,
   StorageDeletionResultSchema,
   type StorageDeletionScope,
 } from '@salidium/protocol';
@@ -597,6 +606,28 @@ function sayLeftBehind(what: readonly string[] = []): void {
   if (what.length > 0) process.stderr.write(`Not removed: ${what.join('; ')}.\n`);
 }
 
+/** Says what a deletion did. Gives back 1 when something stays that should have gone. */
+function sayForgotten(
+  result: StorageDeletionResult,
+  options: { json: boolean; quiet: boolean },
+): number {
+  const code = result.leftBehind?.length ? 1 : 0;
+  sayLeftBehind(result.leftBehind);
+  if (options.quiet) return code;
+  if (options.json) {
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return code;
+  }
+  if (!existsSync(daemonPaths(salidiumHome).db))
+    process.stdout.write('No sessions are recorded.\n');
+  else
+    process.stdout.write(
+      `Forgot ${result.removedSessions} session${result.removedSessions === 1 ? '' : 's'} (${result.removedEvents.toLocaleString()} events, ${formatBytes(result.removedBytes)}). Run \`npx salidium storage compact\` to return reusable space to disk.\n`,
+    );
+  for (const note of result.notes ?? []) process.stdout.write(`${note}\n`);
+  return code;
+}
+
 /**
  * The daemon answers when nothing of the sessions is left, which takes a while in a large store,
  * and Node waits five minutes for it. Null when no answer came, which does not say that the daemon
@@ -606,7 +637,7 @@ async function askToForget(
   daemon: { port: number; token: string },
   path: string,
   init: { method: string; body?: string },
-): Promise<{ status: number; body?: unknown } | null> {
+): Promise<{ status: number; body?: unknown; why?: string } | null> {
   try {
     const response = await fetch(`http://127.0.0.1:${daemon.port}${path}`, {
       ...init,
@@ -615,7 +646,11 @@ async function askToForget(
         ...(init.body ? { 'Content-Type': 'application/json' } : {}),
       },
     });
-    return { status: response.status, ...(response.ok ? { body: await response.json() } : {}) };
+    const { status, ok } = response;
+    if (ok) return { status, body: await response.json() };
+    // Such as a full disk, which is when a person wants to delete something.
+    const { error } = (await response.json().catch(() => ({}))) as { error?: string };
+    return { status, ...(error ? { why: error } : {}) };
   } catch {
     return null;
   }
@@ -631,7 +666,16 @@ export async function runStorageCommand(
     return 2;
   }
   const { db } = daemonPaths(salidiumHome);
-  if (!existsSync(db)) {
+  const hasStore = existsSync(db);
+  // Somebody who only used the engine has copies of code and no store, and can delete them too.
+  const hasCopies = existsSync(join(salidiumHome, 'engine'));
+  if (!hasStore && arg === undefined && hasCopies && !options.json && !options.quiet) {
+    process.stdout.write(
+      `No sessions are recorded.\nCopies of source code: ${formatBytes(codeCopiesSize(salidiumHome))}\n`,
+    );
+    return 0;
+  }
+  if (!hasStore && !(arg === 'forget' && hasCopies)) {
     process.stderr.write(`no store at ${db}\n`);
     return 1;
   }
@@ -702,6 +746,16 @@ export async function runStorageCommand(
           return 1;
         }
         preview = StorageDeletionPreviewSchema.parse(await response.json());
+      } else if (!hasStore) {
+        preview = {
+          contractVersion: OPERATIONS_CONTRACT_VERSION,
+          scope,
+          sessions: 0,
+          eventCount: 0,
+          bytes: 0,
+          oldestAt: null,
+          newestAt: null,
+        };
       } else {
         const store = new SqliteStore(db, { concurrentWriter: true });
         try {
@@ -723,7 +777,20 @@ export async function runStorageCommand(
               ? 'all recorded history'
               : scope.project || 'sessions with no recorded project';
           process.stdout.write(
-            `Preview for ${targetLabel}: ${preview.sessions} session${preview.sessions === 1 ? '' : 's'}, ${preview.eventCount.toLocaleString()} events, ${formatBytes(preview.bytes)}${range}.\nRe-run with --yes to delete ${preview.sessions === 1 ? 'this session' : `these ${preview.sessions} sessions`}.\n`,
+            `Preview for ${targetLabel}: ${preview.sessions} session${preview.sessions === 1 ? '' : 's'}, ${preview.eventCount.toLocaleString()} events, ${formatBytes(preview.bytes)}${range}.\n`,
+          );
+          const inside = scope.kind === 'project' ? insideRepository(scope.project) : undefined;
+          if (hasCopies && targetLabel !== 'sessions with no recorded project')
+            process.stdout.write(
+              scope.kind === 'all'
+                ? 'The copies of source code are deleted too, and what the catalog read from repositories.\n'
+                : inside
+                  ? `${inside}\n`
+                  : 'The copies of its code are deleted too, and its entry in the Explorer.\n',
+            );
+          if (inside && preview.sessions === 0) return 0;
+          process.stdout.write(
+            `Re-run with --yes to delete ${preview.sessions === 1 ? 'this session' : preview.sessions === 0 && hasCopies ? 'them' : `these ${preview.sessions} sessions`}.\n`,
           );
         }
       }
@@ -741,37 +808,48 @@ export async function runStorageCommand(
         return 1;
       }
       if (!answer.body) {
-        process.stderr.write(`${refusal('storage deletion', answer.status)}\n`);
+        process.stderr.write(`${refusal('storage deletion', answer.status, answer.why)}\n`);
         return 1;
       }
-      const result = StorageDeletionResultSchema.parse(answer.body);
-      sayLeftBehind(result.leftBehind);
-      if (!options.quiet) {
-        if (options.json) process.stdout.write(`${JSON.stringify(result)}\n`);
-        else
-          process.stdout.write(
-            `Forgot ${result.removedSessions} session${result.removedSessions === 1 ? '' : 's'} (${result.removedEvents.toLocaleString()} events, ${formatBytes(result.removedBytes)}). Run \`npx salidium storage compact\` to return reusable space to disk.\n`,
-          );
-      }
-      return 0;
+      // Once more here, because a Salidium that still runs from before an update leaves the copies.
+      return sayForgotten(
+        withCopies(
+          StorageDeletionResultSchema.parse(answer.body),
+          eraseCopies(salidiumHome, scope, homedir()),
+        ),
+        options,
+      );
     }
-    const store = new SqliteStore(db);
+    if (!hasStore) {
+      const nothing = {
+        contractVersion: OPERATIONS_CONTRACT_VERSION,
+        scope,
+        removedSessions: 0,
+        removedEvents: 0,
+        removedBytes: 0,
+        oldestAt: null,
+        newestAt: null,
+      };
+      return sayForgotten(
+        withCopies(nothing, eraseCopies(salidiumHome, scope, homedir())),
+        options,
+      );
+    }
+    const first = eraseCodeCopies(salidiumHome, scope);
+    let store: SqliteStore | undefined;
     try {
+      store = new SqliteStore(db);
       const applied = store.applyStorageDeletion(scope);
       if (applied.status !== 'deleted') return 1;
       const leftBehind = eraseTraces(store, applied.removedSessionIds, scope.kind === 'all');
       const result = { ...applied.result, ...(leftBehind.length > 0 ? { leftBehind } : {}) };
-      sayLeftBehind(leftBehind);
-      if (!options.quiet) {
-        if (options.json) process.stdout.write(`${JSON.stringify(result)}\n`);
-        else
-          process.stdout.write(
-            `Forgot ${result.removedSessions} session${result.removedSessions === 1 ? '' : 's'} (${result.removedEvents.toLocaleString()} events, ${formatBytes(result.removedBytes)}). Run \`npx salidium storage compact\` to return reusable space to disk.\n`,
-          );
-      }
-      return 0;
+      const second = eraseCopies(salidiumHome, scope, homedir());
+      return sayForgotten(withCopies(withCopies(result, first), second), options);
+    } catch (error) {
+      process.stderr.write(`${stoppedAfterCopies(error, first).message}\n`);
+      return 1;
     } finally {
-      store.close();
+      store?.close();
     }
   }
   if (arg === 'compact') {
@@ -797,7 +875,10 @@ export async function runStorageCommand(
         structure: 'Indexes and metadata',
         reusable: 'Freed space',
       };
-      process.stdout.write(`On this Mac: ${formatBytes(measured.fileBytes ?? 0)}\n`);
+      const copies = codeCopiesSize(salidiumHome);
+      process.stdout.write(
+        `On this computer: ${formatBytes((measured.fileBytes ?? 0) + copies)}\n`,
+      );
       const files = storeFileSizes(salidiumHome);
       if (files && files.totalBytes > (measured.fileBytes ?? 0))
         process.stdout.write(
@@ -807,6 +888,8 @@ export async function runStorageCommand(
         process.stdout.write(
           `  ${(label[part.key] ?? part.key).padEnd(30)} ${formatBytes(part.bytes)}\n`,
         );
+      if (copies > 0)
+        process.stdout.write(`  ${'Copies of source code'.padEnd(30)} ${formatBytes(copies)}\n`);
       process.stdout.write(
         `\n${measured.sessions ?? 0} sessions across ${measured.projects.length + measured.projectsOmitted} projects.\n`,
       );
@@ -837,9 +920,12 @@ export async function runStorageCommand(
         store.close();
       }
       const reusable = measured?.parts.find((part) => part.key === 'reusable')?.bytes ?? 0;
+      const copies = codeCopiesSize(salidiumHome);
+      const total = (storeFileSizes(salidiumHome)?.totalBytes ?? 0) + copies;
       process.stdout.write(
-        `Total on disk: ${formatBytes(storeFileSizes(salidiumHome)?.totalBytes ?? 0)} · Freed space: ${formatBytes(reusable)}\n`,
+        `Total on disk: ${formatBytes(total)} · Freed space: ${formatBytes(reusable)}\n`,
       );
+      if (copies > 0) process.stdout.write(`Copies of source code: ${formatBytes(copies)}\n`);
       process.stdout.write(`Layout: ${layout.optimized ? 'Optimized' : 'Legacy'}\n`);
       process.stdout.write(`Page size: ${formatBytes(layout.pageSize)}\n`);
       process.stdout.write(
@@ -944,6 +1030,8 @@ export async function runForgetCommand(
   let id: string;
   /** What is left of a session that is gone already: records, or only words in the file. */
   let rest: 'records' | 'words' | undefined;
+  /** What could not be removed. */
+  let stays: string[] = [];
   try {
     const pick = findStoredSession(store, arg);
     // A running Salidium writes the file anew by itself.
@@ -971,7 +1059,7 @@ export async function runForgetCommand(
     }
     if (!running) {
       if (!rest) store.forgetSession(id);
-      sayLeftBehind(eraseTraces(store, [id]));
+      stays = eraseTraces(store, [id]);
     }
   } finally {
     store.close();
@@ -987,11 +1075,14 @@ export async function runForgetCommand(
       return 1;
     }
     if (!answer.body) {
-      process.stderr.write(`daemon refused to forget the session (${answer.status})\n`);
+      process.stderr.write(
+        `daemon refused to forget the session (${answer.status})${answer.why ? `: ${answer.why}` : ''}\n`,
+      );
       return 1;
     }
-    sayLeftBehind((answer.body as { leftBehind?: string[] }).leftBehind);
+    stays = (answer.body as { leftBehind?: string[] }).leftBehind ?? [];
   }
+  sayLeftBehind(stays);
   process.stdout.write(
     rest === 'records'
       ? `Forgot the rest of ${id}, whose deletion had been stopped.\n`
@@ -999,5 +1090,5 @@ export async function runForgetCommand(
         ? `Removed what was left of ${id} in the file.\n`
         : `Forgot ${id}. If the session is continued, Salidium does not record the new work either.\n`,
   );
-  return 0;
+  return stays.length > 0 ? 1 : 0;
 }

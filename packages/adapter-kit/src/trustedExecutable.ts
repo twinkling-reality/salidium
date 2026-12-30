@@ -1,5 +1,5 @@
-import { accessSync, constants, realpathSync, statSync } from 'node:fs';
-import { delimiter, isAbsolute, join, resolve, win32 } from 'node:path';
+import { accessSync, constants, existsSync, realpathSync, type Stats, statSync } from 'node:fs';
+import { delimiter, dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 
 export interface TrustedPathOptions {
   environment?: NodeJS.ProcessEnv;
@@ -30,6 +30,15 @@ function inside(path: string, root: string, platform: NodeJS.Platform): boolean 
   return value === boundary || value.startsWith(`${boundary}/`);
 }
 
+/** The folder and every working tree above it: a project can be opened in any of its folders. */
+function withWorkingTrees(root: string): string[] {
+  const roots = [root];
+  for (let folder = dirname(root); ; folder = dirname(folder)) {
+    if (existsSync(join(folder, '.git'))) roots.push(folder);
+    if (folder === dirname(folder)) return roots;
+  }
+}
+
 function untrustedRoots(options: TrustedPathOptions, environment: NodeJS.ProcessEnv): string[] {
   const configured = options.untrustedRoots ?? [options.cwd ?? process.cwd()];
   const homes = [environment.HOME, environment.USERPROFILE]
@@ -38,6 +47,7 @@ function untrustedRoots(options: TrustedPathOptions, environment: NodeJS.Process
   return (
     configured
       .map(realpathOrSelf)
+      .flatMap(withWorkingTrees)
       // Running a command from the home directory must not make normal ~/.local installations
       // unavailable. A concrete repository below it remains excluded.
       .filter((root) => !homes.includes(normalized(root, options.platform ?? process.platform)))
@@ -48,22 +58,38 @@ function trusted(path: string, platform: NodeJS.Platform, roots: readonly string
   const value = normalized(path, platform);
   return (
     !/(^|\/)node_modules\/\.bin($|\/)/.test(value) &&
+    // Yarn 2 and later put the programs of the project into a new folder of this name among the
+    // temporary ones, and that folder in front of the PATH.
+    !/(^|\/)xfs-[0-9a-f]{8}($|\/)/.test(value) &&
     !roots.some((root) => inside(path, root, platform))
   );
+}
+
+/**
+ * Whether somebody else on this computer can put a program into the folder. Homebrew gives its
+ * folders to the administrators of a Mac, who can do everything anyway. Many Linux systems make a
+ * group for each person, with the number of that person and nobody else in it.
+ */
+function othersCanWrite({ mode, gid }: Stats): boolean {
+  if ((mode & 0o002) !== 0) return true;
+  const own = process.platform === 'darwin' ? 80 : process.getuid?.();
+  return (mode & 0o020) !== 0 && gid !== own;
 }
 
 /**
  * PATH entries inherited from a package runner can put the current project's binaries first.
  * They are not an installation boundary: a dependency in the repository can supply a same-named
  * executable and receive daemon tokens, prompts, or provider credentials. Keep only absolute,
- * existing directories outside every `node_modules/.bin` and every untrusted root, and on a POSIX
- * host only those no other user can write to. Absolute user paths remain valid even when Salidium
- * was started from the user's home directory.
+ * existing directories outside every `node_modules/.bin`, the folder of a running Yarn and every
+ * untrusted root, and on a POSIX host only those no other user can write to. Absolute user paths
+ * remain valid even when Salidium was started from the user's home directory.
  */
 export function trustedPathEntries(options: TrustedPathOptions = {}): string[] {
   const environment = options.environment ?? process.env;
   const platform = options.platform ?? process.platform;
   const roots = untrustedRoots(options, environment);
+  // The same folder of Yarn, as Yarn itself names it.
+  if (environment.BERRY_BIN_FOLDER) roots.push(realpathOrSelf(environment.BERRY_BIN_FOLDER));
   const path = environment.PATH;
   if (!path) return [];
   const seen = new Set<string>();
@@ -80,7 +106,7 @@ export function trustedPathEntries(options: TrustedPathOptions = {}): string[] {
       // read-only attribute alone and reports 0o777 for every writable directory, while the access
       // that actually governs it lives in an ACL these bits cannot express. Applying the rule there
       // would reject the whole PATH without observing a single permission.
-      if (process.platform !== 'win32' && (metadata.mode & 0o022) !== 0) continue;
+      if (process.platform !== 'win32' && othersCanWrite(metadata)) continue;
     } catch {
       continue;
     }

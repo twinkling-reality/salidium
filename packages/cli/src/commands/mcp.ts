@@ -19,7 +19,6 @@ import {
 } from '@salidium/project-map';
 import type { SessionStatus } from '@salidium/protocol';
 import {
-  collectDirtyWorktreeCandidatesSync,
   evaluateSessionDrift,
   evaluateSessionDriftFromState,
   findSessionId,
@@ -27,6 +26,7 @@ import {
   loadCachedProjectMapSync,
   loadRepoPeerSessionsSync,
   loadRunState,
+  mapOfFolderSync,
   normalizeComparePath,
   pathsMatchOrContain,
   readHeadCommitSync,
@@ -35,12 +35,20 @@ import {
   resolveLocalSessionUnderstanding,
   SeveralSessionsError,
   safeListOptedInRepositories,
+  sessionsAbove,
   stateAndPage,
   type UnreadSessions,
   unreadSessions,
 } from './checkSession.ts';
 import { checkText } from './checkText.ts';
-import { ENGINE_MCP_TOOL_NAMES, ENGINE_MCP_TOOLS, handleEngineMcpToolCall } from './mcpEngine.ts';
+import {
+  ENGINE_MCP_TOOL_NAMES,
+  ENGINE_MCP_TOOLS,
+  handleEngineMcpToolCall,
+  NOT_FOR_THIS_AGENT,
+  type ToldAbout,
+  toldFrom,
+} from './mcpEngine.ts';
 import { answerStateless, isStateless, SERVER_INFO } from './mcpStateless.ts';
 import { salidiumHome } from './shared.ts';
 
@@ -285,7 +293,7 @@ function missingLinks(map: ProjectMap, file: FileNode, headCommit: string | unde
 
 export function computeFileImpactSync(
   home: string,
-  input: { files: readonly string[]; cwd?: string },
+  input: { files: readonly string[]; cwd?: string; leaveOut?: ReadonlySet<string> },
 ): FileImpactResult {
   const effectiveCwd = input.cwd ?? process.cwd();
   const optedInRepos = safeListOptedInRepositories(home);
@@ -311,7 +319,10 @@ export function computeFileImpactSync(
       )
     : undefined;
 
-  const { peers, unread } = loadRepoPeerSessionsSync(home, mainRoot ?? undefined, { limit: 30 });
+  const { peers, unread } = loadRepoPeerSessionsSync(home, mainRoot ?? undefined, {
+    limit: 30,
+    ...(input.leaveOut ? { leaveOut: input.leaveOut } : {}),
+  });
   const activePeers = peers.filter(isAtWork);
   const silent = unreadSessions(
     unread.filter(isAtWork),
@@ -353,18 +364,12 @@ export function computeFileImpactSync(
         }
       }
 
-      const dirty = collectDirtyWorktreeCandidatesSync(worktreeRoot, cached.map, priorityRelPaths);
-      const candidatePaths = dirty.paths;
-      notLookedAt = dirty.left;
-      const mapsService = new DaemonProjectMapService({ home });
-      overlaidMap =
-        candidatePaths.length > 0
-          ? mapsService.overlayWorkingTree(cached.map, {
-              worktreeRoot,
-              mainRoot: optedRepo.root,
-              candidatePaths,
-            })
-          : cached.map;
+      ({ map: overlaidMap, left: notLookedAt } = mapOfFolderSync(
+        new DaemonProjectMapService({ home }),
+        cached.map,
+        { worktreeRoot, mainRoot: optedRepo.root },
+        priorityRelPaths,
+      ));
     }
   }
 
@@ -593,7 +598,12 @@ export function computeFileImpactSync(
 
 export function computeRepoCoordinationSync(
   home: string,
-  input: { cwd?: string; repoRoot?: string; limit?: number } = {},
+  input: {
+    cwd?: string;
+    repoRoot?: string;
+    limit?: number;
+    leaveOut?: ReadonlySet<string>;
+  } = {},
 ): RepoCoordinationResult {
   const probe = input.repoRoot ?? input.cwd ?? process.cwd();
   const optedInRepos = safeListOptedInRepositories(home);
@@ -628,6 +638,7 @@ export function computeRepoCoordinationSync(
   const clampedLimit = Math.max(1, Math.min(100, Math.trunc(input.limit ?? 20)));
   const { peers: records, unread } = loadRepoPeerSessionsSync(home, resolvedMainRoot, {
     limit: clampedLimit,
+    ...(input.leaveOut ? { leaveOut: input.leaveOut } : {}),
     includeCleanSessions: true,
   });
 
@@ -807,12 +818,58 @@ const answered = (req: JsonRpcRequest, result: Record<string, unknown>) => ({
   result,
 });
 
+/** Whether an agent may be told of a session: by its folder, and outside a repository by its files. */
+async function mayTellOf(id: string, home: string, about: ToldAbout): Promise<boolean> {
+  const state = loadRunState(home, id);
+  if (!state) return true;
+  const folder = state.worktree?.root ?? state.repoRoot ?? state.cwd;
+  if (folder) {
+    const there = await about(folder);
+    if (!there.told || there.inRepository) return there.told;
+  }
+  for (const { path } of Object.values(state.files)) {
+    if (!isAbsolute(path) && !state.cwd) continue;
+    if (!(await about(resolve(state.cwd ?? '/', path))).told) return false;
+  }
+  return true;
+}
+
+/** What an agent asks a tool about, when it may be told of that. */
+interface Asked {
+  about: ToldAbout;
+  /** Sessions that ran above its repository, and changed another one that it may not be told of. */
+  leaveOut: ReadonlySet<string>;
+}
+
+/** Null when a folder or a file was named that is not for this agent. */
+async function whatIsAsked(
+  rawArgs: Record<string, unknown>,
+  home: string,
+  options: HandleMcpOptions,
+): Promise<Asked | null> {
+  const startedIn = resolve(options.cwd ?? process.cwd());
+  const about = toldFrom(startedIn, home);
+  const text = (value: unknown) => (typeof value === 'string' && value.trim()) || undefined;
+  const cwd = resolve(startedIn, folderOf(rawArgs, options));
+  const files = Array.isArray(rawArgs.files) ? rawArgs.files.filter((f) => text(f)) : [];
+  const repoRoot = resolve(startedIn, text(rawArgs.repoRoot) ?? cwd);
+  for (const path of [cwd, repoRoot, ...files.map((file) => resolve(cwd, file))]) {
+    if (!(await about(path)).told) return null;
+  }
+  const leaveOut = new Set<string>();
+  for (const { id } of sessionsAbove(home, repoRoot)) {
+    if (!(await mayTellOf(id, home, about).catch(() => false))) leaveOut.add(id);
+  }
+  return { about, leaveOut };
+}
+
 /** The session that a tool was asked about, or why there is none. */
-function sessionAskedFor(
+async function sessionAskedFor(
   rawArgs: Record<string, unknown>,
   home: string,
   cwd: string,
-): { id: string; since: string | undefined; none: string } | { missing: string } {
+  about: ToldAbout,
+): Promise<{ id: string; since: string | undefined; none: string } | { missing: string }> {
   const given = (value: unknown) => (typeof value === 'string' && value.trim()) || undefined;
   const sessionId = given(rawArgs.sessionId);
   const none = sessionId
@@ -822,10 +879,19 @@ function sessionAskedFor(
     // By id only, and ids alone in the answer: an agent asks about the work it is in, and the
     // names and folders of other work are not for it.
     const id = findSessionId(home, sessionId, { cwd, idOnly: true });
-    return id ? { id, since: given(rawArgs.since), none } : { missing: none };
+    return id && (await mayTellOf(id, home, about))
+      ? { id, since: given(rawArgs.since), none }
+      : { missing: none };
   } catch (error) {
     if (!(error instanceof SeveralSessionsError)) throw error;
-    const ids = error.sessions.slice(0, 5).map((session) => session.id);
+    const ids: string[] = [];
+    for (const { id } of error.sessions) {
+      if (ids.length < 5 && (await mayTellOf(id, home, about).catch(() => false))) ids.push(id);
+    }
+    const [only] = ids;
+    if (only === undefined) return { missing: none };
+    // The others are not for this agent, and that there are any is not told.
+    if (ids.length === 1) return { id: only, since: given(rawArgs.since), none };
     return {
       missing: `More than one session has such an id. Name one of these: ${ids.join(', ')}.`,
     };
@@ -835,14 +901,19 @@ function sessionAskedFor(
 const notFound = (req: JsonRpcRequest, text: string) =>
   answered(req, { isError: true, content: [{ type: 'text', text }] });
 
-async function answerCheckSession(req: JsonRpcRequest, home: string, options: HandleMcpOptions) {
+async function answerCheckSession(
+  req: JsonRpcRequest,
+  home: string,
+  options: HandleMcpOptions,
+  { about, leaveOut }: Asked,
+) {
   const rawArgs = (req.params?.arguments ?? {}) as Record<string, unknown>;
-  const asked = sessionAskedFor(rawArgs, home, folderOf(rawArgs, options));
+  const asked = await sessionAskedFor(rawArgs, home, folderOf(rawArgs, options), about);
   if ('missing' in asked) return notFound(req, asked.missing);
   const read = await stateAndPage(home, asked.id);
   if (!read) return notFound(req, asked.none);
   const { state, page } = read;
-  const understanding = resolveLocalSessionUnderstanding(home, state);
+  const understanding = resolveLocalSessionUnderstanding(home, state, leaveOut);
   const { result, failed } = evaluateSessionDrift(state, { since: asked.since, ...understanding });
   const text = checkText(page, result, {
     outcome: { drift: 'hasDrift is true', none: 'hasDrift is false' },
@@ -859,11 +930,12 @@ async function answerCheckSession(req: JsonRpcRequest, home: string, options: Ha
 const folderOf = ({ cwd }: Record<string, unknown>, options: HandleMcpOptions): string =>
   (typeof cwd === 'string' && cwd.trim()) || (options.cwd ?? process.cwd());
 
-function handleMcpRequest(
+async function handleMcpRequest(
   req: JsonRpcRequest,
-  home: string = salidiumHome,
-  options: HandleMcpOptions = {},
-): Record<string, unknown> | null {
+  home: string,
+  options: HandleMcpOptions,
+  { about, leaveOut }: Asked,
+): Promise<Record<string, unknown> | null> {
   if (req.method === 'notifications/initialized' || req.id === undefined) {
     return null;
   }
@@ -994,11 +1066,11 @@ function handleMcpRequest(
     const effectiveCwd = folderOf(rawArgs, options);
 
     if (toolName === 'salidium_get_brief') {
-      const asked = sessionAskedFor(rawArgs, home, effectiveCwd);
+      const asked = await sessionAskedFor(rawArgs, home, effectiveCwd, about);
       if ('missing' in asked) return notFound(req, asked.missing);
       const state = loadRunState(home, asked.id);
       if (!state) return notFound(req, asked.none);
-      const understanding = resolveLocalSessionUnderstanding(home, state);
+      const understanding = resolveLocalSessionUnderstanding(home, state, leaveOut);
       const driftResult = evaluateSessionDriftFromState(state, {
         since: asked.since,
         ...understanding,
@@ -1050,7 +1122,7 @@ function handleMcpRequest(
         };
       }
       const files = rawArgs.files.filter((f): f is string => typeof f === 'string' && f.length > 0);
-      const impact = computeFileImpactSync(home, { files, cwd: effectiveCwd });
+      const impact = computeFileImpactSync(home, { files, cwd: effectiveCwd, leaveOut });
       return {
         jsonrpc: '2.0',
         id: req.id,
@@ -1078,6 +1150,7 @@ function handleMcpRequest(
           : undefined;
       const coordination = computeRepoCoordinationSync(home, {
         cwd: effectiveCwd,
+        leaveOut,
         ...(repoRoot ? { repoRoot } : {}),
         ...(limit !== undefined ? { limit } : {}),
       });
@@ -1186,20 +1259,34 @@ export async function handleMcpRequestAsync(
   return answerOlder(req, home, options);
 }
 
+const SESSION_TOOL_NAMES = new Set([
+  'salidium_check_session',
+  'salidium_get_brief',
+  'salidium_file_impact',
+  'salidium_repo_coordination',
+]);
+
 async function answerOlder(
   req: JsonRpcRequest,
   home: string,
   options: HandleMcpOptions,
 ): Promise<Record<string, unknown> | null> {
+  let asked: Asked = { about: toldFrom(options.cwd ?? process.cwd(), home), leaveOut: new Set() };
   if (req.method === 'tools/call') {
     const toolName = String(req.params?.name ?? '');
-    if (toolName === 'salidium_check_session') return answerCheckSession(req, home, options);
+    if (SESSION_TOOL_NAMES.has(toolName)) {
+      const rawArgs = (req.params?.arguments ?? {}) as Record<string, unknown>;
+      const forThisAgent = await whatIsAsked(rawArgs, home, options);
+      if (!forThisAgent) return notFound(req, NOT_FOR_THIS_AGENT);
+      asked = forThisAgent;
+    }
+    if (toolName === 'salidium_check_session') return answerCheckSession(req, home, options, asked);
     if (ENGINE_MCP_TOOL_NAMES.has(toolName)) {
       const rawArgs = (req.params?.arguments ?? {}) as Record<string, unknown>;
       return handleEngineMcpToolCall(req.id, toolName, rawArgs, home, options.cwd ?? process.cwd());
     }
   }
-  return handleMcpRequest(req, home, options);
+  return handleMcpRequest(req, home, options, asked);
 }
 
 /** The request an agent no longer waits for, when `line` says so. It must then get no answer. */
@@ -1213,10 +1300,23 @@ function cancelledRequest(line: string): unknown {
   }
 }
 
+/** What `mcp install` registers for npx starts in the root folder. See `NPX_FROM_ROOT`. */
+function goBackToTheProject(): void {
+  const project = process.env.SALIDIUM_STARTED_IN;
+  delete process.env.SALIDIUM_STARTED_IN;
+  if (!project || !isAbsolute(project)) return;
+  try {
+    process.chdir(project);
+  } catch {
+    // It is gone. A tool that names a folder still works.
+  }
+}
+
 export async function runMcpCommand(
   home: string = salidiumHome,
   options: HandleMcpOptions = {},
 ): Promise<number> {
+  goBackToTheProject();
   const defaultCwd = options.cwd ?? process.cwd();
   const rl = createInterface({
     input: process.stdin,

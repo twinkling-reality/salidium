@@ -6,7 +6,9 @@
  * - Written atomically with `openSync(tmp, 'wx', 0o600)` inside `0700` parent dirs, then renamed.
  * - Opened strictly with `O_RDONLY | O_NOFOLLOW` and `fstatSync` verifying regular file and
  *   `(mode & 0o077) === 0` (rejecting symlinks and group/world-readable files).
- * - Keyed by SHA-256 of `sourceId + commit + rulesVersion + manifestSha256` (timing-safe compare).
+ * - Keyed by SHA-256 of `INDEX_VERSION + sourceId + commit + rulesVersion + manifestSha256`
+ *   (timing-safe compare). The first names the scanners, so an index that an earlier scanner made is
+ *   made again, under the same file name.
  * - Integrity-checked by SHA-256 of the full uncompressed payload (timing-safe compare).
  * - Bounded zstd decompression (`maxOutputLength` + `ZSTD_d_windowLogMax: 25`).
  * - Any corruption, truncation, hash mismatch, or schema anomaly fails closed, unlinks the
@@ -15,12 +17,14 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   closeSync,
+  existsSync,
   constants as fsConstants,
   fstatSync,
   lstatSync,
   openSync,
   readFileSync,
   renameSync,
+  rmdirSync,
   unlinkSync,
   writeSync,
 } from 'node:fs';
@@ -38,7 +42,7 @@ import {
   serializePackageDecl,
 } from '../links/extract.ts';
 import type { Endpoint, SourceLinks } from '../links/types.ts';
-import { type OpenSnapshot, RULES_VERSION } from '../repo/snapshot.ts';
+import { LINK_BLOB_CACHE_FILENAME, type OpenSnapshot, RULES_VERSION } from '../repo/snapshot.ts';
 import {
   type SerializedSymbolIndexMeta,
   type BuildOptions as SymbolBuildOptions,
@@ -47,7 +51,12 @@ import {
 import { ensurePrivateDir } from '../util/private-fs.ts';
 
 export const INDEX_CACHE_FILENAME = 'index-cache.slix';
-export const LINK_BLOB_CACHE_FILENAME = 'links-blobs.slix';
+
+/**
+ * What the stored index and the stored links hold: a date and a number. Raise it when a scanner would
+ * read the same file differently; `indexVersion.test.ts` fails when one of their files changed.
+ */
+export const INDEX_VERSION = '2026-12-30.1';
 
 const SLIX_MAGIC = Buffer.from('SLIX', 'ascii');
 const SLLK_MAGIC = Buffer.from('SLLK', 'ascii');
@@ -69,7 +78,8 @@ interface SerializedSourceLinks {
 }
 
 interface SlixJsonEnvelope {
-  readonly schema: 3;
+  /** 4 keeps the names a file exports on. Schema 3 lost them, and the index then failed when used. */
+  readonly schema: 4;
   readonly symbolMeta: SerializedSymbolIndexMeta;
   readonly sourceLinks: SerializedSourceLinks;
 }
@@ -174,12 +184,12 @@ function computeIndexKeyDigest(
   manifestSha256: string,
 ): Buffer {
   return createHash('sha256')
-    .update(`slix-v1\0${sourceId}\0${commit}\0${rulesVersion}\0${manifestSha256}`)
+    .update(`slix\0${INDEX_VERSION}\0${sourceId}\0${commit}\0${rulesVersion}\0${manifestSha256}`)
     .digest();
 }
 
 function computeLinkBlobKeyDigest(rulesVersion: string): Buffer {
-  return createHash('sha256').update(`sllk-v1\0${rulesVersion}`).digest();
+  return createHash('sha256').update(`sllk\0${INDEX_VERSION}\0${rulesVersion}`).digest();
 }
 
 function writeAtomicPrivateFile(targetPath: string, payload: Buffer): boolean {
@@ -235,6 +245,16 @@ function unlinkNonSymlink(filePath: string): void {
     }
   } catch {
     // ignore
+  }
+}
+
+/** What was written while its folder was deleted, and the folder that was made again for it. */
+function removeWithEmptyFolder(filePath: string): void {
+  unlinkNonSymlink(filePath);
+  try {
+    rmdirSync(dirname(filePath));
+  } catch {
+    // It is gone, or holds something else.
   }
 }
 
@@ -437,7 +457,7 @@ export function saveIndexCache(
   );
 
   const envelope: SlixJsonEnvelope = {
-    schema: 3,
+    schema: 4,
     symbolMeta: symPayload.meta,
     sourceLinks: serializeSourceLinks(input.sourceLinks),
   };
@@ -610,7 +630,8 @@ export function loadIndexCache(
   }
   pos += jsonLen + jsonPad;
 
-  if (!envelope || envelope.schema !== 3) return failCorrupt();
+  const symbolMeta = envelope?.schema === 4 ? envelope.symbolMeta : null;
+  if (!symbolMeta) return failCorrupt();
 
   const namesCount = raw.readUInt32LE(pos);
   pos += 4;
@@ -667,7 +688,7 @@ export function loadIndexCache(
   const refsData = viewInt32(pos, refsCount);
 
   const symbols = SymbolIndex.fromCachePayload({
-    meta: envelope.symbolMeta,
+    meta: symbolMeta,
     names,
     declStrings,
     declsData,
@@ -697,14 +718,16 @@ export function loadIndexCache(
 
 /**
  * Persists a bounded blob-SHA `LinkFileCache` (`SLLK` v1, `0600` in `0700`) so cross-commit PR
- * diffs and cold CLI runs reuse extracted file links for unchanged blob SHAs.
+ * diffs and cold CLI runs reuse extracted file links for unchanged blob SHAs. Only the entries for the
+ * files of `snapshot` are written: the cache also holds those of other repositories.
  */
 export function saveLinkBlobCache(
   cachePath: string,
   rulesVersion: string,
+  snapshot: Pick<OpenSnapshot, 'manifest'>,
   cache: LinkFileCache = getSharedLinkFileCache(),
 ): boolean {
-  const exported = cache.exportEntries();
+  const exported = cache.exportEntries(snapshot);
   if (
     exported.manifests.length === 0 &&
     exported.deploys.length === 0 &&
@@ -791,8 +814,13 @@ export function loadOrBuildIndexCache(
     fileCache: linkCache,
   });
 
+  // Another program may have deleted the copy meanwhile, and then nothing of the repository may be stored.
+  const copy = options.snapshot.dir ? join(options.snapshot.dir, 'manifest.json') : null;
+  const copyIsThere = () => copy === null || existsSync(copy);
+  const { linkBlobCachePath } = options;
   let saved = false;
-  if (cachePath) {
+  // Kept, it would stand for the whole repository from then on. The next try may have the time.
+  if (cachePath && !symbols.stats.outOfTime && copyIsThere()) {
     saved = saveIndexCache(cachePath, {
       sourceId: options.sourceId,
       snapshot: options.snapshot,
@@ -800,8 +828,12 @@ export function loadOrBuildIndexCache(
       sourceLinks,
     });
   }
-  if (options.linkBlobCachePath) {
-    saveLinkBlobCache(options.linkBlobCachePath, rulesVersion, linkCache);
+  if (linkBlobCachePath && copyIsThere()) {
+    saveLinkBlobCache(linkBlobCachePath, rulesVersion, options.snapshot, linkCache);
+  }
+  if (!copyIsThere()) {
+    saved = false;
+    for (const path of [cachePath, linkBlobCachePath]) if (path) removeWithEmptyFolder(path);
   }
 
   return {

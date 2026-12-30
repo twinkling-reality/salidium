@@ -29,7 +29,7 @@ import {
   type ScipIndex,
 } from '@salidium/engine';
 import { afterEach, describe, expect, it } from 'vitest';
-import { runReviewCommand, runScipCommand, runTestsCommand } from './engineCli.ts';
+import { runGraphCommand, runReviewCommand, runScipCommand, runTestsCommand } from './engineCli.ts';
 import { installGitHooks, runHookCommand } from './hookInstall.ts';
 import { handleEngineMcpToolCall } from './mcpEngine.ts';
 import { installMcpClientConfigs, runMcpInstallCommand } from './mcpInstall.ts';
@@ -193,20 +193,47 @@ describe('Wave 6 CLI: scip import/inspect & --precise auto-detection', () => {
     expect(existsSync(join(repoDir, '.salidium/index.scip'))).toBe(true);
 
     // Run `salidium review --precise --json` on the pure-Rust repo: auto-detects `.salidium/index.scip`!
-    writeFileSync(join(repoDir, 'src/core.rs'), 'pub fn compute() -> i32 {\n    43\n}\n');
-    const reviewIo = makeIo();
-    const reviewCode = await runReviewCommand(['review', repoDir, '--precise', '--json'], {
-      home: homeDir,
-      cwd: repoDir,
-      io: reviewIo.io,
-    });
-    expect(reviewCode).toBe(0);
-    const revJson = JSON.parse(reviewIo.stdout) as {
-      precise?: { scipLoaded?: boolean; scipSource?: string; buildComplete?: boolean };
+    const review = async () => {
+      const reviewIo = makeIo();
+      const reviewCode = await runReviewCommand(['review', repoDir, '--precise', '--json'], {
+        home: homeDir,
+        cwd: repoDir,
+        io: reviewIo.io,
+      });
+      expect(reviewCode).toBe(0);
+      return (JSON.parse(reviewIo.stdout) as { precise: Record<string, unknown> }).precise;
     };
-    expect(revJson.precise?.scipLoaded).toBe(true);
-    expect(revJson.precise?.scipSource).toBe('in-repo');
-    expect(revJson.precise?.buildComplete).toBe(true);
+    expect(await review()).toMatchObject({
+      scipLoaded: true,
+      scipSource: 'in-repo',
+      buildComplete: true,
+      notes: [],
+    });
+
+    // The index knows nothing of an edit that was made after it, so it is not complete any more.
+    writeFileSync(join(repoDir, 'src/core.rs'), 'pub fn compute() -> i32 {\n    43\n}\n');
+    expect(await review()).toMatchObject({
+      scipLoaded: true,
+      scipDocuments: 1,
+      buildComplete: false,
+      notes: [expect.stringMatching(/^The SCIP index is old for 1 file \(src\/core\.rs\)\./)],
+    });
+
+    // Names answer for the files that the index does not speak for, on either side of a call.
+    const impact = async () => {
+      const io = makeIo();
+      const argv = ['graph', 'impact', repoDir, '--symbol=compute', '--precise', '--json'];
+      expect(await runGraphCommand(argv, { home: homeDir, cwd: repoDir, io: io.io })).toBe(0);
+      return (JSON.parse(io.stdout) as { impact: Record<string, unknown> }).impact;
+    };
+    const byName = { affectedFiles: ['src/main.rs'], soundness: { complete: false } };
+    expect(await impact()).toMatchObject(byName);
+    writeFileSync(join(repoDir, 'src/core.rs'), 'pub fn compute() -> i32 {\n    42\n}\n');
+    writeFileSync(
+      join(repoDir, 'src/main.rs'),
+      'mod core;\nfn main() {\n    let _ = core::compute() + 1;\n}\n',
+    );
+    expect(await impact()).toMatchObject(byName);
   });
 });
 

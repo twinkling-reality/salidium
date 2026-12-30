@@ -26,7 +26,9 @@ import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import type { OpenSnapshot } from '../repo/snapshot.ts';
+import { keepWorkerHeapLimits } from '../worker-heap.ts';
 import { PRECISE_CHECKPOINT_FILE } from './checkpoint.ts';
+import { sourceGaps } from './coverage.ts';
 import type { IncrementalBuildStats } from './extract-incremental.ts';
 import type { PartialPreciseMeta } from './extract-parallel.ts';
 import { ANALYZER, PRECISE_SCHEMA } from './extract-types.ts';
@@ -41,6 +43,7 @@ import { resolveSiblingModulePath } from './module-path.ts';
 import { decodePackedBinary, type Packed, packFacts, validFacts } from './pack.ts';
 import {
   buildPrecise,
+  COMPILER_IN_THIS_VERSION,
   DEFAULT_PRECISE_LIMITS,
   type PreciseFailure,
   type PreciseLimits,
@@ -128,6 +131,7 @@ export function loadPacked(
   }
   return new Promise((resolve) => {
     let done = false;
+    keepWorkerHeapLimits();
     const worker = new Worker(pathToFileURL(WORKER_PATH), {
       ...(WORKER_PATH.endsWith('.ts') ? { execArgv: ['--conditions=development'] } : {}),
       workerData: {
@@ -157,11 +161,19 @@ export function loadPacked(
   });
 }
 
+const absent = (ms: number): LoadedPrecise => ({
+  index: null,
+  failure: 'not-in-this-version',
+  reused: false,
+  ms,
+});
+
 export async function loadOrBuildPrecise(
   snapshot: OpenSnapshot,
   limits: Partial<PreciseLimits> = {},
   options: LoadOrBuildOptions = {},
 ): Promise<LoadedPrecise> {
+  const gaps = sourceGaps(snapshot);
   const started = performance.now();
   const ms = () => Math.round(performance.now() - started);
   const maxBytes = limits.maxFactsBytes ?? DEFAULT_PRECISE_LIMITS.maxFactsBytes;
@@ -174,7 +186,8 @@ export async function loadOrBuildPrecise(
   const cached = join(snapshot.dir, PRECISE_CACHE);
   if (existsSync(cached)) {
     const r = await loadPacked(cached, snapshot, load);
-    if (r.ok) return { index: new PreciseIndex(r.packed), failure: null, reused: true, ms: ms() };
+    if (r.ok)
+      return { index: new PreciseIndex(r.packed, { gaps }), failure: null, reused: true, ms: ms() };
     rmSync(cached, { force: true });
   }
   // The child writes the facts straight to a new file here; it is renamed into place once checked.
@@ -208,7 +221,7 @@ export async function loadOrBuildPrecise(
         if (fast.status === 'hit') {
           pool!.recordFastCheckpointHit(fast.loadMs);
           return {
-            index: new PreciseIndex(fast.packed),
+            index: new PreciseIndex(fast.packed, { gaps }),
             failure: null,
             reused: true,
             ms: ms(),
@@ -236,6 +249,7 @@ export async function loadOrBuildPrecise(
         }
       }
 
+      if (!COMPILER_IN_THIS_VERSION) return absent(ms());
       const incBuilt = await pool!.build(
         options.repoKey,
         { commit: snapshot.commit, dir: snapshot.dir },
@@ -262,7 +276,7 @@ export async function loadOrBuildPrecise(
                 // Enforce hard soundness invariant before surfacing any partial index:
                 // partial facts must NEVER be written to precise.json and must ALWAYS keep buildComplete=false.
                 if (!partialFacts.stats.partial || partialFacts.stats.leftOut <= 0) return;
-                const partialIndex = new PreciseIndex(packFacts(partialFacts));
+                const partialIndex = new PreciseIndex(packFacts(partialFacts), { gaps });
                 if (partialIndex.buildComplete) return;
                 options.onPartialIndex?.(partialIndex, meta);
               },
@@ -287,7 +301,7 @@ export async function loadOrBuildPrecise(
       saveSlcpFastIndex(checkpointPath, snapshot, r.packed, limits);
     }
     return {
-      index: new PreciseIndex(r.packed),
+      index: new PreciseIndex(r.packed, { gaps }),
       failure: null,
       reused: false,
       ms: ms(),
@@ -345,6 +359,7 @@ export async function buildWorkingTreePrecise(
   mkdirSync(isoDir, { mode: 0o700, recursive: true });
   const temp = join(isoDir, 'facts.slpf');
   try {
+    if (!COMPILER_IN_THIS_VERSION) return absent(ms());
     const pool = options.pool ?? getSharedPrecisePool();
     const repoKey = options.repoKey ?? dirname(snapshot.dir);
     const checkpointPath =
@@ -412,7 +427,10 @@ export async function buildWorkingTreePrecise(
       };
     }
     return {
-      index: new PreciseIndex(packed, { workingTreeRevision: options.workingTreeRevision ?? 0 }),
+      index: new PreciseIndex(packed, {
+        workingTreeRevision: options.workingTreeRevision ?? 0,
+        gaps: sourceGaps(overlaid),
+      }).withEditsNotRead(sanitized.rejectedPaths.map((path) => ({ path, reason: 'not read' }))),
       failure: null,
       reused: false,
       ms: ms(),
