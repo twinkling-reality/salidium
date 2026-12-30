@@ -23,6 +23,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import {
   chmodSync,
   closeSync,
+  existsSync,
   constants as fsConstants,
   fstatSync,
   fsyncSync,
@@ -37,7 +38,13 @@ import {
 } from 'node:fs';
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { excludeReason, overlaySensitiveEntry, safeRelPath } from '@salidium/views';
+import {
+  excludeReason,
+  isDataFile,
+  overlaySensitiveEntry,
+  redactFile,
+  safeRelPath,
+} from '@salidium/views';
 import type { OpenSnapshot } from '../repo/snapshot.ts';
 import type {
   PreciseCall,
@@ -55,6 +62,14 @@ const SCIP_PRECISE_SCHEMA = 3;
 export const SCIP_IN_REPO_REL_PATH = '.salidium/index.scip';
 export const SCIP_CACHE_FILE = 'index.scip';
 export const SCIP_META_FILE = 'index.scip.meta.json';
+/**
+ * Beside the meta file and not in it: 0.10.0 leaves a meta file aside that is longer than 32 KB, and
+ * with it the prefix of the paths.
+ */
+export const SCIP_FILES_FILE = 'index.scip.files.json';
+const MAX_FILES_RECORD_BYTES = 64 * 1024 * 1024;
+/** No snapshot holds a larger file. */
+const MAX_HASHED_FILE_BYTES = 1_000_000;
 export const SCIP_ANALYZER_PREFIX = 'scip-protobuf@1';
 
 export const SCIP_SYMBOL_ROLE = {
@@ -211,6 +226,11 @@ export interface ScipToFactsOptions {
   readonly pathPrefix?: string;
   /** Optional custom source file extensions to count toward coverage completeness. */
   readonly sourceExtensions?: ReadonlySet<string>;
+  /**
+   * What each file held when the index was made, by path. A document whose file holds something else
+   * by now, or that is not listed, is left out and counts as not covered.
+   */
+  readonly madeFrom?: ReadonlyMap<string, string>;
 }
 
 export interface ScipConversionSummary {
@@ -222,6 +242,10 @@ export interface ScipConversionSummary {
   readonly unmatchedDocuments: number;
   readonly repoSourceFiles: number;
   readonly uncoveredSourceFiles: number;
+  /** Files of the index that hold something else now, or of which nobody knows what they held. */
+  readonly oldFiles: readonly string[];
+  /** Files in a language of the index that it has nothing about. */
+  readonly missingFiles: readonly string[];
   readonly declCount: number;
   readonly resolvedCalls: number;
   readonly externalCalls: number;
@@ -249,6 +273,11 @@ export interface ScipImportOptions {
   /** Optional subdirectory prefix inside the repo (e.g. `app/src-tauri`). */
   readonly pathPrefix?: string;
   readonly limits?: ScipDecodeLimits;
+  /**
+   * When the indexer was started. A file written after that may not be what the indexer read, so it
+   * is not taken as covered. Without it, the time the index file was written is used.
+   */
+  readonly startedAt?: number;
 }
 
 export type ScipImportOutcome =
@@ -265,6 +294,8 @@ export type ScipImportOutcome =
       readonly storedInCache: boolean;
       readonly storedInRepo: boolean;
       readonly pathPrefix: string | null;
+      /** Files that the index speaks of and that are not there, and the first of them. */
+      readonly notInRepo: { readonly count: number; readonly first: readonly string[] };
     }
   | { readonly ok: false; readonly reason: string; readonly detail: string };
 
@@ -346,9 +377,13 @@ export function repoScipPath(snapshotsRoot: string, repoId: string): string {
   return target;
 }
 
-function repoScipMetaPath(snapshotsRoot: string, repoId: string): string {
+function repoScipMetaPath(
+  snapshotsRoot: string,
+  repoId: string,
+  file: string = SCIP_META_FILE,
+): string {
   const root = resolve(snapshotsRoot);
-  const target = resolve(root, repoId, SCIP_META_FILE);
+  const target = resolve(root, repoId, file);
   const rel = relative(root, target);
   if (rel.startsWith('..') || isAbsolute(rel)) {
     throw new Error('SCIP metadata destination escaped snapshots root.');
@@ -1228,6 +1263,12 @@ export function importScipFileToRepo(options: ScipImportOptions): ScipImportOutc
     'utf8',
   );
   atomicWritePrivateBytes(metaPath, metaPayload, 0o600);
+  const madeFrom = whatTheIndexRead(options, decoded.index, cleanPrefix ?? undefined);
+  atomicWritePrivateBytes(
+    repoScipMetaPath(options.snapshotsRoot, options.repoId, SCIP_FILES_FILE),
+    Buffer.from(JSON.stringify({ schema: 1, sha256Hex, files: madeFrom }), 'utf8'),
+    0o600,
+  );
 
   let storedInRepo = false;
   if (options.inRepo === true) {
@@ -1283,7 +1324,109 @@ export function importScipFileToRepo(options: ScipImportOptions): ScipImportOutc
     storedInCache: true,
     storedInRepo,
     pathPrefix: cleanPrefix,
+    notInRepo: notInRepo(options.repoRoot, decoded.index, cleanPrefix ?? undefined),
   };
+}
+
+function notInRepo(
+  repoRoot: string,
+  index: ScipIndex,
+  pathPrefix: string | undefined,
+): { count: number; first: string[] } {
+  const first: string[] = [];
+  let count = 0;
+  for (const doc of index.documents) {
+    const path = normalizeScipRelativePath(doc.relativePath, pathPrefix);
+    if (path && existsSync(resolve(repoRoot, path))) continue;
+    count++;
+    if (path && first.length < 3) first.push(path);
+  }
+  return { count, first };
+}
+
+/** TypeScript and JavaScript count as one language: one indexer reads both. */
+function languageOf(path: string): string {
+  const ext = extname(path).toLowerCase();
+  return /^\.[cm]?[jt]sx?$/.test(ext) ? 'js' : ext;
+}
+
+/**
+ * One hash for the same text, whether a commit holds it or the folder: a snapshot keeps the line
+ * breaks and the byte order mark of a committed file and drops both in an edited one.
+ */
+function textHash(cleanText: string): string {
+  const text = cleanText.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+/**
+ * What the files of an index hold at the moment it is stored. A SCIP index names its files by path
+ * only, so this is what tells later whether it still speaks of the same text.
+ */
+function whatTheIndexRead(
+  options: ScipImportOptions,
+  index: ScipIndex,
+  pathPrefix: string | undefined,
+): Record<string, string> {
+  const root = resolve(options.repoRoot);
+  const files: Record<string, string> = Object.create(null) as Record<string, string>;
+  let indexWritten = 0;
+  try {
+    indexWritten = lstatSync(options.scipPath).mtimeMs;
+  } catch {
+    // Read a moment ago, and gone since. Then no file can be older.
+  }
+  for (const doc of index.documents) {
+    const path = normalizeScipRelativePath(doc.relativePath, pathPrefix);
+    if (!path || files[path] !== undefined) continue;
+    if (excludeReason(path) !== null || overlaySensitiveEntry(path)) continue;
+    let fd = -1;
+    try {
+      fd = openSync(resolve(root, path), fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+      const st = fstatSync(fd);
+      const changedSince =
+        options.startedAt !== undefined
+          ? Math.max(st.mtimeMs, st.ctimeMs) >= options.startedAt
+          : st.mtimeMs > indexWritten;
+      if (!st.isFile() || st.size > MAX_HASHED_FILE_BYTES || changedSince) continue;
+      const text = utf8Decoder.decode(readFileSync(fd));
+      // Cleaned like the text of a snapshot, since that is what it is compared with.
+      files[path] = textHash(redactFile(text, { data: isDataFile(path) }).text);
+    } catch {
+      // Not there, a link, or not text: it stays unlisted.
+    } finally {
+      if (fd >= 0) closeSync(fd);
+    }
+  }
+  return files;
+}
+
+/** What the files held when this index was stored, or null when that is not known. */
+export function readScipMadeFrom(
+  snapshotsRoot: string | undefined,
+  repoId: string | undefined,
+  indexSha256: string,
+): ReadonlyMap<string, string> | null {
+  if (!snapshotsRoot || !repoId || !REPO_ID_RE.test(repoId)) return null;
+  try {
+    const path = repoScipMetaPath(snapshotsRoot, repoId, SCIP_FILES_FILE);
+    const st = lstatSync(path);
+    if (!st.isFile() || st.isSymbolicLink() || st.size > MAX_FILES_RECORD_BYTES) return null;
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as {
+      schema?: unknown;
+      sha256Hex?: unknown;
+      files?: unknown;
+    };
+    if (parsed.schema !== 1 || parsed.sha256Hex !== indexSha256) return null;
+    if (!parsed.files || typeof parsed.files !== 'object') return null;
+    return new Map(
+      Object.entries(parsed.files).filter(
+        (entry): entry is [string, string] => typeof entry[1] === 'string',
+      ),
+    );
+  } catch {
+    return null;
+  }
 }
 
 /** Auto-detects `.salidium/index.scip` inside `repoRoot` or cached `<snapshotsRoot>/<repoId>/index.scip`. */
@@ -1583,6 +1726,8 @@ export function scipToPreciseFacts(
     }
   }
 
+  const oldFiles: string[] = [];
+  const seenOld = new Set<string>();
   const matchedDocs: Array<{ path: string; doc: ScipDocument; lines: string[]; maxLines: number }> =
     [];
   const coveredPaths = new Set<string>();
@@ -1602,8 +1747,13 @@ export function scipToPreciseFacts(
       continue;
     }
     if (coveredPaths.has(resolvedPath)) continue;
-    coveredPaths.add(resolvedPath);
     const read = snapshot.read(resolvedPath);
+    if (options.madeFrom && (!read || options.madeFrom.get(resolvedPath) !== textHash(read.text))) {
+      if (!seenOld.has(resolvedPath)) oldFiles.push(resolvedPath);
+      seenOld.add(resolvedPath);
+      continue;
+    }
+    coveredPaths.add(resolvedPath);
     const lines = read ? read.text.split('\n') : [];
     matchedDocs.push({ path: resolvedPath, doc, lines, maxLines: mf.lines });
   }
@@ -1880,8 +2030,12 @@ export function scipToPreciseFacts(
 
   // Soundness coverage accounting: count every repo source file NOT covered by this SCIP index.
   let uncoveredSourceFiles = 0;
+  const missingFiles: string[] = [];
+  const indexed = new Set([...coveredPaths, ...seenOld].map(languageOf));
   for (const srcPath of repoSourceFiles) {
-    if (!coveredPaths.has(srcPath)) uncoveredSourceFiles++;
+    if (coveredPaths.has(srcPath)) continue;
+    uncoveredSourceFiles++;
+    if (!seenOld.has(srcPath) && indexed.has(languageOf(srcPath))) missingFiles.push(srcPath);
   }
 
   const files = matchedDocs
@@ -1947,6 +2101,8 @@ export function scipToPreciseFacts(
       unmatchedDocuments,
       repoSourceFiles: repoSourceFiles.size,
       uncoveredSourceFiles,
+      oldFiles,
+      missingFiles,
       declCount: decls.length,
       resolvedCalls: callCounts.resolved,
       externalCalls: callCounts.external,

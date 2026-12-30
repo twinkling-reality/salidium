@@ -173,27 +173,29 @@ describe('a misspelled option of an installer', () => {
       expect(unknownInstallerOption(line.split(' ')), line).toBe(option);
   });
 
-  it('rejects extra positional arguments and unsupported json or quiet flags', () => {
-    for (const args of [
-      ['config', 'set', 'providers.enabled', 'claude-code', 'codex'],
-      ['install-hooks', 'claude-code', 'codex'],
-      ['uninstall-hooks', 'claude-code', 'codex'],
-      ['explanations', 'off', 'extra'],
-      ['service', 'uninstall', 'extra'],
-      ['retention', '30', 'extra'],
-      ['install-hooks', 'codex', '--json'],
-      ['install-hooks', 'codex', '--quiet'],
-      ['uninstall-hooks', 'codex', '--json'],
-      ['uninstall-hooks', 'codex', '--quiet'],
-      ['explanations', '--json'],
-      ['retention', '--json'],
-      ['uninstall', '--json'],
-      ['status', '--interval', '0.1'],
-      ['doctor', '--bundle', '--output='],
-    ]) {
-      const result = salidium(args);
-      expect(result.status, args.join(' ')).toBe(2);
-    }
+  // Each has a program to start, so each has its own time.
+  for (const args of [
+    ['config', 'set', 'providers.enabled', 'claude-code', 'codex'],
+    ['install-hooks', 'claude-code', 'codex'],
+    ['uninstall-hooks', 'claude-code', 'codex'],
+    ['explanations', 'off', 'extra'],
+    ['service', 'uninstall', 'extra'],
+    ['retention', '30', 'extra'],
+    ['install-hooks', 'codex', '--json'],
+    ['install-hooks', 'codex', '--quiet'],
+    ['uninstall-hooks', 'codex', '--json'],
+    ['uninstall-hooks', 'codex', '--quiet'],
+    ['explanations', '--json'],
+    ['retention', '--json'],
+    ['uninstall', '--json'],
+    ['status', '--interval', '0.1'],
+    ['doctor', '--bundle', '--output='],
+  ])
+    it(`rejects an extra argument or a flag it does not have: ${args.join(' ')}`, () => {
+      expect(salidium(args).status).toBe(2);
+    });
+
+  it('names the command that took over from an old name', () => {
     for (const cmd of ['check', 'verify-turn']) {
       const help = requestedHelp([cmd, '--help'], everything) ?? '';
       expect(help).toContain('check-session');

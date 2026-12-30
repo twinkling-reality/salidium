@@ -48,7 +48,32 @@ const older = spawnSync(
 assert.equal(older.status, 1);
 assert.equal(older.stdout, '');
 assert.equal(older.stderr, 'Salidium needs Node 24 or newer. This is Node 20.11.0.\n');
+// Node 24.0 to 24.14 warns about node:sqlite with every command. Another warning still has to show.
+const warned = spawnSync(
+  process.execPath,
+  [
+    '--import',
+    `data:text/javascript,setTimeout(()=>{for(const [text,name] of [['SQLite is an experimental feature and might change at any time','ExperimentalWarning'],['Something else','ExperimentalWarning']])process.emitWarning(text,name)})`,
+    resolve(root, 'bundle/salidium.mjs'),
+    'help',
+  ],
+  { encoding: 'utf8' },
+);
+assert.equal(warned.status, 0);
+assert.match(warned.stderr, /Something else/);
+assert.doesNotMatch(warned.stderr, /SQLite is an experimental feature/);
 assert.ok(readFileSync(resolve(root, 'bundle/ui/index.html'), 'utf8').includes('<!doctype html>'));
+
+// npm reads a relative link from packages/cli, where neither the documentation nor the licence is.
+const readme = readFileSync(resolve(root, 'README.md'), 'utf8');
+const relative = [
+  ...readme.matchAll(/\]\((?!https:|#)([^)]+)\)|(?:src|srcset|href)="(?!https:|#)([^"]+)"/g),
+];
+assert.deepEqual(
+  relative.map((link) => link[1] ?? link[2]),
+  [],
+  'the README of the package holds a link that leads nowhere on npm',
+);
 
 const notices = readFileSync(resolve(root, 'THIRD_PARTY_NOTICES'), 'utf8');
 /*

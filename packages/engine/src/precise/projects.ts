@@ -1125,7 +1125,7 @@ function isChildInHtmlMode(top: HtmlNsEntry | undefined, childTag: string): bool
 }
 
 /** Linear HTML5 start-tag and script/handler region extractor. */
-function extractHtmlRegions(
+export function extractHtmlRegions(
   text: string,
   depth = 0,
   skipNoscript = true,

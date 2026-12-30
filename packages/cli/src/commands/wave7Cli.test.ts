@@ -15,7 +15,7 @@
  *      shell metacharacters (`;`, `$(...)`), symlinked test files, and non-test paths all rejected.
  *    - MCP `verify_change`: strictly read-only, returns review + dataflow + affected tests, path-scrubbed.
  * 3. Claude Code & Codex `PreToolUse` / `PostToolUse` guardrail hook installation & symlink refusal.
- * 4. CLI `--help` 7-family RepoDiagnostics copy + `verify` & `scip build` documentation.
+ * 4. CLI `--help` copy of `diagnostics` + `verify` & `scip build` documentation.
  */
 import { execFileSync } from 'node:child_process';
 import {
@@ -327,6 +327,9 @@ describe('Wave 7 CLI, SCIP Build, Verify & Guardrail Security', () => {
       expect(goodResolved.args).toEqual(['--test', '--', 'tests/math.test.mjs']);
     }
 
+    // A link is an edit that nobody looked at, so with it the run would end as incomplete.
+    rmSync(join(repoDir, 'tests/symlink.test.mjs'));
+
     // 2. Dirty edit to src/math.mjs -> `salidium verify --run-tests --json` runs ONLY proved test via `node --test`
     writeFileSync(join(repoDir, 'src/math.mjs'), 'export function double(n) { return n + n; }\n');
     const prevSession = process.env.SALIDIUM_SESSION_ID;
@@ -427,7 +430,7 @@ describe('Wave 7 CLI, SCIP Build, Verify & Guardrail Security', () => {
     );
   });
 
-  it('installs opt-in Claude Code and Codex PreToolUse/PostToolUse guardrails safely and fixes 7-family CLI help copy', async () => {
+  it('installs opt-in Claude Code and Codex PreToolUse guardrails safely and prints the CLI help', async () => {
     const { root, repoDir, homeDir } = initGitRepo({
       'package.json': JSON.stringify({ name: 'guardrails-test', type: 'module' }),
       'src/index.ts': 'export const ok = true;\n',
@@ -452,7 +455,8 @@ describe('Wave 7 CLI, SCIP Build, Verify & Guardrail Security', () => {
     expect(lstatSync(claudeSettingsPath).mode & 0o777).toBe(0o600);
     const claudeJson = readFileSync(claudeSettingsPath, 'utf8');
     expect(claudeJson).toContain('PreToolUse');
-    expect(claudeJson).toContain('PostToolUse');
+    // The one after an edit said nothing to anybody, so it is not added any more.
+    expect(claudeJson).not.toContain('PostToolUse');
 
     // Idempotent second run
     const secondReport = installAgentGuardrailHooks({
@@ -490,13 +494,14 @@ describe('Wave 7 CLI, SCIP Build, Verify & Guardrail Security', () => {
     );
     expect(hookCode).toBe(0);
 
-    // CLI --help reflects 7-family RepoDiagnostics, verify, and scip build with zero em/en dashes
+    // CLI --help names diagnostics, verify, and scip build with zero em/en dashes
     const helpOut = execFileSync(
       process.execPath,
       ['--conditions=development', CLI_MAIN_PATH, '--help'],
       { encoding: 'utf8', env: { ...process.env, SALIDIUM_HOME: homeDir } },
     );
-    expect(helpOut).toContain('7-family');
+    // It said "Verified 7-family", and this search verifies nothing.
+    expect(helpOut).toContain('A search by name, not a proof');
     expect(helpOut).toContain('salidium verify');
     expect(helpOut).toContain('salidium scip <build|import|inspect>');
     expect(/[\u2014\u2013]/.test(helpOut)).toBe(false);

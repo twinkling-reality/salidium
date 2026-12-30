@@ -27,7 +27,8 @@ import { displayName, excludeReason, isSensitivePath, redact, scrubText } from '
 import { checkRepoRoot, gitSync } from '../repo/git.ts';
 import { folderId, realHomeOf } from '../repo/registry.ts';
 
-export type OriginKind = 'local' | 'private-remote' | 'public-oss';
+/** `public-host` is an address where public code is often kept. It does not say that this code is public. */
+export type OriginKind = 'local' | 'private-remote' | 'public-host';
 
 export interface WarmArtifacts {
   snapshot: boolean;
@@ -607,7 +608,7 @@ function classifyOriginKind(remoteUrl: string | null): OriginKind {
   }
   if (!host) return 'local';
   if (PUBLIC_OSS_HOSTS.has(host) && trimmed.startsWith('https://') && !trimmed.includes('@')) {
-    return 'public-oss';
+    return 'public-host';
   }
   return 'private-remote';
 }

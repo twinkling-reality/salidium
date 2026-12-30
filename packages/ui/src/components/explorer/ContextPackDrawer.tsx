@@ -17,6 +17,8 @@ export interface ContextPackDrawerProps {
   onClose: () => void;
   onCopy: () => void;
   copied: boolean;
+  /** What an edit did to the code on show. */
+  changed?: string | null;
   onSelectLoc?: (loc: Loc) => void;
 }
 
@@ -29,6 +31,7 @@ export function ContextPackDrawer({
   onClose,
   onCopy,
   copied,
+  changed = null,
   onSelectLoc,
 }: ContextPackDrawerProps) {
   return (
@@ -79,6 +82,12 @@ export function ContextPackDrawer({
         </div>
       </div>
 
+      {changed && (
+        <p className="ex-pack-changed ex-quiet" role="status">
+          {changed}
+        </p>
+      )}
+
       {pack && pack.locs.length > 0 && (
         <div className="ex-pack-locs">
           {pack.locs.slice(0, 6).map((loc) => {
@@ -108,7 +117,7 @@ export function ContextPackDrawer({
         >
           {pack.text}
         </pre>
-      ) : (
+      ) : changed ? null : (
         <div className="ex-pack-empty ex-quiet">
           No unread lines remain within the current token budget.
         </div>

@@ -1,5 +1,107 @@
 # Changelog
 
+## 0.10.2 - 2026-12-30
+
+A security release. It also repairs checks that passed without having looked, and answers about code
+that were wrong or left something out without saying so.
+
+**To update,** run `npx salidium@latest` once, or `npx salidium@latest service install` if Salidium
+starts when you log in to your Mac. Your sessions, settings and connected agents stay. Then:
+
+- Run `salidium hook install` and `salidium mcp install` again if you use them. Git hooks and entries of
+  an older version keep working, with the faults named below.
+- Set locks again: `catalog add --nda-lock` was never stored. `salidium catalog roots` shows what holds.
+- If commits are blocked by rules that `invariants init` wrote, run `salidium invariants init --force`.
+- In CI, treat the new exit code 3 ("not everything was checked") like a failure.
+- The first command in each repository takes longer once. Make exported checkpoints and SCIP indexes again.
+
+### Security
+
+- **Programs from a repository.** A repository can name programs in its own git settings. 0.10.0 and
+  0.10.1 could start such a program while they read a folder that came with its own `.git`, for example
+  from an archive. A repository that you cloned does not bring such settings along. Salidium now starts
+  none of them. It also starts no `git`, indexer or other tool that a project put in front of the PATH.
+- `npx salidium` itself still takes a package named `salidium` from the project you are in. In a project
+  that you do not trust, use a global installation: `npm install -g salidium`.
+- **Clients stay apart.** `catalog add --nda-lock` locks, and a locked repository appears in no list,
+  search or comparison of another one. A repository keeps the narrowest zone it was given. Agents over
+  MCP get the zone of the repository their server was started in, and are told nothing of recorded
+  sessions in another client's or a locked repository. In the Explorer you name the client; until now
+  all clients shared one zone.
+- **Secrets.** Salidium hides more passwords and keys in the code it reads, such as the item after
+  `"--password"` in a list, and fewer ordinary settings such as `partition_key`. More files that usually
+  hold secrets are left out. This is a net and no proof: some rarer ways to write such a list are still
+  shown, and the text of recorded sessions has rules of its own, which do not know the list form yet.
+- The file of `doctor --bundle`, made for bug reports, no longer holds parts of paths with names of people,
+  projects or clients.
+- **Deletion.** `storage forget` also deletes the copies of source code, takes the names of a repository
+  out of what is stored beside other ones, and names what stays. A deletion that could not finish ends
+  with exit code 1.
+
+### Checks that passed without looking
+
+- `verify`, and `review` with a `--fail-on-` option, end with exit code 3 when no gate failed but something
+  was not looked at: a file that could not be read, a rule that could not be checked, a rules file that is
+  missing, broken or ignored, a folder in a rule that is not there, a test runner that is missing, or a
+  search that ran out of time. The result names each of them.
+- An option that is mistyped or has no value ends every command for a repository with exit code 2. An empty
+  `--base=` from a variable in CI passed before, and `tests --bsae=HEAD~1` said "0 tests".
+- The pre-commit hook checks what is staged, and the pre-push hook checks the commits that are pushed. One
+  that cannot check says so and lets git go on. The guardrail for Claude Code and Codex checks the edit
+  itself and stops it when it would break a rule.
+- A change is judged by the rules from before it. Rules see path aliases, `import()`, `require()`, workspace
+  packages, Python `import a.b`, and Vue and Svelte files.
+- Up to 5,000 changed files are reviewed instead of 500.
+- `verify --run-tests` runs up to 100 test files, needs at least one test that ran, and names the one that
+  failed. `verify --patch` ends with 1 when the patch is blocked.
+- `verify_change`, the tool for agents, fails when a `must` rule is broken, also when no gate was asked for.
+
+### Answers about code
+
+- A change inside a function whose return type is written out was called low risk with no affected file.
+- The risk of a change counts only files that are surely reached, and a high risk says why. An edit of
+  comments reaches no file. A deleted file or a removed export that is still used is a high risk.
+- `graph impact` lists up to 2,000 places instead of 24, and what uses a constant or a type. It sets the
+  files apart that a name alone points to, and names what it leaves out.
+- `salidium tests` finds tests through path aliases, `import()`, workspace packages, Python modules and Go
+  packages.
+- `review` and `tests` agree on which changed files have tests, also after several edits, and say when only
+  a name points to a test. `review` counts all it finds and says how much its lists leave out.
+- Data flows are found in many more places: request handlers without a name (Express, Koa, Hono), Next.js
+  pages and routes, NestJS, FastAPI and Flask, gin, echo, fiber and `net/http`, axum and actix, raw queries
+  of Prisma, Knex and Django, and long files. A result with none says which code the search knows.
+- New finding `open-redirect`: a redirect to an address from the request. It counts for `--fail-on-dataflow`.
+- `OrderForm(` in a Django project is no longer a file operation, and a request to a fixed host no longer
+  a danger.
+- `verify` lists the data flows with their places. It gave only their number.
+- `diagnostics` counts all it finds and no longer stops at 12 of each kind. It no longer takes `case 'x':` for
+  an event that nobody sends, or `new Doc()` in built JavaScript for a gRPC client. In the Explorer, the
+  number at Repo health leaves out what only describes the code, such as hotspots.
+- "Complete" and "proved unused" are not said when something was cut, left out or used in another way.
+- Users that were missing without a word: TypeScript without semicolons, functions that go out in a default
+  object, Python names taken through their package or in an f-string, types in the results of Go functions,
+  and Rust paths without `use`.
+- `diagnostics` lists far fewer exports as unused that are used, and no interface that an edit deleted.
+- Rust: a repository with a type named `Value` (serde_json, serde_yaml) no longer runs without end.
+- `review` of files with thousands of functions, and `graph impact` for a file that many others use, took
+  up to two minutes and now take seconds.
+- Commands no longer end with "re.names.has is not a function", and one uncommitted line no longer stops
+  them in a repository with more than about 120,000 declarations.
+- `--precise` and `checkpoint build` say that the compiler index is not part of this version. They said
+  that a build had failed.
+
+### Explorer, storage and sessions
+
+- The Explorer finds what you just edited, notices another commit, and no longer shows the map of one
+  repository under the name of the next. It stays usable while a large project is read.
+- `stop` and `storage forget` work with a full disk. `salidium storage` counts the copies of source code.
+- On Linux, Salidium no longer ends when the system allows no more file watches. What is new then comes up
+  to a minute late, and `doctor` says what to raise.
+- A damaged repository, or one that is deleted while it is read, no longer ends the service.
+- A file is no longer listed twice in a session whose state was made again.
+- `doctor` accepts the hooks of other tools in any order. Node 24.0 to 24.14 no longer prints a warning
+  about SQLite with every command.
+
 ## 0.10.1 - 2026-12-27
 
 A refined two-pane layout for the session page and session list, built on the same 0.10.0 data and

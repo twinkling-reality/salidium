@@ -5,14 +5,16 @@
  * linked sessions stay in lockstep without prop-drilling or duplicate headers.
  */
 import { create } from 'zustand';
-import type { ExplorerRepoSummary } from '../api/explorerClient.ts';
+import type { ExplorerRepoSummary, ZoneInForce } from '../api/explorerClient.ts';
 
 export type ExplorerDrawerTab = 'edits' | 'health' | 'history' | 'compare';
 
 export interface RegisterRepoInput {
   path: string;
   label?: string;
-  trustZone: string;
+  /** Neither when the person chose none: the zone stays, or is personal for a new repository. */
+  trustZone?: string;
+  client?: string;
   ndaLock: boolean;
 }
 
@@ -30,6 +32,7 @@ export interface ExplorerNavState {
   onSelectRepo: ((repoId: string) => void) | null;
   onOpenDrawer: ((tab: ExplorerDrawerTab | null) => void) | null;
   onRegisterRepo: ((input: RegisterRepoInput) => Promise<boolean>) | null;
+  onZoneOf: ((path: string) => Promise<ZoneInForce>) | null;
 
   syncSnapshot: (patch: {
     repos?: ExplorerRepoSummary[];
@@ -44,6 +47,7 @@ export interface ExplorerNavState {
     onSelectRepo: (repoId: string) => void;
     onOpenDrawer: (tab: ExplorerDrawerTab | null) => void;
     onRegisterRepo: (input: RegisterRepoInput) => Promise<boolean>;
+    onZoneOf: (path: string) => Promise<ZoneInForce>;
   }) => void;
   unbindHandlers: () => void;
   setDrawerWide: (wide: boolean) => void;
@@ -66,6 +70,7 @@ export const useExplorerNavStore = create<ExplorerNavState>((set) => ({
   onSelectRepo: null,
   onOpenDrawer: null,
   onRegisterRepo: null,
+  onZoneOf: null,
 
   syncSnapshot: (patch) => set((state) => ({ ...state, ...patch })),
   bindHandlers: (handlers) => set(handlers),
@@ -74,6 +79,7 @@ export const useExplorerNavStore = create<ExplorerNavState>((set) => ({
       onSelectRepo: null,
       onOpenDrawer: null,
       onRegisterRepo: null,
+      onZoneOf: null,
     }),
   setDrawerWide: (wide) => set({ drawerWide: wide }),
   toggleDrawerWide: () => set((state) => ({ drawerWide: !state.drawerWide })),

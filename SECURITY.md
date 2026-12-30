@@ -48,4 +48,27 @@ The main port trusts anything that reaches it from this computer. If you forward
 yourself, with a tunnel or a proxy, the owner token works from there. Forward the companion port
 instead.
 
+## Which programs Salidium starts
+
+To read a project, Salidium starts git and nothing that the project brings: no hook, no filter, and
+no program that the settings of the project name. It looks for git in the usual places of your system
+first. For every other program, and for git when it is in none of those places, it reads your PATH and
+leaves out:
+
+- the folder `node_modules/.bin` of any project, and the folder in which Yarn puts the programs of a
+  project,
+- each folder of the project itself,
+- folders with a relative path, and folders that other people on the computer can write to.
+
+If git is only in a place like these, Salidium says so and stops.
+
+Three things do start code of a project, and only when you ask for them: `salidium verify
+--run-tests` runs its tests, `salidium scip build` starts an indexer that can build it, and an agent
+that you start works in it.
+
+`npx salidium` is different. npx starts before Salidium does, and it takes a `node` and a package
+named `salidium` from the project you are in, if there are any. Salidium cannot change that. In a
+project that you do not trust, install Salidium with `npm install -g salidium`, or run `npx salidium`
+in another folder.
+
 See [docs/architecture.md](docs/architecture.md) for the complete local trust and evidence model.

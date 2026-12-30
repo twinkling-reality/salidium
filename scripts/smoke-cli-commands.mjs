@@ -90,9 +90,26 @@ try {
   check(['pack', '.', '--query=area'], /src\/area\.ts:1-/);
   check(['tour', '.'], /^Guided Tour: repo /);
   check(['explore', '.', '--no-open', '--json'], /"repo": "repo"/);
-  // Not `build`: it needs compiler worker files that the package does not carry yet, so it fails in
-  // every installed copy and passes in a checkout.
   check(['checkpoint', 'inspect', '.'], /checkpoint invalid or absent: missing/, 1);
+  // The package does not carry the compiler index. It says so once, and never that something failed.
+  check(['checkpoint', 'build', '.'], /^The compiler index is not part of this version/, 1);
+  for (const args of [
+    ['review', '.', ...range],
+    ['diagnostics', '.'],
+    ['verify', '.', ...range],
+    ['tests', '.', ...range],
+    ['graph', 'overview', '.'],
+    ['graph', 'impact', '.', '--symbol=area'],
+    ['graph', 'trace', '.', '--symbol=room'],
+    ['invariants', 'check', '.'],
+  ]) {
+    const { stdout, stderr } = run([...args, '--precise']);
+    const said = `salidium ${args.join(' ')} --precise\n${stdout}${stderr}`;
+    assert.equal((stdout + stderr).split('not part of this version').length, 2, said);
+    assert.match(stdout, /The name-based index is used instead\./, said);
+    assert.doesNotMatch(stdout + stderr, /\bfailed: |compiler-complete|buildComplete=null/, said);
+    console.log(`ok  salidium ${args.join(' ')} --precise`);
+  }
   check(['catalog', 'add', repo], /discovered=1/);
   check(['check-session'], /^No session is recorded for this folder/, 1);
   check(['config', 'show'], /^Configuration schema /);

@@ -27,6 +27,8 @@ export interface ExplorerRepoWatcherStats {
   readonly eventsReceived: number;
   readonly ignoredEvents: number;
   readonly symlinksSkipped: number;
+  /** Folders were left out at the cap or the depth, so an edit in them is not told. */
+  readonly incomplete: boolean;
   readonly closed: boolean;
 }
 
@@ -67,6 +69,7 @@ export class ExplorerRepoWatcher {
   private eventsReceived = 0;
   private ignoredEvents = 0;
   private symlinksSkipped = 0;
+  private incomplete = false;
 
   constructor(options: ExplorerRepoWatcherOptions) {
     this.realRoot = realpathSync.native(options.repoRoot);
@@ -86,6 +89,7 @@ export class ExplorerRepoWatcher {
       eventsReceived: this.eventsReceived,
       ignoredEvents: this.ignoredEvents,
       symlinksSkipped: this.symlinksSkipped,
+      incomplete: this.incomplete,
       closed: this.closed,
     };
   }
@@ -113,7 +117,9 @@ export class ExplorerRepoWatcher {
   }
 
   private scanAndAttach(dirAbs: string, depth: number): void {
-    if (this.closed || depth > this.maxDepth || this.watchers.size >= this.maxWatchedDirs) {
+    if (this.closed) return;
+    if (depth > this.maxDepth || this.watchers.size >= this.maxWatchedDirs) {
+      this.incomplete = true;
       return;
     }
     if (this.watchers.has(dirAbs)) return;
@@ -156,13 +162,14 @@ export class ExplorerRepoWatcher {
           // ignore
         }
         this.watchers.delete(realDir);
+        this.incomplete = true;
       });
       this.watchers.set(realDir, watcher);
     } catch {
+      this.incomplete = true;
       return;
     }
 
-    if (depth >= this.maxDepth) return;
     let entries: Dirent[];
     try {
       entries = readdirSync(realDir, { withFileTypes: true });
@@ -170,7 +177,7 @@ export class ExplorerRepoWatcher {
       return;
     }
     for (const entry of entries) {
-      if (this.watchers.size >= this.maxWatchedDirs) break;
+      if (this.incomplete && this.watchers.size >= this.maxWatchedDirs) break;
       const name = String(entry.name);
       if (name === '.git' || name === 'node_modules') continue;
       if (entry.isSymbolicLink()) {

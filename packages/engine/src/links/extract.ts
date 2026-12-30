@@ -222,21 +222,27 @@ export class LinkFileCache {
     this.evictIfNeeded();
   }
 
-  exportEntries(limit = this.maxEntries): SerializedLinkFileCache {
-    const cap = Math.max(1, Math.min(this.maxEntries, limit));
+  /** The entries for the files of one snapshot. The cache is shared by every repository of the program. */
+  exportEntries(snapshot: Pick<SnapshotLike, 'manifest'>): SerializedLinkFileCache {
+    const cap = this.maxEntries;
+    const own = new Set(snapshot.manifest.files.map((f) => `${f.path}\u0000${f.sha256}`));
+    const isOwn = (key: string) => own.has(key.split('\u0000', 2).join('\u0000'));
     const manifests: Array<[string, SerializedPackageDecl | null]> = [];
     for (const [k, v] of this.manifests) {
       if (manifests.length >= cap) break;
+      if (!isOwn(k)) continue;
       manifests.push([k, v ? serializePackageDecl(v) : null]);
     }
     const deploys: Array<[string, CachedDeployEntry]> = [];
     for (const [k, v] of this.deploys) {
       if (deploys.length >= cap) break;
+      if (!isOwn(k)) continue;
       deploys.push([k, { endpoints: v.endpoints.map(cloneEndpoint), repeats: v.repeats }]);
     }
     const sources: Array<[string, CachedSourceEntry]> = [];
     for (const [k, v] of this.sources) {
       if (sources.length >= cap) break;
+      if (!isOwn(k)) continue;
       sources.push([
         k,
         {
@@ -597,6 +603,26 @@ const DOM_UI_EVENTS = new Set([
   'finish',
   'readable',
   'pipe',
+  'focusin',
+  'focusout',
+  'toggle',
+  'beforetoggle',
+  'loading',
+  'loadingdone',
+  'dragstart',
+  'dragend',
+  'dragenter',
+  'dragleave',
+  'pagehide',
+  'pageshow',
+  'pointercancel',
+  'pointerleave',
+  'pointerenter',
+  'touchmove',
+  'select',
+  'selectionchange',
+  'fullscreenchange',
+  'unhandledrejection',
 ]);
 const RUST_NON_CRATES = new Set(['crate', 'self', 'super', 'std', 'core', 'alloc', 'Self']);
 
@@ -2101,7 +2127,8 @@ function* extractSteps(
       seenPeer: new Set(),
       sites: new Map(),
       repeats: 0,
-      grpc: /grpc|tonic|proto/i.test(r.text),
+      // Not `prototype`, `protocol` or `__proto__`, which any code can hold.
+      grpc: /grpc|tonic|(?<!__)proto(?!type|col)/i.test(r.text),
       tauri: /tauri|__TAURI__/i.test(r.text),
       work: 4 * t.n + 10_000,
       deadline,

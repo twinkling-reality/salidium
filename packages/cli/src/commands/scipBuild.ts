@@ -1,5 +1,5 @@
 /**
- * Sandboxed local polyglot SCIP index builder (`salidium scip build`).
+ * Local polyglot SCIP index builder (`salidium scip build`).
  *
  * Security invariants:
  * - Strictly allowlisted local indexer binaries (`rust-analyzer`, `scip-python`, `scip-go`,
@@ -24,8 +24,9 @@ import {
   rmSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { trustedPathEntries } from '@salidium/adapter-kit';
 import {
   ensurePrivateDir,
   folderId,
@@ -243,16 +244,24 @@ export function detectScipProjects(repoRoot: string): DetectedLanguageProject[] 
   return found;
 }
 
+const ownPath = () => process.env.PATH ?? '/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin';
+
 function buildSanitizedIndexerEnv(
   tempHome: string,
+  repoRoot: string,
   searchPathDirs?: readonly string[],
 ): NodeJS.ProcessEnv {
-  const defaultPath = process.env.PATH ?? '/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin';
-  const effectivePath =
-    searchPathDirs && searchPathDirs.length > 0 ? searchPathDirs.join(':') : defaultPath;
+  // An indexer finds its own node, go or cargo here too. None of them may come from the project.
+  const path = searchPathDirs?.length
+    ? searchPathDirs
+    : trustedPathEntries({
+        environment: { ...process.env, PATH: ownPath() },
+        untrustedRoots: [process.cwd(), repoRoot],
+        preserveSymlinks: true,
+      });
 
   const env: NodeJS.ProcessEnv = {
-    PATH: effectivePath,
+    PATH: path.join(':'),
     HOME: tempHome,
     TMPDIR: tempHome,
     LANG: 'C',
@@ -308,7 +317,7 @@ interface ExecOutcome {
   readonly stderr: string;
 }
 
-function runExecFileSandboxed(
+function runLimited(
   binaryPath: string,
   args: readonly string[],
   options: {
@@ -384,7 +393,7 @@ async function probeIndexer(
       },
     };
   }
-  const res = await runExecFileSandboxed(binaryPath, desc.probeArgs, {
+  const res = await runLimited(binaryPath, desc.probeArgs, {
     cwd,
     env,
     timeoutMs: PROBE_TIMEOUT_MS,
@@ -527,7 +536,7 @@ export async function buildScipIndexForRepo(options: ScipBuildOptions): Promise<
   ensurePrivateDir(isolatedHome);
 
   try {
-    const env = buildSanitizedIndexerEnv(isolatedHome, options.searchPathDirs);
+    const env = buildSanitizedIndexerEnv(isolatedHome, repoRoot, options.searchPathDirs);
 
     const candidateProjects: DetectedLanguageProject[] =
       langArg === 'auto'
@@ -585,6 +594,11 @@ export async function buildScipIndexForRepo(options: ScipBuildOptions): Promise<
         };
       }
       const desc = SCIP_INDEXERS[primary.lang];
+      const leftOut = resolveExecutableOnPath(desc.binary, ownPath());
+      const refused =
+        leftOut && !options.searchPathDirs && !env.PATH?.split(':').includes(dirname(leftOut))
+          ? ` ${leftOut} was not started, because the project or another person on this computer could have put it there.`
+          : '';
       const installHints = guidance.map((g) => `${g.binary}: ${g.installCommand}`).join('; ');
       return {
         ok: false,
@@ -594,7 +608,7 @@ export async function buildScipIndexForRepo(options: ScipBuildOptions): Promise<
         binary: desc.binary,
         detectedLanguages: detected,
         guidance,
-        detail: `Local SCIP indexer not available for ${primary.lang} (${desc.binary}). Install locally with: ${installHints}`,
+        detail: `Local SCIP indexer not available for ${primary.lang} (${desc.binary}).${refused} Install locally with: ${installHints}`,
         elapsedMs: elapsed(),
       };
     }
@@ -625,7 +639,8 @@ export async function buildScipIndexForRepo(options: ScipBuildOptions): Promise<
       safeProjectName,
     );
 
-    const execRes = await runExecFileSandboxed(chosenBinaryPath, args, {
+    const indexerStartedAt = Date.now();
+    const execRes = await runLimited(chosenBinaryPath, args, {
       cwd: execCwd,
       env,
       timeoutMs,
@@ -638,7 +653,7 @@ export async function buildScipIndexForRepo(options: ScipBuildOptions): Promise<
         reason: 'indexer-timeout',
         language: chosenProject.lang,
         binary: desc.binary,
-        detail: `${desc.binary} exceeded the ${timeoutMs} ms sandbox timeout.`,
+        detail: `${desc.binary} exceeded the ${timeoutMs} ms time limit.`,
         elapsedMs: elapsed(),
       };
     }
@@ -696,6 +711,7 @@ export async function buildScipIndexForRepo(options: ScipBuildOptions): Promise<
       repoId,
       inRepo,
       ...(effectivePrefix ? { pathPrefix: effectivePrefix } : {}),
+      startedAt: indexerStartedAt,
     });
 
     if (!importOutcome.ok) {

@@ -638,6 +638,9 @@ describe('Adversarial Security Audit: @salidium/engine', () => {
 
       // Corrupted 64 KiB tar buffer must fail fast on checksum.
       expect(() => parseTarBounded(Buffer.alloc(65_536, 0x55), 100)).toThrow();
+      // The address of a repository gives its page, not an archive.
+      const page = Buffer.from('<!DOCTYPE html>'.padEnd(2_048, ' '));
+      expect(() => parseTarBounded(page, 100)).toThrow('--mode=git');
 
       const { user, system } = process.cpuUsage(from);
       const elapsedMs = (user + system) / 1000;

@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { NotRemovedError, notRemoved } from '@salidium/engine';
 import { parseSessionId } from '@salidium/protocol';
 import { askedFolder, emptyAsked } from '../enrich/askAnother.ts';
 import { UNATTRIBUTED_SUFFIX } from '../ingest/limits.ts';
@@ -16,15 +17,15 @@ export interface ErasedOutside {
   payloads: number;
   /** Rows about a session in the Explorer's own database. */
   explorerRows: number;
-  /** What could not be removed, in a form that is safe to log. */
+  /** What could not be removed, with its place under the Salidium folder and no text of a session. */
   problems: string[];
 }
 
 /**
  * Removes what Salidium keeps about forgotten sessions beside its store: the Explorer's row with the
  * title and prompts of a session, and raw hook payloads the drain had set aside. Forgetting
- * everything also removes the Explorer's copies of source files and any copy of the store that an
- * interrupted optimization left. It never throws: the sessions themselves are gone already, and the
+ * everything also removes any copy of the store that an interrupted optimization left. The copies of
+ * source files go before it, in `eraseCodeCopies`. It never throws: the sessions themselves are gone already, and the
  * caller says what is left.
  */
 export function eraseOutsideStore(
@@ -38,8 +39,7 @@ export function eraseOutsideStore(
     try {
       work();
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      erased.problems.push(code ? `${what} (${code})` : what);
+      erased.problems.push(notRemoved(what, error));
     }
   };
   if (forgotten !== 'all' && forgotten.length === 0) return erased;
@@ -60,9 +60,6 @@ export function eraseOutsideStore(
     if (forgotten === 'all' || !historyIsClaimed(home)) emptyAsked(home);
   });
   if (forgotten === 'all') {
-    attempt('Explorer source copies', () =>
-      rmSync(join(home, 'engine', 'snapshots'), { recursive: true, force: true }),
-    );
     attempt('leftover store copies', () => removeStaleStoreCopies(join(home, 'salidium.db')));
   }
   return erased;
@@ -73,7 +70,12 @@ export function eraseExplorerRecord(home: string, sessionId: string): void {
   eraseExplorerRows(join(home, 'engine', 'drift', 'drift.db'), [sessionId]);
 }
 
-function eraseExplorerRows(path: string, forgotten: readonly string[] | 'all'): number {
+/** Deletes the rows about sessions, or about repositories (`source_id`). */
+export function eraseExplorerRows(
+  path: string,
+  forgotten: readonly string[] | 'all',
+  column: 'session_id' | 'source_id' = 'session_id',
+): number {
   if (!existsSync(path)) return 0;
   const db = new DatabaseSync(path);
   try {
@@ -92,9 +94,7 @@ function eraseExplorerRows(path: string, forgotten: readonly string[] | 'all'): 
           ? Number(db.prepare(`DELETE FROM ${table}`).run().changes)
           : Number(
               db
-                .prepare(
-                  `DELETE FROM ${table} WHERE session_id IN (SELECT value FROM json_each(?))`,
-                )
+                .prepare(`DELETE FROM ${table} WHERE ${column} IN (SELECT value FROM json_each(?))`)
                 .run(JSON.stringify(forgotten)).changes,
             );
     }
@@ -126,7 +126,7 @@ function eraseSetAside(
     forgotten === 'all'
       ? []
       : forgotten.map((id) => Buffer.from(parseSessionId(id)?.providerSessionId ?? id));
-  const failures: unknown[] = [];
+  const failures: { path: string; error: unknown }[] = [];
   for (const file of readdirSync(pending)) {
     const quarantined = file.endsWith('.oversized') || file.endsWith(UNATTRIBUTED_SUFFIX);
     const envelope = isPendingEnvelope(file);
@@ -143,10 +143,10 @@ function eraseSetAside(
       rmSync(path, { force: true });
       erased.payloads += 1;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') failures.push(error);
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') failures.push({ path, error });
     }
   }
-  if (failures.length > 0) throw failures[0];
+  if (failures.length > 0) throw new NotRemovedError(failures);
 }
 
 function isPendingEnvelope(file: string): boolean {
@@ -160,7 +160,7 @@ function isPendingEnvelope(file: string): boolean {
 
 function eraseLegacySpools(spoolDir: string, erased: ErasedOutside, cutoffMs: number): void {
   if (!existsSync(spoolDir)) return;
-  const failures: unknown[] = [];
+  const failures: { path: string; error: unknown }[] = [];
   for (const file of readdirSync(spoolDir)) {
     if (!/\.jsonl(?:\.|$)/.test(file)) continue;
     const path = join(spoolDir, file);
@@ -170,8 +170,8 @@ function eraseLegacySpools(spoolDir: string, erased: ErasedOutside, cutoffMs: nu
       rmSync(path, { force: true });
       erased.payloads += 1;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') failures.push(error);
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') failures.push({ path, error });
     }
   }
-  if (failures.length > 0) throw failures[0];
+  if (failures.length > 0) throw new NotRemovedError(failures);
 }

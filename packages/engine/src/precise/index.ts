@@ -40,7 +40,9 @@
  * one at a time; `get` never waits.
  */
 import type { OpenSnapshot } from '../repo/snapshot.ts';
+import type { NotRead } from '../review/notRead.ts';
 import { loadOrBuildPrecise } from './cache.ts';
+import { languageOf, type SourceGaps, type UnreadSource, unreadEdits } from './coverage.ts';
 import type {
   PreciseCall,
   PreciseDecl,
@@ -76,7 +78,13 @@ export type TierReason =
   | 'module-object'
   | 'computed-key'
   | 'passed-outside'
-  | 'decorated';
+  | 'decorated'
+  /** A file that is read but not compiled, such as a template, holds its name where code can stand. */
+  | 'named-outside'
+  /** A type, a class or a value: it is used in ways that are no calls, and only calls are followed. */
+  | 'not-only-called'
+  /** The walk stopped at a limit. */
+  | 'cut';
 
 const MEMBER_KINDS = new Set<string>(['method', 'member', 'property', 'accessor']);
 
@@ -104,6 +112,8 @@ export interface PreciseReferenceSite {
 export interface PreciseIndexOptions {
   /** Set when built from a live working-tree overlay on top of committed HEAD. */
   workingTreeRevision?: number;
+  /** What the build could not look at (coverage.ts). Never stored: it is about the snapshot in hand. */
+  gaps?: SourceGaps;
 }
 
 export class PreciseIndex {
@@ -115,6 +125,10 @@ export class PreciseIndex {
   readonly workingTreeRevision: number | null;
   /** Schema, analyzer, files, stats and unresolved imports of the build. */
   readonly meta: PackedMeta;
+  /** Files that may hold a call and were not looked at. */
+  readonly unread: readonly UnreadSource[];
+  private readonly gaps: SourceGaps | null;
+  private paths: Set<string> | null = null;
   private readonly strings: string[];
   private readonly c: PackedColumns;
   private readonly made: (PreciseDecl | undefined)[] = [];
@@ -131,8 +145,14 @@ export class PreciseIndex {
     this.commit = packed.meta.commit;
     this.isWorkingTree = options.workingTreeRevision !== undefined;
     this.workingTreeRevision = options.workingTreeRevision ?? null;
+    this.gaps = options.gaps ?? null;
+    const languages = new Set(packed.meta.files.map((f) => languageOf(f.path)));
+    this.unread = (this.gaps?.unread ?? []).filter(
+      (u) => u.language === null || languages.has(u.language),
+    );
     const s = packed.meta.stats;
     this.buildComplete =
+      this.unread.length === 0 &&
       !s.partial &&
       s.leftOut === 0 &&
       s.parseFailures === 0 &&
@@ -160,7 +180,27 @@ export class PreciseIndex {
       unpackPackedToFacts(secondary.exportPacked()),
       snapshot,
     );
-    return new PreciseIndex(packFacts(merged), options);
+    // Both sides describe one snapshot: what either of them did not read stays not read.
+    const gaps = primary.gaps ?? secondary.gaps;
+    return new PreciseIndex(packFacts(merged), { ...(gaps ? { gaps } : {}), ...options });
+  }
+
+  /** The same index, which also knows of edits that git shows and nobody read. */
+  withEditsNotRead(edits: readonly NotRead[]): PreciseIndex {
+    const more = unreadEdits(edits);
+    if (more.length === 0) return this;
+    return new PreciseIndex(this.exportPacked(), {
+      ...(this.workingTreeRevision !== null
+        ? { workingTreeRevision: this.workingTreeRevision }
+        : {}),
+      gaps: { named: new Map(), ...this.gaps, unread: [...(this.gaps?.unread ?? []), ...more] },
+    });
+  }
+
+  /** Whether the build looked at this file. */
+  covers(path: string): boolean {
+    if (!this.paths) this.paths = new Set(this.meta.files.map((f) => f.path));
+    return this.paths.has(path);
   }
 
   /** Returns the underlying packed representation (read-only view). */
@@ -276,6 +316,55 @@ export class PreciseIndex {
         best = d;
     }
     return best;
+  }
+
+  /**
+   * The declaration that a person would name for code in `declId`: a constant or a function inside a
+   * function belongs to that function. A member stays what it is.
+   */
+  outer(declId: number): PreciseDecl | undefined {
+    let out = this.decl(declId);
+    let current = out;
+    while (current && current.container !== null) {
+      const around = this.decl(current.container);
+      if (!around) break;
+      if (!MEMBER_KINDS.has(current.kind) && current.kind !== 'constructor') out = around;
+      current = around;
+    }
+    return out;
+  }
+
+  /** The calls that stand anywhere in `declId`, also in the constants and functions inside it. */
+  callsWithin(declId: number): PreciseCall[] {
+    const d = this.decl(declId);
+    if (!d) return [];
+    return this.callsInRange(d.path, d.line, d.endLine).filter((call) => {
+      for (let at = call.caller; at !== null; at = this.decl(at)?.container ?? null)
+        if (at === declId) return true;
+      return false;
+    });
+  }
+
+  /** Files that are read but not compiled and hold a name of this declaration where code can stand. */
+  namedOutside(declId: number): string[] {
+    const d = this.decl(declId);
+    if (!d || !this.gaps || this.gaps.named.size === 0 || languageOf(d.path) !== 'js') return [];
+    const names = new Set(d.kind === 'constructor' ? [] : [d.name]);
+    for (
+      let i = lowerBound(this.c.aliasDecl, declId);
+      i < this.c.aliasDecl.length && this.c.aliasDecl[i] === declId;
+      i++
+    )
+      names.add(this.strings[this.c.aliasName[i] as number] as string);
+    if (names.delete('default')) {
+      // Whoever loads it gives it a name of its own. The module is named after its file or folder.
+      const [folder, file] = d.path.split('/').slice(-2);
+      const stem = (file ?? folder ?? '').replace(/\.[^.]+$/, '');
+      names.add(stem === 'index' && file !== undefined ? (folder as string) : stem);
+    }
+    const paths = new Set<string>();
+    for (const name of names) for (const path of this.gaps.named.get(name) ?? []) paths.add(path);
+    return [...paths].sort();
   }
 
   /** Members this declaration overrides or implements, transitively (at most 64). */
@@ -534,6 +623,11 @@ export class PreciseIndex {
         (owner?.kind === 'class' && countOf(c.decoratedKeys, c.decoratedCounts, owner.id) > 0)
       )
         reasons.push('decorated');
+      const uncompiled = this.namedOutside(declId).length;
+      if (uncompiled > 0) {
+        reasons.push('named-outside');
+        open += uncompiled;
+      }
     }
     return {
       sites,
@@ -548,15 +642,12 @@ export class PreciseIndex {
     };
   }
 
-  /** Whether another file could import it: a top-level declaration or a member of one. */
+  /**
+   * Whether another file could reach it: a top-level declaration, or a member, which travels with any
+   * value that holds it (`createStore().save()`).
+   */
   private importable(d: PreciseDecl): boolean {
-    if (d.container === null) return true;
-    const owner = this.decl(d.container);
-    return (
-      !!owner &&
-      owner.container === null &&
-      (owner.kind === 'class' || owner.kind === 'interface' || owner.kind === 'variable')
-    );
+    return MEMBER_KINDS.has(d.kind) || this.topLevel(d);
   }
 
   /** Where a component is rendered as a JSX element (`<Name />`), sorted. */

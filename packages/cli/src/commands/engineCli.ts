@@ -9,8 +9,7 @@
  * - `salidium compare <referenceCatalogId> [activePath]`
  * - `salidium tour [path]`
  */
-import { existsSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import {
   ArchitectureDriftStore,
@@ -19,17 +18,23 @@ import {
   buildComparisonView,
   buildGuidedTour,
   buildSnapshot,
+  byNameOnly,
   CURATED_OSS_REFERENCES,
-  canMountFromTrustZone,
+  commitLabel,
   computeStructuralMetrics,
+  cutShort,
   type DiagnosticCategory,
   exportConstraints,
   extractBaselineInvariants,
   fetchRemoteSnapshot,
+  firstNames,
   folderId,
+  foldersNotThere,
   formatChangeReviewMarkdown,
   formatChangeReviewSarif,
   formatInvariantsSarif,
+  GATE_EXIT_CODES,
+  gateStatus,
   graphExpand,
   graphImpact,
   graphOverview,
@@ -38,33 +43,66 @@ import {
   inspectScipFile,
   loadCheckpointTools,
   loadPreciseRuntime,
-  loadRepoInvariants,
+  manyBreaches,
+  markUncommitted,
+  mayHoldCode,
+  moreText,
+  noStartText,
+  nothingToBuildText,
+  notReadIn,
+  notReadList,
+  notReadText,
   openSnapshot,
-  PortfolioCatalog,
+  type PortfolioCatalog,
   packChangeReviewContext,
   packContext,
   packDiagnosticContext,
   parseComprehensionLens,
   parseTrustZone,
   REPO_INVARIANTS_PATH,
+  readRepoRules,
   resolveGitRefToCommit,
+  rulesNotes,
+  rulesNotRead,
   selectAffectedTests,
   type TrustZone,
+  uncertainTestsText,
   verifyInvariants,
+  verifyInvariantsOfChange,
 } from '@salidium/engine';
-import { type Loc, safeRelPath } from '@salidium/views';
+import type { Loc } from '@salidium/views';
 import {
   buildTrustPolicy,
+  cleanPrefixes,
   collectScrubRoots,
+  dataFlowLines,
   engineDataDirs,
+  fileInRepo,
+  formatLoc,
+  indexFields,
   loadCustomInvariantsFile,
   loadRepoContext,
   loadSessionActivityForRepo,
+  nameInFile,
+  notReadLines,
+  notSearchedLines,
   parseAttachedRepoArg,
   parseLocSpec,
   resolveVerifiedRepoRoot,
+  rulesNotSeenBut,
+  sayPreciseNotes,
   scrubPayload,
+  unknownNames,
+  withCatalog,
+  workingPolicy,
 } from './engineRuntime.ts';
+import { wrongGateFlag } from './gateFlags.ts';
+import {
+  firstCommitInOlderHook,
+  isInGitHook,
+  olderHookNote,
+  unreadInOlderHook,
+} from './hookInstall.ts';
 import { ALLOWED_SCIP_LANGS, buildScipIndexForRepo, type ScipBuildLangArg } from './scipBuild.ts';
 import { ensureDaemon, openBrowser, salidiumHome, uiUrl, VERSION } from './shared.ts';
 
@@ -218,27 +256,36 @@ function positionalArgs(argv: readonly string[]): string[] {
   return out;
 }
 
-function formatLoc(loc: Loc): string {
-  return loc.startLine === loc.endLine
-    ? `${loc.path}:${loc.startLine}`
-    : `${loc.path}:${loc.startLine}-${loc.endLine}`;
+/** The most lines of one kind that the text of an answer names. */
+const SHOWN = 20;
+
+/** The line below a list that was cut, or nothing. */
+function notShown(all: number, shown: number, one: string, where = ''): string {
+  const more = all - shown;
+  if (more <= 0) return '';
+  return `  ${more} more ${one}${more === 1 ? ' is' : 's are'} not named here.${where ? ` ${where}` : ''}\n`;
 }
 
 function parsePrefixes(argv: readonly string[]): string[] | undefined {
-  const raw = getAllFlagValues(argv, '--prefix');
-  if (raw.length === 0) return undefined;
-  const clean: string[] = [];
-  for (const p of raw) {
-    const norm = p.replace(/^\.\//, '').replace(/\/+$/, '');
-    const safe = safeRelPath(norm);
-    if (!safe) throw new Error(`Invalid --prefix path: ${p}`);
-    clean.push(safe);
-  }
-  return clean;
+  return cleanPrefixes(getAllFlagValues(argv, '--prefix'));
 }
 
 function writeJson(io: EngineCliIo, value: unknown): void {
   io.out(`${JSON.stringify(value, null, 2)}\n`);
+}
+
+/** Says what is wrong with the options of a command. The command then ends with 2. */
+function refused(
+  command: Parameters<typeof wrongGateFlag>[0],
+  argv: readonly string[],
+  options: EngineCliOptions,
+): boolean {
+  const wrong = wrongGateFlag(command, argv);
+  if (wrong === undefined) return false;
+  const io = options.io ?? DEFAULT_IO;
+  if (options.json || argv.includes('--json')) writeJson(io, { ok: false, error: wrong });
+  else io.err(`${wrong}\n`);
+  return true;
 }
 
 function parseMultiRepoOptions(argv: readonly string[], cwd: string) {
@@ -274,6 +321,7 @@ export async function runReviewCommand(
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
   const io = options.io ?? DEFAULT_IO;
+  if (refused('review', argv, options)) return 2;
   const rawFormat = getFlagValue(argv, '--format')?.toLowerCase();
   const format: 'text' | 'json' | 'markdown' | 'sarif' =
     rawFormat === 'text' ||
@@ -317,6 +365,15 @@ export async function runReviewCommand(
   const customRules = invariantsFile ? loadCustomInvariantsFile(invariantsFile) : undefined;
   const multiRepo = parseMultiRepoOptions(argv, cwd);
 
+  const top = isInGitHook(process.env)
+    ? resolveVerifiedRepoRoot(targetPath, collectScrubRoots(home, targetPath))
+    : undefined;
+  const older = top ? olderHookNote(top) : '';
+  const first = top ? firstCommitInOlderHook(top, argv) : '';
+  if (first) {
+    io.err(older + first);
+    return 0;
+  }
   const ctx = await loadRepoContext(targetPath, home, {
     includeWorkingTree: !baseRef && !headRef,
     prefixes,
@@ -324,9 +381,11 @@ export async function runReviewCommand(
     ...(baseRef ? { baseRef } : {}),
     ...(headRef ? { headRef } : {}),
     ...multiRepo,
+    gate: failOnInvariant || failOnRiskRaw !== undefined,
   });
 
   try {
+    if (older) io.err(older);
     const sessions = loadSessionActivityForRepo(home, ctx.repoRoot);
     const report = analyzeChangeReview({
       sourceId: ctx.sourceId,
@@ -344,6 +403,7 @@ export async function runReviewCommand(
       sessions,
       ...(prefixes ? { prefixes } : {}),
       ...(customRules ? { invariants: customRules } : {}),
+      rulesNotSeen: rulesNotSeenBut(ctx, invariantsFile),
       ...(baseRef ? { baseRef } : {}),
       ...(headRef ? { headRef } : {}),
     });
@@ -390,7 +450,16 @@ export async function runReviewCommand(
     const invFailed =
       failOnInvariant &&
       ((report.invariantReport?.failed ?? 0) > 0 || report.summary.invariantViolationsCount > 0);
-    const exitCode = riskFailed || invFailed ? 1 : 0;
+    const hasGate = failOnInvariant || failOnRiskRaw !== undefined;
+    const status = gateStatus(riskFailed || invFailed, report.notRead);
+    const exitCode = hasGate ? GATE_EXIT_CODES[status] : 0;
+    // At the end, where the person who waits for git looks.
+    const end = (): number => {
+      if (!older || exitCode !== GATE_EXIT_CODES.incomplete) return exitCode;
+      const { goesOn, note } = unreadInOlderHook(ctx.repoRoot, argv);
+      io.err(note);
+      return goesOn ? 0 : exitCode;
+    };
 
     if (format === 'json') {
       writeJson(
@@ -398,7 +467,9 @@ export async function runReviewCommand(
         scrubPayload(
           {
             repo: ctx.displayLabel,
-            ...(ctx.preciseTelemetry ? { precise: ctx.preciseTelemetry } : {}),
+            status,
+            gates: { failOnInvariant, failOnRisk: failOnRiskRaw ?? null },
+            ...indexFields(ctx),
             ...(ctx.attachedRepos.length > 0 ? { attachedRepos: ctx.attachedRepos } : {}),
             review: report,
             ...(constraints ? { constraints } : {}),
@@ -408,7 +479,7 @@ export async function runReviewCommand(
           ctx.scrubRoots,
         ),
       );
-      return exitCode;
+      return end();
     }
 
     if (format === 'markdown') {
@@ -419,10 +490,12 @@ export async function runReviewCommand(
           toolVersion: VERSION,
         }),
       );
-      return exitCode;
+      sayPreciseNotes(io.err, ctx);
+      return end();
     }
 
     if (format === 'sarif') {
+      sayPreciseNotes(io.err, ctx);
       writeJson(
         io,
         formatChangeReviewSarif(report, {
@@ -431,7 +504,7 @@ export async function runReviewCommand(
           toolVersion: VERSION,
         }),
       );
-      return exitCode;
+      return end();
     }
 
     const s = report.summary;
@@ -439,11 +512,21 @@ export async function runReviewCommand(
       report.diffKind === 'commit-range'
         ? `${report.baseRef ?? report.baseCommit.slice(0, 8)}..${report.headRef ?? report.afterCommit.slice(0, 8)}`
         : `${report.baseCommit.slice(0, 8)}${report.dirty ? ' + working tree' : ''}`;
+    const more = (all: number, shown: number): void => {
+      if (all > shown) io.out(`  ${moreText(all, shown)}\n`);
+    };
     io.out(`Change Review: ${ctx.displayLabel} (${rangeDesc})\n`);
     io.out(
-      `Risk: ${s.riskLevel.toUpperCase()} (blast score ${s.blastRadiusScore}) | Files: ${s.changedFiles} | Contracts: ${s.contractDiffsCount} | Soundness regressions: ${s.soundnessRegressionsCount} | Invariant violations: ${s.invariantViolationsCount}\n`,
+      `Risk: ${s.riskLevel.toUpperCase()} (blast score ${s.blastRadiusScore}) | Files: ${s.changedFiles} | Contracts: ${s.contractDiffsCount} | Data flows: ${s.dataflowFindingsCount ?? 0} | Soundness regressions: ${s.soundnessRegressionsCount} | Invariant violations: ${s.invariantViolationsCount}\n`,
     );
-    if (ctx.preciseTelemetry) {
+    if (s.riskReasons.length > 0) io.out(`Risk is high: ${s.riskReasons.join(', ')}.\n`);
+    io.out(notReadLines(report.notRead, ctx.scrubRoots));
+    if (report.invariantReport?.rulesChange) {
+      io.out(`Rules: ${report.invariantReport.rulesChange.text}\n`);
+    }
+    for (const note of report.rulesNotes) io.out(`Rules: ${note}\n`);
+    sayPreciseNotes(io.out, ctx);
+    if (ctx.preciseTelemetry && ctx.afterPrecise) {
       io.out(
         `Compiler Soundness: backend=compiler buildComplete=${String(ctx.preciseTelemetry.buildComplete)} openSites=${String(ctx.preciseTelemetry.openSites)} checkpointHit=${ctx.preciseTelemetry.checkpointHit}\n`,
       );
@@ -454,8 +537,9 @@ export async function runReviewCommand(
       );
     }
     io.out(
-      `Blast Radius: ${report.blastRadius.impactedFiles.length} impacted files, ${report.blastRadius.impactedSubsystems.length} subsystems, ${report.blastRadius.affectedEntrypoints.length} entrypoints, maxDepth=${report.blastRadius.maxImpactDepth}\n`,
+      `Blast Radius: ${report.blastRadius.impactedFiles.length} impacted files${byNameOnly(report)}, ${report.blastRadius.impactedSubsystems.length} subsystems, ${s.affectedEntrypointsCount} entrypoints, maxDepth=${report.blastRadius.maxImpactDepth}\n`,
     );
+    for (const note of report.blastRadius.notes) io.out(`${note}\n`);
 
     if (report.invariantReport && report.invariantReport.violations.length > 0) {
       io.out('\nInvariant Violations:\n');
@@ -463,7 +547,29 @@ export async function runReviewCommand(
         const locStr = v.evidence[0] ? ` (${formatLoc(v.evidence[0])})` : '';
         io.out(`  [${v.severity.toUpperCase()}] ${v.ruleId}: ${v.message}${locStr}\n`);
       }
+      more(report.invariantReport.violations.length, 12);
+      const many = manyBreaches(report);
+      if (many) io.out(`  ${many}\n`);
     }
+
+    if (report.blastRadius.stillUsed.length > 0) {
+      io.out('\nGone But Still Used:\n');
+      for (const gone of report.blastRadius.stillUsed.slice(0, 12)) {
+        const others = gone.uses.length - 3;
+        io.out(
+          `  ${gone.name === gone.path ? gone.path : `${gone.name} of ${gone.path}`} is used in ${gone.uses.slice(0, 3).map(formatLoc).join(', ')}${others > 0 ? `, and ${others} more` : ''}\n`,
+        );
+      }
+      more(report.blastRadius.stillUsed.length, 12);
+    }
+
+    const flows = dataFlowLines(report.dataflowFindings, s.dataflowFindingsCount);
+    if (flows) {
+      io.out(`\nData Flows:\n${flows}`);
+    } else if (s.dataflowScope) {
+      io.out(`No data flow was found. ${s.dataflowScope}\n`);
+    }
+    io.out(notSearchedLines(report.dataflowNotRead, ctx.scrubRoots));
 
     if (report.soundnessDeltas.length > 0) {
       io.out('\nCompiler Soundness Deltas:\n');
@@ -472,6 +578,7 @@ export async function runReviewCommand(
           `  [${sd.kind}] ${sd.name} (${formatLoc(sd.loc)}): complete ${String(sd.beforeComplete)} -> ${String(sd.afterComplete)}, open ${sd.beforeOpen} -> ${sd.afterOpen}\n`,
         );
       }
+      more(s.soundnessDeltasCount, 12);
     }
 
     if (report.contractDiffs.length > 0) {
@@ -486,6 +593,7 @@ export async function runReviewCommand(
           `  [${cd.change}] ${cd.kind} ${cd.key}${loc ? ` (${formatLoc(loc)})` : ''}${crossNote}\n`,
         );
       }
+      more(s.contractDiffsCount, 12);
     }
 
     if (report.blastRadius.affectedEntrypoints.length > 0) {
@@ -494,6 +602,7 @@ export async function runReviewCommand(
         const pathStr = ep.shortestPath.map((h) => h.symbolName).join(' -> ');
         io.out(`  ${ep.label} (${formatLoc(ep.loc)}) via ${pathStr}\n`);
       }
+      more(s.affectedEntrypointsCount, 8);
     }
 
     if (report.boundaryTestGaps.length > 0) {
@@ -501,6 +610,12 @@ export async function runReviewCommand(
       for (const gap of report.boundaryTestGaps.slice(0, 8)) {
         io.out(`  ${gap.path}: ${gap.reason} (${formatLoc(gap.loc)})\n`);
       }
+      more(s.testGapsCount, 8);
+    }
+    if (report.uncertainTests.length > 0) {
+      io.out('\nTests That Only A Name Points To, So Whether They Cover The File Is Not Known:\n');
+      for (const u of report.uncertainTests.slice(0, 8)) io.out(`  ${uncertainTestsText(u)}\n`);
+      more(report.uncertainTests.length, 8);
     }
 
     if (constraints) {
@@ -517,7 +632,7 @@ export async function runReviewCommand(
       io.out(`${packed.text}\n`);
     }
 
-    return exitCode;
+    return end();
   } finally {
     ctx.dispose();
   }
@@ -530,6 +645,7 @@ export async function runDiagnosticsCommand(
   argv: readonly string[],
   options: EngineCliOptions = {},
 ): Promise<number> {
+  if (refused('diagnostics', argv, options)) return 2;
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
   const io = options.io ?? DEFAULT_IO;
@@ -614,11 +730,11 @@ export async function runDiagnosticsCommand(
         scrubPayload(
           {
             repo: ctx.displayLabel,
-            ...(ctx.preciseTelemetry ? { precise: ctx.preciseTelemetry } : {}),
+            ...indexFields(ctx),
             ...(ctx.attachedRepos.length > 0 ? { attachedRepos: ctx.attachedRepos } : {}),
-            diagnostics: report,
+            diagnostics: markUncommitted(report, ctx.overlay),
             ...(driftReport ? { drift: driftReport } : {}),
-            ...(packed ? { pack: packed } : {}),
+            ...(packed ? { pack: markUncommitted(packed, ctx.overlay) } : {}),
           },
           ctx.scrubRoots,
         ),
@@ -627,20 +743,34 @@ export async function runDiagnosticsCommand(
     }
 
     io.out(
-      `Repo Diagnostics: ${ctx.displayLabel} (${report.commit.slice(0, 8)}) | Findings: ${report.findings.length} (${report.elapsedMs.toFixed(1)} ms)\n`,
+      `Repo Diagnostics: ${ctx.displayLabel} (${commitLabel(report.commit, ctx.overlay)}) | Findings: ${report.summary.totalFindings} (${report.elapsedMs.toFixed(1)} ms)\n`,
     );
+    sayPreciseNotes(io.out, ctx);
     if (report.unreferencedExports) {
       const ue = report.unreferencedExports;
       io.out(
         `Unreferenced Exports (soundness-honest): ${ue.provedUnusedCount} proved-unused, ${ue.unprovedCount} unproved (compilerBacked=${ue.compilerBacked}, buildComplete=${ue.compilerBuildComplete})\n`,
       );
+      const all = ue.provedUnusedCount + ue.unprovedCount;
+      if (ue.items.length < all) io.out(`This report names ${ue.items.length} of these ${all}.\n`);
     }
-    for (const item of report.findings.slice(0, 24)) {
+    // Who asks for one category or for more of each gets all that was asked for.
+    const asked = categories !== undefined || argv.some((a) => a.startsWith('--max-per-category'));
+    const listed = asked ? report.findings : report.findings.slice(0, 24);
+    for (const item of listed) {
       const loc = item.locs[0];
       io.out(
         `  [${item.severity.toUpperCase()}][${item.category}] ${item.title}${loc ? ` (${formatLoc(loc)})` : ''}\n    ${item.detail}\n`,
       );
     }
+    const more = report.summary.totalFindings - listed.length;
+    if (more > 0) {
+      io.out(
+        `  ${more} more ${more === 1 ? 'finding is' : 'findings are'} not listed. --category=NAME and --max-per-category=50 list more.\n`,
+      );
+    }
+    const flows = report.dataflowReport?.summary;
+    if (flows?.totalFindings === 0) io.out(`  No data flow was found. ${flows.scope}\n`);
     if (packed) {
       io.out(`\nPacked Diagnostic Context (${packed.tokens}/${packed.budgetTokens} tokens):\n`);
       io.out(`${packed.text}\n`);
@@ -682,6 +812,7 @@ export async function runGraphCommand(
   argv: readonly string[],
   options: EngineCliOptions = {},
 ): Promise<number> {
+  if (refused('graph', argv, options)) return 2;
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
   const io = options.io ?? DEFAULT_IO;
@@ -716,9 +847,9 @@ export async function runGraphCommand(
           scrubPayload(
             {
               repo: ctx.displayLabel,
-              ...(ctx.preciseTelemetry ? { precise: ctx.preciseTelemetry } : {}),
+              ...indexFields(ctx),
               ...(ctx.attachedRepos.length > 0 ? { attachedRepos: ctx.attachedRepos } : {}),
-              overview,
+              overview: markUncommitted(overview, ctx.overlay),
             },
             ctx.scrubRoots,
           ),
@@ -726,11 +857,13 @@ export async function runGraphCommand(
         return 0;
       }
       io.out(
-        `UnderstandingGraph Overview (Depth ${overview.depth}): ${ctx.displayLabel} (${overview.commit.slice(0, 8)})\n`,
+        `UnderstandingGraph Overview (Depth ${overview.depth}): ${ctx.displayLabel} (${commitLabel(overview.commit, ctx.overlay)})\n`,
       );
       io.out(
         `Concepts: ${overview.concepts.length} | Subsystems: ${overview.subsystems.length} | Edges: ${overview.edges.length}\n`,
       );
+      if (overview.leftOut) io.out(`${overview.leftOut.text}\n`);
+      sayPreciseNotes(io.out, ctx);
       if (overview.depth === 0) {
         for (const c of overview.concepts) {
           const proj = overview.projected?.find((p) => p.graphNodeId === c.id);
@@ -786,8 +919,8 @@ export async function runGraphCommand(
           scrubPayload(
             {
               repo: ctx.displayLabel,
-              ...(ctx.preciseTelemetry ? { precise: ctx.preciseTelemetry } : {}),
-              expanded,
+              ...indexFields(ctx),
+              expanded: markUncommitted(expanded, ctx.overlay),
             },
             ctx.scrubRoots,
           ),
@@ -797,15 +930,21 @@ export async function runGraphCommand(
       io.out(
         `Expanded ${expanded.kind} ${expanded.nodeId}: ${expanded.label} [${expanded.engineeringIdentity}] (${expanded.elapsedMs.toFixed(2)} ms)\n`,
       );
+      sayPreciseNotes(io.out, ctx);
       io.out(
         `Soundness: ${expanded.soundness.backend} (buildComplete=${expanded.soundness.buildComplete}, openSites=${expanded.soundness.openSites})\n`,
       );
-      for (const f of (expanded.childFiles ?? []).slice(0, 20)) {
-        io.out(`  file ${f.path} (${f.lines} lines, ${f.declarations.length} decls)\n`);
+      const declsIn = (path: string): number =>
+        ctx.symbols.declsOfFile(path).filter((d) => !d.local).length;
+      const childFiles = expanded.childFiles ?? [];
+      for (const f of childFiles.slice(0, SHOWN)) {
+        io.out(`  file ${f.path} (${f.lines} lines, ${declsIn(f.path)} decls)\n`);
       }
-      for (const d of (expanded.declarations ?? []).slice(0, 20)) {
+      io.out(notShown(expanded.totalChildFiles ?? childFiles.length, SHOWN, 'file'));
+      for (const d of (expanded.declarations ?? []).slice(0, SHOWN)) {
         io.out(`  decl ${d.kind} ${d.qualified} (${formatLoc(d.loc)})\n`);
       }
+      if (expanded.kind === 'file') io.out(notShown(declsIn(expanded.label), SHOWN, 'declaration'));
       return 0;
     } finally {
       ctx.dispose();
@@ -815,11 +954,11 @@ export async function runGraphCommand(
   if (sub === 'trace') {
     const targetPath = resolve(cwd, pos[2] ?? '.');
     const symbol = getFlagValue(argv, '--symbol');
-    const file = getFlagValue(argv, '--file');
+    const fileRaw = getFlagValue(argv, '--file');
     const lineRaw = getFlagValue(argv, '--line');
     const contractKey = getFlagValue(argv, '--contract');
     const maxHops = parseIntFlag(argv, '--max-hops', 6, 1, 16);
-    if (!symbol && !file && !contractKey) {
+    if (!symbol && !fileRaw && !contractKey) {
       io.err(
         'Usage: npx salidium graph trace [path] --symbol=NAME | --file=PATH [--line=N] | --contract=KEY\n',
       );
@@ -832,22 +971,33 @@ export async function runGraphCommand(
       ...multiRepo,
     });
     try {
+      const file = fileInRepo(ctx.repoRoot, fileRaw);
+      const named = symbol && file && !lineRaw ? nameInFile(ctx.graph, symbol, file) : undefined;
+      if (named && 'error' in named) {
+        io.err(`${named.error}\n`);
+        return 1;
+      }
+      const line = named?.line ?? (lineRaw ? Number(lineRaw) : undefined);
       const trace = graphTrace(ctx.graph, {
-        ...(symbol ? { symbol } : {}),
-        ...(file ? { file } : {}),
-        ...(lineRaw ? { line: Number(lineRaw) } : {}),
+        ...(symbol && !(file && lineRaw) ? { symbol } : {}),
+        ...(file ? { path: file } : {}),
+        ...(line ? { line } : {}),
         ...(contractKey ? { contractKey } : {}),
         maxHops,
       });
+      if (trace.hops.length === 0) {
+        io.err(`${noStartText(ctx.graph, { symbol, path: file, contractKey })}\n`);
+        return 1;
+      }
       if (json) {
         writeJson(
           io,
           scrubPayload(
             {
               repo: ctx.displayLabel,
-              ...(ctx.preciseTelemetry ? { precise: ctx.preciseTelemetry } : {}),
+              ...indexFields(ctx),
               ...(ctx.attachedRepos.length > 0 ? { attachedRepos: ctx.attachedRepos } : {}),
-              trace,
+              trace: markUncommitted(trace, ctx.overlay),
             },
             ctx.scrubRoots,
           ),
@@ -857,6 +1007,8 @@ export async function runGraphCommand(
       io.out(
         `Execution Trace (${trace.soundness.complete ? 'compiler-complete' : `${trace.soundness.backend}, open=${trace.soundness.openSites}`}, ${trace.hops.length} hops):\n`,
       );
+      sayPreciseNotes(io.out, ctx);
+      for (const note of trace.notes) io.out(`${note}\n`);
       for (const h of trace.hops) {
         io.out(
           `  [${h.step}] ${h.kind} -> ${h.label} (${formatLoc(h.loc)}) [${h.backend}, complete=${h.complete}]\n`,
@@ -871,7 +1023,7 @@ export async function runGraphCommand(
   if (sub === 'impact') {
     const targetPath = resolve(cwd, pos[2] ?? '.');
     const symbol = getFlagValue(argv, '--symbol');
-    const file = getFlagValue(argv, '--file');
+    const fileRaw = getFlagValue(argv, '--file');
     const lineRaw = getFlagValue(argv, '--line');
     const contractKey = getFlagValue(argv, '--contract');
     const dirRaw = getFlagValue(argv, '--direction') ?? 'reverse';
@@ -879,7 +1031,7 @@ export async function runGraphCommand(
       throw new Error('Flag --direction must be reverse, forward, or both.');
     }
     const maxHops = parseIntFlag(argv, '--max-hops', 5, 1, 8);
-    if (!symbol && !file && !contractKey) {
+    if (!symbol && !fileRaw && !contractKey) {
       io.err(
         'Usage: npx salidium graph impact [path] --symbol=NAME | --file=PATH | --contract=KEY\n',
       );
@@ -892,23 +1044,33 @@ export async function runGraphCommand(
       ...multiRepo,
     });
     try {
+      const file = fileInRepo(ctx.repoRoot, fileRaw);
+      const named = symbol && file && !lineRaw ? nameInFile(ctx.graph, symbol, file) : undefined;
+      if (named && 'error' in named) {
+        io.err(`${named.error}\n`);
+        return 1;
+      }
       const impact = graphImpact(ctx.graph, {
         ...(symbol ? { symbol } : {}),
-        ...(file ? { file } : {}),
+        ...(file ? { path: file } : {}),
         ...(lineRaw ? { line: Number(lineRaw) } : {}),
         ...(contractKey ? { contractKey } : {}),
         direction: dirRaw,
         maxHops,
       });
+      if (impact.seeds.length === 0) {
+        io.err(`${noStartText(ctx.graph, { symbol, path: file, contractKey })}\n`);
+        return 1;
+      }
       if (json) {
         writeJson(
           io,
           scrubPayload(
             {
               repo: ctx.displayLabel,
-              ...(ctx.preciseTelemetry ? { precise: ctx.preciseTelemetry } : {}),
+              ...indexFields(ctx),
               ...(ctx.attachedRepos.length > 0 ? { attachedRepos: ctx.attachedRepos } : {}),
-              impact,
+              impact: markUncommitted(impact, ctx.overlay),
             },
             ctx.scrubRoots,
           ),
@@ -918,10 +1080,31 @@ export async function runGraphCommand(
       io.out(
         `Transitive Impact (${impact.direction}, maxDepth=${impact.maxDepthReached}, soundness=${impact.soundness.complete ? 'compiler-complete' : `${impact.soundness.backend}, open=${impact.soundness.openSites}`}):\n`,
       );
+      // What calls and imports reach comes first. The rest may only share a name with it.
+      const reached = new Set([...impact.sureFiles, ...impact.seeds.map((seed) => seed.path)]);
+      const sure = impact.affectedFiles.filter((path) => reached.has(path));
+      const byName = impact.affectedFiles.filter((path) => !reached.has(path));
+      const onlyByName = byName.length > 0 ? ` (${byName.length} by name only)` : '';
       io.out(
-        `Affected Files: ${impact.affectedFiles.length} | Subsystems: ${impact.affectedSubsystems.length} | Entrypoints: ${impact.affectedEntrypoints.length}\n`,
+        `Affected Files: ${impact.affectedFiles.length}${onlyByName} | Subsystems: ${impact.affectedSubsystems.length} | Entrypoints: ${impact.affectedEntrypointCount}\n`,
       );
-      for (const p of impact.shortestPaths.slice(0, 12)) {
+      sayPreciseNotes(io.out, ctx);
+      const apart = impact.testLikeFiles;
+      if (apart.length > 0)
+        io.out(
+          `Not in this list and not followed: ${apart.length} ${apart.length === 1 ? 'file' : 'files'} with the path of a test, an example or documentation (${firstNames(apart)}).\n`,
+        );
+      for (const note of impact.notes) io.out(`${note}\n`);
+      if (maxHops < 8 && impact.cut.some((c) => c.what === 'steps'))
+        io.out('To follow more steps, add --max-hops=8.\n');
+      for (const path of sure.slice(0, SHOWN)) io.out(`  ${path}\n`);
+      io.out(notShown(sure.length, SHOWN, 'file', '--json has them.'));
+      if (byName.length > 0) {
+        io.out('By name only. They may use something else that has the same name:\n');
+        for (const path of byName.slice(0, SHOWN)) io.out(`  ${path}\n`);
+        io.out(notShown(byName.length, SHOWN, 'file', '--json has them.'));
+      }
+      for (const p of impact.shortestPaths) {
         io.out(
           `  [${p.direction}][complete=${p.pathComplete}] ${p.hops.map((h) => h.symbolName).join(' -> ')}\n`,
         );
@@ -940,6 +1123,7 @@ export async function runExploreCommand(
   argv: readonly string[],
   options: EngineCliOptions = {},
 ): Promise<number> {
+  if (refused('explore', argv, options)) return 2;
   const json = options.json ?? argv.includes('--json');
   const noOpen = options.noOpen ?? argv.includes('--no-open');
   const wantOpen = !json && !noOpen && (argv.includes('--open') || Boolean(process.stdout.isTTY));
@@ -963,7 +1147,7 @@ export async function runExploreCommand(
     'graph',
     'overview',
     ...(pos[1] ? [pos[1]] : []),
-    ...argv.filter((a) => a.startsWith('--')),
+    ...argv.filter((a) => a.startsWith('--') && a !== '--open'),
   ];
   return runGraphCommand(rewritten, options);
 }
@@ -975,6 +1159,7 @@ export async function runPackCommand(
   argv: readonly string[],
   options: EngineCliOptions = {},
 ): Promise<number> {
+  if (refused('pack', argv, options)) return 2;
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
   const io = options.io ?? DEFAULT_IO;
@@ -988,6 +1173,13 @@ export async function runPackCommand(
   const rawLocs = getAllFlagValues(argv, '--loc');
   const rawAlreadyShown = getAllFlagValues(argv, '--already-shown');
   const budgetTokens = parseIntFlag(argv, '--budget-tokens', 4_000, 200, 24_000);
+  if (!query && symbolNames.length === 0 && rawLocs.length === 0) {
+    const usage =
+      'Usage: npx salidium pack [path] --query=Q | --symbol=NAME | --loc=PATH:START-END [--budget-tokens=N]';
+    if (json) writeJson(io, { ok: false, error: usage });
+    else io.err(`${usage}\n`);
+    return 2;
+  }
 
   const locs: Loc[] = [];
   for (const r of rawLocs) {
@@ -1016,18 +1208,34 @@ export async function runPackCommand(
     budgetTokens,
   });
 
-  if (json) {
-    writeJson(io, scrubPayload({ repo: ctx.displayLabel, pack: packed }, ctx.scrubRoots));
-    return 0;
+  const notThere = unknownNames(ctx, symbolNames);
+  if (notThere.length > 0 && packed.ranges.length === 0) {
+    if (json) writeJson(io, { ok: false, error: notThere.join(' ') });
+    else io.err(`${notThere.join('\n')}\n`);
+    return 1;
   }
 
+  if (json) {
+    const pack = markUncommitted(packed, ctx.overlay);
+    const notes = notThere.length > 0 ? { notes: notThere } : {};
+    writeJson(
+      io,
+      scrubPayload({ repo: ctx.displayLabel, ...indexFields(ctx), ...notes, pack }, ctx.scrubRoots),
+    );
+    return 0;
+  }
+  for (const note of notThere) io.err(`${note}\n`);
+
   io.out(
-    `Context Pack: ${ctx.displayLabel} (${packed.commit.slice(0, 8)}) | ${packed.tokens}/${packed.budgetTokens} tokens | ${packed.ranges.length} slices | deduped=${packed.dedupedLines} lines\n`,
+    `Context Pack: ${ctx.displayLabel} (${commitLabel(packed.commit, ctx.overlay)}) | ${packed.tokens}/${packed.budgetTokens} tokens | ${packed.ranges.length} slices | deduped=${packed.dedupedLines} lines\n`,
   );
+  sayPreciseNotes(io.out, ctx);
   if (packed.text.length > 0) {
     io.out(`${packed.text}\n`);
-  } else {
+  } else if (alreadyShown.length > 0) {
     io.out('No new slices remained after budget and already-shown deduplication.\n');
+  } else {
+    io.out('Salidium found no place for this. Nothing was packed.\n');
   }
   return 0;
 }
@@ -1035,10 +1243,28 @@ export async function runPackCommand(
 // ---------------------------------------------------------------------------
 // 5. salidium catalog <add|roots|remove|rescan|repos|search|recall>
 // ---------------------------------------------------------------------------
+/** What an update changed in the catalog, or cannot repair by itself. Not on stdout, for `--json`. */
+function sayNoticeOnce(catalog: PortfolioCatalog, io: EngineCliIo): void {
+  const notice = catalog.updateNotice();
+  if (!notice) return;
+  io.err(`${notice}\n\n`);
+  catalog.dismissUpdateNotice();
+}
+
+/** The folder may be gone from the disk already. */
+function realPathOrSame(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
+
 export async function runCatalogCommand(
   argv: readonly string[],
   options: EngineCliOptions = {},
 ): Promise<number> {
+  if (refused('catalog', argv, options)) return 2;
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
   const io = options.io ?? DEFAULT_IO;
@@ -1046,33 +1272,44 @@ export async function runCatalogCommand(
 
   const pos = positionalArgs(argv);
   const sub = pos[1] ?? 'repos';
-  const dirs = engineDataDirs(home);
-  const catalog = PortfolioCatalog.open({ dataDir: dirs.catalogDir, home: homedir() });
   const scrubRoots = collectScrubRoots(home);
 
-  try {
+  return withCatalog(home, (catalog) => {
+    sayNoticeOnce(catalog, io);
+    const sayHeldBack = (count: number | undefined) => {
+      if (!count) return;
+      io.out(
+        `${count} more ${count === 1 ? 'repository is' : 'repositories are'} held back by an NDA lock or a narrower trust zone. See npx salidium catalog roots, and npx salidium catalog rescan for the reasons.\n`,
+      );
+    };
+
     if (sub === 'add') {
       const target = pos[2];
-      if (!target) {
+      const lock = argv.includes('--nda-lock');
+      const unlock = argv.includes('--no-nda-lock');
+      if (!target || (lock && unlock)) {
         io.err(
-          'Usage: npx salidium catalog add <path> [--trust-zone=personal|oss-reference|client:<id>] [--label=NAME]\n',
+          'Usage: npx salidium catalog add <path> [--trust-zone=personal|oss-reference|client:<id>] [--label=NAME] [--nda-lock | --no-nda-lock] [--widen]\n',
         );
         return 2;
       }
-      const trustZone = getFlagValue(argv, '--trust-zone') ?? 'personal';
+      const trustZone = getFlagValue(argv, '--trust-zone');
       const label = getFlagValue(argv, '--label');
       const report = catalog.addRoot({
         path: resolve(cwd, target),
-        trustZone,
+        ...(trustZone !== undefined ? { trustZone } : {}),
         ...(label ? { label } : {}),
+        ...(lock || unlock ? { ndaLock: lock } : {}),
+        widen: argv.includes('--widen'),
       });
       if (json) {
         writeJson(io, scrubPayload(report, scrubRoots));
         return 0;
       }
       io.out(
-        `Registered catalog root ${report.rootId} (zone=${report.trustZone}): discovered=${report.discovered}, scanned=${report.scanned}, reused=${report.reused} (${report.scanMs.toFixed(1)} ms)\n`,
+        `Registered catalog root ${report.rootId} (zone=${report.trustZone}${report.ndaLock ? ', NDA lock' : ''}): discovered=${report.discovered}, scanned=${report.scanned}, reused=${report.reused} (${report.scanMs.toFixed(1)} ms)\n`,
       );
+      for (const note of report.notes) io.out(`${note}\n`);
       return 0;
     }
 
@@ -1089,24 +1326,48 @@ export async function runCatalogCommand(
         return 0;
       }
       for (const r of roots) {
-        io.out(`  ${r.rootId}  ${r.label}  zone=${r.trustZone}  repos=${r.repoCount}\n`);
+        io.out(
+          `  ${r.rootId}  ${r.label}  zone=${r.trustZone}  repos=${r.repoCount}${r.ndaLock ? '  NDA lock' : ''}\n`,
+        );
       }
       return 0;
     }
 
     if (sub === 'remove') {
-      const rootId = pos[2];
-      if (!rootId) {
-        io.err('Usage: npx salidium catalog remove <rootId>\n');
+      const named = pos[2];
+      if (!named) {
+        io.err('Usage: npx salidium catalog remove <id or path>\n');
         return 2;
       }
-      const removed = catalog.removeRoot(rootId);
+      const folders = catalog.listRoots();
+      const rootId = folders.some((folder) => folder.rootId === named)
+        ? named
+        : folderId(realPathOrSame(resolve(cwd, named)));
+      const removal = catalog.removeRoot(rootId);
+      const removed = removal !== null;
+      const left = removal?.leftBehind ?? [];
+      const code = removed && left.length === 0 ? 0 : 1;
       if (json) {
-        writeJson(io, { rootId, removed });
-        return removed ? 0 : 1;
+        writeJson(io, { ...removal, rootId: removed ? rootId : named, removed });
+        return code;
       }
-      io.out(removed ? `Removed catalog root ${rootId}\n` : `Catalog root not found: ${rootId}\n`);
-      return removed ? 0 : 1;
+      if (left.length > 0) io.err(`Not removed: ${left.join('; ')}.\n`);
+      if (removal) {
+        const one = removal.repositories === 1;
+        const what = `Removed catalog root ${rootId} (${removal.label})`;
+        io.out(
+          removal.repositories === 0
+            ? `${what}. No repository left the catalog with it.\n`
+            : `${what} with ${one ? 'one repository' : `${removal.repositories} repositories`}${removal.copies > 0 ? `, and the copies of ${one ? 'its' : 'their'} code` : ''}.\n`,
+        );
+      } else {
+        const ids = folders.map((folder) => `${folder.rootId} (${folder.label})`).join(', ');
+        io.out(
+          `Not in the catalog: ${named}. ${ids ? `Give the path of a folder or its id: ${ids}` : 'The catalog holds no folder.'}\n`,
+        );
+      }
+      for (const note of removal?.notes ?? []) io.out(`${note}\n`);
+      return code;
     }
 
     if (sub === 'rescan') {
@@ -1120,6 +1381,7 @@ export async function runCatalogCommand(
         io.out(
           `  ${r.rootId} (${r.trustZone}): discovered=${r.discovered} scanned=${r.scanned} removed=${r.removed} (${r.scanMs.toFixed(1)} ms)\n`,
         );
+        for (const note of r.notes) io.out(`    ${note}\n`);
       }
       return 0;
     }
@@ -1139,6 +1401,7 @@ export async function runCatalogCommand(
       }
       if (listed.repos.length === 0) {
         io.out('No cataloged repositories visible under the active TrustZone policy.\n');
+        sayHeldBack(listed.heldBack);
         return 0;
       }
       for (const repo of listed.repos) {
@@ -1148,6 +1411,7 @@ export async function runCatalogCommand(
           `  ${repo.catalogId}  ${repo.displayName}  zone=${repo.trustZone}  commit=${(repo.headCommit ?? 'none').slice(0, 8)}  lang=${topLang}\n`,
         );
       }
+      sayHeldBack(listed.heldBack);
       return 0;
     }
 
@@ -1173,6 +1437,7 @@ export async function runCatalogCommand(
           `  ${m.catalogId}  ${m.displayName}  zone=${m.trustZone}  score=${m.score.toFixed(2)}  tags=${m.matchedTags.join(',')}\n`,
         );
       }
+      sayHeldBack(result.heldBack);
       return 0;
     }
 
@@ -1180,9 +1445,7 @@ export async function runCatalogCommand(
       `Unknown catalog subcommand: ${sub}. Expected add, roots, remove, rescan, repos, search, or recall.\n`,
     );
     return 2;
-  } finally {
-    catalog.close();
-  }
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1192,6 +1455,7 @@ export async function runCompareCommand(
   argv: readonly string[],
   options: EngineCliOptions = {},
 ): Promise<number> {
+  if (refused('compare', argv, options)) return 2;
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
   const io = options.io ?? DEFAULT_IO;
@@ -1207,25 +1471,24 @@ export async function runCompareCommand(
   }
   const activeTarget = resolve(cwd, getFlagValue(argv, '--repo') ?? pos[2] ?? '.');
   const topic = getFlagValue(argv, '--topic');
-  const policy = buildTrustPolicy({
-    trustZone: getFlagValue(argv, '--trust-zone'),
-    allowPersonal: argv.includes('--allow-personal'),
-    ndaLock: argv.includes('--nda-lock'),
-    audit: argv.includes('--audit'),
-  });
+  const { trustZone, allowPersonal, ndaLock } = parseMultiRepoOptions(argv, cwd);
 
-  const dirs = engineDataDirs(home);
-  const catalog = PortfolioCatalog.open({ dataDir: dirs.catalogDir, home: homedir() });
-  try {
+  return withCatalog(home, async (catalog, dirs) => {
+    sayNoticeOnce(catalog, io);
+    const active = catalog.standingOf(
+      resolveVerifiedRepoRoot(activeTarget, collectScrubRoots(home, activeTarget)),
+    );
+    const policy = workingPolicy(active, {
+      ...(trustZone ? { trustZone } : {}),
+      allowPersonal,
+      ndaLock,
+      audit: argv.includes('--audit'),
+    });
     const refMeta = catalog.getRepo(referenceCatalogId, policy);
     if (!refMeta) {
       io.err(
         `Reference repository ${referenceCatalogId} is not accessible under the active TrustZone policy.\n`,
       );
-      return 1;
-    }
-    if (!canMountFromTrustZone(refMeta.trustZone, policy)) {
-      io.err(`TrustZone mount refused for zone ${refMeta.trustZone}.\n`);
       return 1;
     }
     const refResolved = catalog.resolveRepoRootForHydration(referenceCatalogId, policy);
@@ -1300,9 +1563,7 @@ export async function runCompareCommand(
       io.out(`  Tradeoff:  ${entry.tradeoff}\n`);
     }
     return 0;
-  } finally {
-    catalog.close();
-  }
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1312,6 +1573,7 @@ export async function runTourCommand(
   argv: readonly string[],
   options: EngineCliOptions = {},
 ): Promise<number> {
+  if (refused('tour', argv, options)) return 2;
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
   const io = options.io ?? DEFAULT_IO;
@@ -1453,6 +1715,7 @@ export async function runInvariantsCommand(
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
   const io = options.io ?? DEFAULT_IO;
+  if (refused('invariants', argv, options)) return 2;
   const rawFormat = getFlagValue(argv, '--format')?.toLowerCase();
   const format: 'text' | 'json' | 'sarif' =
     rawFormat === 'text' || rawFormat === 'json' || rawFormat === 'sarif'
@@ -1480,11 +1743,25 @@ export async function runInvariantsCommand(
       ...multiRepo,
     });
     try {
-      const rules = extractBaselineInvariants({
+      const wanted = extractBaselineInvariants({
         snapshot: ctx.activeSnapshot,
         precise: ctx.afterPrecise,
         ...(prefixes ? { prefixes } : {}),
       });
+      // With a rule that is broken from the start, a gate and a hook would stop every change.
+      const { results } = verifyInvariants({
+        sourceId: ctx.sourceId,
+        snapshot: ctx.activeSnapshot,
+        symbols: ctx.symbols,
+        precise: ctx.afterPrecise,
+        sourceLinks: ctx.sourceLinks,
+        workspaceLinks: ctx.workspaceLinks,
+        rules: wanted,
+        ...(prefixes ? { prefixes } : {}),
+        scrubRoots: ctx.scrubRoots,
+      });
+      const leftOut = results.filter((r) => r.status !== 'pass');
+      const rules = wanted.filter((rule) => !leftOut.some((r) => r.ruleId === rule.id));
       const destFile = resolve(ctx.repoRoot, REPO_INVARIANTS_PATH);
       const relCheck = relative(ctx.repoRoot, destFile);
       if (relCheck.startsWith('..') || isAbsolute(relCheck)) {
@@ -1527,6 +1804,7 @@ export async function runInvariantsCommand(
               path: REPO_INVARIANTS_PATH,
               rulesCount: rules.length,
               rules,
+              leftOut: leftOut.map((r) => ({ id: r.ruleId, summary: r.summary })),
             },
             ctx.scrubRoots,
           ),
@@ -1538,6 +1816,11 @@ export async function runInvariantsCommand(
       );
       for (const r of rules) {
         io.out(`  [${r.severity.toUpperCase()}][${r.kind}] ${r.id}: ${r.description}\n`);
+      }
+      for (const r of leftOut) {
+        io.out(
+          `  Left out, because it does not hold now: [${r.severity.toUpperCase()}][${r.kind}] ${r.ruleId}: ${r.summary}\n`,
+        );
       }
       return 0;
     } finally {
@@ -1553,31 +1836,50 @@ export async function runInvariantsCommand(
       prefixes,
       precise,
       ...multiRepo,
+      gate: true,
     });
     try {
-      const repoRules = loadRepoInvariants(ctx.activeSnapshot);
-      const rules = customRules ? [...repoRules, ...customRules] : repoRules;
-      const report = verifyInvariants({
+      const check = {
         sourceId: ctx.sourceId,
         snapshot: ctx.activeSnapshot,
-        rules,
         symbols: ctx.symbols,
         precise: ctx.afterPrecise,
         sourceLinks: ctx.sourceLinks,
         workspaceLinks: ctx.workspaceLinks,
         ...(prefixes ? { prefixes } : {}),
         scrubRoots: ctx.scrubRoots,
+      };
+      const found = verifyInvariantsOfChange({
+        ...check,
+        before: ctx.baseSnapshot,
+        ...(customRules ? { extraRules: customRules } : {}),
+        rulesNotSeen: rulesNotSeenBut(ctx, invariantsFile),
       });
-      const exitCode = report.mustFailed > 0 ? 1 : 0;
+      const report = found ?? verifyInvariants({ ...check, rules: [] });
+      // Without a rule there is nothing that an edit could break.
+      const notRead = found
+        ? notReadList([
+            ...foldersNotThere(prefixes, [ctx.baseSnapshot, ctx.activeSnapshot]),
+            ...report.notRead,
+            ...notReadIn(ctx.overlay, prefixes),
+            ...cutShort(ctx.symbols),
+          ])
+        : [];
+      const status = gateStatus(report.mustFailed > 0, notRead);
+      const exitCode = GATE_EXIT_CODES[status];
 
       if (format === 'sarif') {
+        sayPreciseNotes(io.err, ctx);
         writeJson(
           io,
-          formatInvariantsSarif(report, {
-            repoLabel: ctx.displayLabel,
-            scrubRoots: ctx.scrubRoots,
-            toolVersion: VERSION,
-          }),
+          formatInvariantsSarif(
+            { ...report, notRead },
+            {
+              repoLabel: ctx.displayLabel,
+              scrubRoots: ctx.scrubRoots,
+              toolVersion: VERSION,
+            },
+          ),
         );
         return exitCode;
       }
@@ -1587,8 +1889,9 @@ export async function runInvariantsCommand(
           scrubPayload(
             {
               repo: ctx.displayLabel,
-              ...(ctx.preciseTelemetry ? { precise: ctx.preciseTelemetry } : {}),
-              report,
+              ...indexFields(ctx),
+              ...(found ? { status, notRead } : {}),
+              report: markUncommitted(report, ctx.overlay),
             },
             ctx.scrubRoots,
           ),
@@ -1597,8 +1900,18 @@ export async function runInvariantsCommand(
       }
 
       io.out(
-        `Invariants Check: ${ctx.displayLabel} (${report.commit.slice(0, 8)}) | total=${report.totalRules} pass=${report.passed} fail=${report.failed} mustFailed=${report.mustFailed} unverified=${report.unverified} (${report.elapsedMs.toFixed(1)} ms)\n`,
+        `Invariants Check: ${ctx.displayLabel} (${commitLabel(report.commit, ctx.overlay)}) | total=${report.totalRules} pass=${report.passed} fail=${report.failed} mustFailed=${report.mustFailed} unverified=${report.unverified} (${report.elapsedMs.toFixed(1)} ms)${found ? ` | Status: ${status.toUpperCase()}` : ''}\n`,
       );
+      if (!found) {
+        const empty = readRepoRules(ctx.activeSnapshot).state === 'read';
+        io.out(
+          `  Nothing was checked: there is no ${empty ? 'rule in ' : ''}${REPO_INVARIANTS_PATH}${empty ? '' : ' here'}.\n`,
+        );
+      }
+      if (report.rulesChange) io.out(`  ${report.rulesChange.text}\n`);
+      for (const note of rulesNotes(ctx.activeSnapshot)) io.out(`  ${note}\n`);
+      for (const n of notRead) io.out(`  Not checked: ${notReadText(n)}\n`);
+      sayPreciseNotes(io.out, ctx);
       for (const r of report.results) {
         io.out(
           `  [${r.status.toUpperCase()}][${r.severity.toUpperCase()}] ${r.ruleId}: ${r.summary}\n`,
@@ -1630,7 +1943,11 @@ export async function runInvariantsCommand(
       const store = ArchitectureDriftStore.open(dirs.driftDir);
       try {
         if (record) {
-          const rules = loadRepoInvariants(ctx.activeSnapshot);
+          const found = readRepoRules(ctx.activeSnapshot);
+          const rules = found.state === 'read' ? found.rules : [];
+          for (const n of rulesNotRead(found)) {
+            io.err(`Not checked: ${notReadText(n)}. The recorded number of broken rules is 0.\n`);
+          }
           const inv =
             rules.length > 0
               ? verifyInvariants({
@@ -1703,6 +2020,7 @@ export async function runCheckpointCommand(
   argv: readonly string[],
   options: EngineCliOptions = {},
 ): Promise<number> {
+  if (refused('checkpoint', argv, options)) return 2;
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
   const io = options.io ?? DEFAULT_IO;
@@ -1725,6 +2043,13 @@ export async function runCheckpointCommand(
       return 2;
     }
 
+    const runtime = await loadPreciseRuntime();
+    if (!runtime.compilerInThisVersion) {
+      const error = nothingToBuildText('not-in-this-version');
+      if (json) writeJson(io, { ok: false, failure: 'not-in-this-version', error });
+      else io.err(`${error}\n`);
+      return 1;
+    }
     const built = await buildSnapshot({
       repoRoot,
       snapshotsRoot: dirs.snapshotsRoot,
@@ -1732,7 +2057,6 @@ export async function runCheckpointCommand(
       ...(resolvedCommit ? { commit: resolvedCommit } : {}),
     });
     const snap = openSnapshot(built.dir);
-    const runtime = await loadPreciseRuntime();
     const cpPath = runtime.repoCheckpointPath(dirs.snapshotsRoot, repoId);
     const pool = new runtime.PreciseIncrementalPool({ maxResidentRepos: 1 });
     try {
@@ -1742,9 +2066,10 @@ export async function runCheckpointCommand(
         { repoKey: repoId, pool, checkpointPath: cpPath },
       );
       if (loaded.failure || !loaded.index) {
-        const msg = `Precise checkpoint build failed: ${loaded.failure ?? 'unknown'}`;
-        if (json) writeJson(io, { ok: false, error: msg });
-        else io.err(`${msg}\n`);
+        const failure = loaded.failure ?? 'failed';
+        const error = nothingToBuildText(failure);
+        if (json) writeJson(io, { ok: false, failure, error });
+        else io.err(`${error}\n`);
         return 1;
       }
       const inspected = runtime.inspectPreciseCheckpoint(cpPath);
@@ -1875,6 +2200,7 @@ export async function runCheckpointCommand(
     const outcome = cpTools.importPreciseCheckpoint(resolve(cwd, artifactArg), destPath, {
       confineDestRoot: dirs.snapshotsRoot,
       ...(expectedCommit ? { expectedCommit } : {}),
+      hasCommit: (commit) => resolveGitRefToCommit(repoRoot, commit) !== null,
       requireExactAnalyzer: !allowForeign,
     });
     if (json) {
@@ -1882,7 +2208,10 @@ export async function runCheckpointCommand(
       return outcome.ok ? 0 : 1;
     }
     if (!outcome.ok) {
-      io.err(`SLCP checkpoint import rejected: ${outcome.reason}\n`);
+      const why = outcome.commit
+        ? `it is for the commit ${outcome.commit.slice(0, 12)}, which this repository does not have. Name the repository it was made from, or fetch that commit first.`
+        : outcome.reason;
+      io.err(`SLCP checkpoint import rejected: ${why}\n`);
       return 1;
     }
     io.out(
@@ -1902,6 +2231,7 @@ export async function runScipCommand(
   argv: readonly string[],
   options: EngineCliOptions = {},
 ): Promise<number> {
+  if (refused('scip', argv, options)) return 2;
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
   const io = options.io ?? DEFAULT_IO;
@@ -1975,6 +2305,15 @@ export async function runScipCommand(
     io.out(
       `Imported SCIP index for ${repoId} (${outcome.toolName}@${outcome.toolVersion}, ${outcome.documentCount} docs, ${outcome.occurrenceCount} occurrences, sha256=${outcome.sha256Hex.slice(0, 16)})\n`,
     );
+    if (outcome.notInRepo.count > 0) {
+      const { count, first } = outcome.notInRepo;
+      io.out(
+        scrubPayload(
+          `  ${count} of its ${outcome.documentCount} files ${count === 1 ? 'is' : 'are'} not in this repository${first.length > 0 ? ` (${first.join(', ')}${count > first.length ? ` and ${count - first.length} more` : ''})` : ''}. If the index was made in a folder of it, name that folder with --prefix.\n`,
+          scrubRoots,
+        ),
+      );
+    }
     if (outcome.storedInRepo) {
       io.out('  Also stored verified copy at .salidium/index.scip (auto-detected by --precise).\n');
     }
@@ -2054,6 +2393,7 @@ export async function runTestsCommand(
   argv: readonly string[],
   options: EngineCliOptions = {},
 ): Promise<number> {
+  if (refused('tests', argv, options)) return 2;
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
   const io = options.io ?? DEFAULT_IO;
@@ -2110,9 +2450,15 @@ export async function runTestsCommand(
       report.diffKind === 'commit-range'
         ? `${report.baseRef ?? report.baseCommit.slice(0, 8)}..${report.headRef ?? report.afterCommit.slice(0, 8)}`
         : `${report.baseCommit.slice(0, 8)} + working tree`;
+    const unsure = report.notRead.some(mayHoldCode);
+    const reduction =
+      s.complete && !unsure ? `${Math.round(s.reductionRatio * 100)}% reduction` : 'not complete';
     io.out(
-      `Affected Tests: ${ctx.displayLabel} (${rangeLabel}) | ${s.selectedTestFiles}/${s.totalTestFiles} tests (${s.provedCount} proved, ${s.heuristicCount} heuristic, ${Math.round(s.reductionRatio * 100)}% reduction)\n`,
+      `Affected Tests: ${ctx.displayLabel} (${rangeLabel}) | ${s.selectedTestFiles}/${s.totalTestFiles} tests (${s.provedCount} proved, ${s.heuristicCount} heuristic, ${reduction})\n`,
     );
+    io.out(notReadLines(report.notRead, ctx.scrubRoots));
+    if (unsure) io.out('  So more tests can be affected. To be sure, run all of them.\n');
+    sayPreciseNotes(io.out, ctx);
     if (report.provedTests.length > 0) {
       io.out('  Proved affected tests:\n');
       for (const t of report.provedTests) {
@@ -2130,10 +2476,14 @@ export async function runTestsCommand(
       }
     }
     if (report.uncoveredEntrypoints.length > 0) {
-      io.out('  Changed entrypoints with 0 test coverage:\n');
+      io.out('  Changed entrypoints no affected test was found for:\n');
       for (const u of report.uncoveredEntrypoints) {
         io.out(`    [${u.kind}] ${formatLoc(u.loc)} - ${u.reason}\n`);
       }
+    }
+    if (report.gaps.length > 0) {
+      io.out('  A test can be missing from this list:\n');
+      for (const gap of report.gaps) io.out(`    ${gap}\n`);
     }
     if (report.suggestedCommand) {
       io.out(`  Suggested command (not executed): ${report.suggestedCommand}\n`);

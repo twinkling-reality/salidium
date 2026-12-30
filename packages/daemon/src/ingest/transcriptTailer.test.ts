@@ -1,6 +1,14 @@
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -130,6 +138,54 @@ describe('TranscriptTailer', () => {
       await sleep(10);
     }
     expect(await messages()).toEqual(['line 1']);
+  });
+
+  it('goes on when something in the folder of an agent cannot be watched', async () => {
+    await tailer.start(tmp, 30);
+    symlinkSync('loop', join(tmp, 'root', 'loop'));
+    await sleep(100);
+    writeFileSync(file, '{"n":1}\n');
+    await vi.waitFor(() =>
+      expect(registry.eventsAfter('claude-code:s1', -1).map((e) => e.kind)).toEqual([
+        'agent.message',
+      ]),
+    );
+  });
+
+  it('says why something new comes late, once, until every folder is watched', async () => {
+    tailer.stop();
+    let isFull = true;
+    const warn = vi.fn();
+    mkdirSync(join(tmp, 'other'));
+    const watched = vi.fn((root: string) => {
+      if (isFull && root.endsWith('other'))
+        throw Object.assign(new Error('made up'), { code: 'ENOSPC' });
+      return Object.assign(new EventEmitter(), { close() {} });
+    });
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      tailer = new TranscriptTailer({
+        adapters: [
+          { ...lineAdapter, sessionRoots: (home) => [join(home, 'root'), join(home, 'other')] },
+        ],
+        registry,
+        store,
+        log: { ...createLogger('silent'), warn },
+        watchRoot: watched as unknown as typeof import('node:fs').watch,
+      });
+      await tailer.start(tmp, 30);
+      await vi.advanceTimersByTimeAsync(130_000);
+      expect(watched.mock.calls.length).toBeGreaterThan(1);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(tailer.unwatched).toContain('raise fs.inotify.max_user_watches with sysctl');
+      isFull = false;
+      await vi.waitFor(async () => {
+        await vi.advanceTimersByTimeAsync(61_000);
+        expect(tailer.unwatched).toBeUndefined();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('gives other work a turn while it reads many small files', async () => {

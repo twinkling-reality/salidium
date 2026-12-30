@@ -46,6 +46,8 @@ export interface RawImport {
   from: string;
   line: number;
   reexport?: boolean;
+  /** `const x = require('y')`: `x` is the whole that `y` exports, which can also be a function or a class. */
+  whole?: boolean;
 }
 
 export interface FileScan {
@@ -541,6 +543,41 @@ function scanPython(text: string, path: string, maxTokens?: number): FileScan {
       (out.decls[d.id] as RawDecl).endLine = Math.max((out.decls[d.id] as RawDecl).line, line - 1);
     }
   };
+  /** The names and calls in the holes of an f-string: `f"{total(order)} of {LIMIT}"`. */
+  const readHoles = (i: number): void => {
+    const [from, to] = [t.start[i] as number, t.end[i] as number];
+    const quote = text[from - 1];
+    const before = quote === text[from - 2] && quote === text[from - 3] ? from - 3 : from - 1;
+    if (!/(?:^|\W)(?:f|fr|rf)$/i.test(text.slice(Math.max(0, before - 3), before))) return;
+    const ctr = open.length > 0 ? (open[open.length - 1] as PyFrame).id : null;
+    let line = t.line[i] as number;
+    for (let k = from; k < to; k++) {
+      if (text[k] === '\n') line++;
+      if (text[k] !== '{' || text[++k] === '{') continue;
+      const start = k;
+      let nested = 0;
+      for (; k < to && (nested > 0 || !/[}:]/.test(text[k] as string)); k++) {
+        if (/[([{]/.test(text[k] as string)) nested++;
+        else if (/[)\]}]/.test(text[k] as string)) nested--;
+      }
+      const hole = lex(text.slice(start, k), 'py');
+      const at = (q: number): string => (q >= 0 && q < hole.n ? tok(hole, q) : '');
+      for (let q = 0; q < hole.n; q++) {
+        const name = at(q);
+        // `!r` says how it is written out, and `a=1` names a parameter.
+        if (hole.kind[q] !== T.Ident || PY_KEYWORDS.has(name)) continue;
+        if (at(q - 1) === '!' && q === hole.n - 1) continue;
+        const member = at(q - 1) === '.';
+        const own = member && hole.kind[q - 2] === T.Ident ? at(q - 2) : null;
+        const receiver = own === null ? null : (boundType(lookupPyLocal(own) ?? '') ?? own);
+        const qual = !member ? 'none' : own === 'self' || own === 'cls' ? 'this' : 'member';
+        const here = line + (hole.line[q] as number) - 1;
+        if (at(q + 1) === '(') out.calls.push({ name, line: here, qual, receiver, container: ctr });
+        else out.refs.push({ name, line: here, container: ctr, member });
+      }
+      line += text.slice(start, k).split('\n').length - 1;
+    }
+  };
   let depth = 0;
   let lastLine = 0;
   let pyDefSigEnd = -1;
@@ -550,6 +587,7 @@ function scanPython(text: string, path: string, maxTokens?: number): FileScan {
       close(indentOf(i), t.line[i] as number);
       lastLine = t.line[i] as number;
     }
+    if (t.kind[i] === T.Str) readHoles(i);
     // Python decorators at line start: `@dec`, `@dec(args)`, `@pkg.dec`, `@pkg.dec(args)`.
     if (p === '@' && t.bol[i] && depth === 0 && isId(i + 1)) {
       const ctr = open.length > 0 ? (open[open.length - 1] as PyFrame).id : null;
@@ -798,7 +836,8 @@ function scanPython(text: string, path: string, maxTokens?: number): FileScan {
       });
       open.push({
         id,
-        indent: indentOf(i),
+        // `async def` begins at `async`: the body stands left of `def`.
+        indent: indentOf(i > 0 && s(i - 1) === 'async' && !t.bol[i] ? i - 1 : i),
         isClass: w === 'class',
         name,
         className: w === 'class' ? name : inClass && parent ? parent.name : null,
@@ -893,6 +932,8 @@ function scanPython(text: string, path: string, maxTokens?: number): FileScan {
         if (t.bol[k] && k > i + 1) break;
         let mod = '';
         while (k < impLimit && (isP(k, '.') || isId(k)) && s(k) !== 'as') {
+          // The next line is another statement.
+          if (t.bol[k] && mod !== '') break;
           if (mod.length < MAX_IMPORT_PATH) mod += s(k);
           k++;
         }
@@ -1315,6 +1356,18 @@ function scanBraces(text: string, path: string, lang: Lang, maxTokens?: number):
       if (d <= 0) return k;
     }
     return -1;
+  };
+
+  /** What the type parameters between `open` and `close` ask for: `Paid` in `<T: Paid>` and in Go's `[T Paid]`. */
+  const readBounds = (open: number, close: number, container: number | null): void => {
+    for (let k = open + 2; k < close; k++)
+      if (isId(k) && !isP(k - 1, ',') && s(k) !== 'dyn' && s(k - 1) !== 'const')
+        out.refs.push({
+          name: s(k),
+          line: t.line[k] as number,
+          container,
+          member: isP(k - 1, '::') || isP(k - 1, '.'),
+        });
   };
 
   /** Unwraps Rust type syntax (`&mut Arc<Mutex<Option<Foo>>>`, `State<'_, RepoState>`, `Result<Foo, E>`). */
@@ -2110,10 +2163,27 @@ function scanBraces(text: string, path: string, lang: Lang, maxTokens?: number):
     }
     return false;
   };
-  const findTopType = (typeName: string): RawDecl | undefined =>
-    out.decls.find(
-      (d) => d.name === typeName && !d.local && (d.kind === 'class' || d.kind === 'type'),
-    );
+  /** How far the declarations were looked through for each type: thousands of methods ask for the same one. */
+  const topTypes = new Map<string, { looked: number; found: RawDecl | undefined }>();
+  /**
+   * Not the `type Value = Value` of an impl. That one stands inside the methods that would be put
+   * into it, and whoever follows their containers would never come to an end.
+   */
+  const findTopType = (typeName: string): RawDecl | undefined => {
+    const known = topTypes.get(typeName) ?? { looked: 0, found: undefined };
+    topTypes.set(typeName, known);
+    for (; !known.found && known.looked < out.decls.length; known.looked++) {
+      const d = out.decls[known.looked] as RawDecl;
+      if (
+        d.name === typeName &&
+        !d.local &&
+        (d.kind === 'class' || d.kind === 'type') &&
+        (d.container === null || out.decls[d.container]?.kind === 'module')
+      )
+        known.found = d;
+    }
+    return known.found;
+  };
   const attachImpl = (decl: RawDecl, traitName: string): void => {
     if (!decl.impls) decl.impls = [];
     if (decl.impls.length < MAX_IMPLS && !decl.impls.includes(traitName))
@@ -2448,7 +2518,10 @@ function scanBraces(text: string, path: string, lang: Lang, maxTokens?: number):
         const limit = Math.min(t.n, i + 120);
         if (isP(q, '<')) {
           const gt = skipAngle(q, 120);
-          if (gt >= 0) q = gt + 1;
+          if (gt >= 0) {
+            readBounds(q, gt, ctr);
+            q = gt + 1;
+          }
         }
         let body = -1;
         let forPos = -1;
@@ -2588,7 +2661,10 @@ function scanBraces(text: string, path: string, lang: Lang, maxTokens?: number):
         let gk = i + 2;
         if (isP(gk, '[')) {
           const m = match[gk] as number;
-          if (m >= 0 && m < t.n) gk = m + 1;
+          if (m >= 0 && m < t.n) {
+            if (m < i + 120) readBounds(gk, m, ctr);
+            gk = m + 1;
+          }
         }
         if (isId(gk)) goKindWord = s(gk);
       }
@@ -2601,7 +2677,10 @@ function scanBraces(text: string, path: string, lang: Lang, maxTokens?: number):
         if (isId(q) && name === null && !BRACE_KEYWORDS.has(s(q))) name = s(q);
         if (isP(q, '<')) {
           const gt = skipAngle(q, 120);
-          if (gt >= 0) q = gt;
+          if (gt >= 0) {
+            if (lang === 'rust') readBounds(q, gt, ctr);
+            q = gt;
+          }
         }
         if (lang === 'go' && isP(q, '[')) {
           const m = match[q] as number;
@@ -2724,11 +2803,17 @@ function scanBraces(text: string, path: string, lang: Lang, maxTokens?: number):
         let open = nameTok === i ? i + 1 : nameTok + 1;
         if (isP(open, '<')) {
           const gt = skipAngle(open, 200);
-          if (gt >= 0) open = gt + 1;
+          if (gt >= 0) {
+            if (lang === 'rust') readBounds(open, gt, ctr);
+            open = gt + 1;
+          }
         }
         if (lang === 'go' && isP(open, '[')) {
           const m = match[open] as number;
-          if (m >= 0 && m < t.n) open = m + 1;
+          if (m >= 0 && m < t.n) {
+            if (m < i + 200) readBounds(open, m, ctr);
+            open = m + 1;
+          }
         }
         if (isP(open, '(')) {
           const close = match[open] as number;

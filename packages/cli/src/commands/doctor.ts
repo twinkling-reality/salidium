@@ -171,6 +171,7 @@ export async function doctorCommand(options: {
   const collection = await collectionStatus(d, presence, configuredHookPresent());
   const label = collectionStatusLabel(collection);
   lines.push(`collection ${label.charAt(0).toLowerCase()}${label.slice(1)}`);
+  if (collection.unwatched) lines.push(collection.unwatched);
   lines.push(`queue ${queueLabel(collection)}`);
   const store = storeLabel(collection.store);
   lines.push(`store ${store.charAt(0).toLowerCase()}${store.slice(1)}`);

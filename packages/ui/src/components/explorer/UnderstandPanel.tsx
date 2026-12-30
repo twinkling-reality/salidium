@@ -235,6 +235,11 @@ export function UnderstandPanel({
           </div>
         </div>
       )}
+      {(activeTrace?.notes ?? []).map((note) => (
+        <p key={note} className="ex-quiet" data-testid="trace-note">
+          {note}
+        </p>
+      ))}
 
       {loading && !overview ? (
         <div className="ex-canvas-loading">Mapping repository structure...</div>
@@ -283,6 +288,12 @@ export function UnderstandPanel({
           onOpenHistoryForSubsystem={onOpenHistoryForSubsystem}
         />
       ) : null}
+
+      {overview?.leftOut && (
+        <p className="ex-quiet" data-testid="overview-left-out">
+          {overview.leftOut.text}
+        </p>
+      )}
 
       {toolingCount > 0 && (
         <div className="ex-below-sheet">

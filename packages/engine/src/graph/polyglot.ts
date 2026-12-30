@@ -354,7 +354,7 @@ export function buildPolyglotStructuralIndex(input: {
   const importEdges: PolyglotImportEdge[] = [];
   const seenEdge = new Set<string>();
 
-  for (const f of symbols.files) {
+  for (const f of symbols.filesNow) {
     if (!fileSet.has(f.path)) continue;
     if (f.lang !== 'rust' && f.lang !== 'py' && f.lang !== 'go') continue;
     const lang = f.lang as PolyglotLanguage;
@@ -421,7 +421,7 @@ export function buildPolyglotStructuralIndex(input: {
   const declsByLang: Record<PolyglotLanguage, Decl[]> = { rust: [], py: [], go: [] };
 
   for (const d of symbols.decls) {
-    if (d.local) continue;
+    if (d.local || symbols.isOutdated(d)) continue;
     const f = symbols.files[d.file];
     if (!f || !fileSet.has(f.path) || isTestLikePath(f.path)) continue;
     if (f.lang !== 'rust' && f.lang !== 'py' && f.lang !== 'go') continue;

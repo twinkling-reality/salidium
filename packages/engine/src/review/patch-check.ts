@@ -11,20 +11,24 @@
  * - Hard caps on patch byte size (512 KB), file count (64), hunks per file (64), and lines
  *   per file (20,000) to prevent memory/CPU exhaustion on crafted diffs.
  * - Fail-closed path hygiene: rejects absolute paths, `..` traversal, `.git/` paths, NUL bytes,
- *   backslashes, binary patches, `excludeReason`, `overlaySensitiveEntry`, and context mismatches.
- * - Redacts every patched text buffer through `redact()` before indexing.
+ *   backslashes, `excludeReason`, `overlaySensitiveEntry`, and context mismatches. What a patch does
+ *   not show (binary content, links, other repositories) is named and is never a pass.
+ * - Redacts every patched text buffer through `redactFile()` before indexing.
  */
 import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import {
   excludeReason,
+  isDataFile,
   lineCount,
   overlaySensitiveEntry,
-  redact,
+  type Redaction,
+  redactFile,
   safeRelPath,
 } from '@salidium/views';
 import { type AffectedTestsReport, selectAffectedTests } from '../graph/affected-tests.ts';
-import { type InvariantRule, loadRepoInvariants } from '../invariants/registry.ts';
+import { type InvariantRule, readRepoRules } from '../invariants/registry.ts';
+import { LEFT_OUT } from '../links/repo-imports.ts';
 import type { PreciseIndex } from '../precise/index.ts';
 import {
   gitTreeCompare,
@@ -32,9 +36,10 @@ import {
   type OpenSnapshot,
   type SnapshotFile,
 } from '../repo/snapshot.ts';
-import { isOverlaidSnapshot, type WorkingTreeOverlay } from '../repo/working-tree.ts';
+import { isOverlaidSnapshot, notReadIn, type WorkingTreeOverlay } from '../repo/working-tree.ts';
 import type { SymbolIndex } from '../symbols/symbols.ts';
 import { analyzeChangeReview, type ChangeReviewReport } from './change-review.ts';
+import { GATE_INDEX_MS, mayHoldCode, type NotRead, notReadText } from './notRead.ts';
 
 export const DEFAULT_PATCH_LIMITS = {
   maxPatchBytes: 512 * 1024,
@@ -58,6 +63,8 @@ export interface ParsedPatchHunk {
   readonly newStart: number;
   readonly newCount: number;
   readonly lines: readonly string[];
+  /** The file has no line break at its end, before the patch or after it. */
+  readonly openEnd: { readonly before: boolean; readonly after: boolean };
 }
 
 export interface ParsedPatchFile {
@@ -66,6 +73,10 @@ export interface ParsedPatchFile {
   readonly status: 'added' | 'modified' | 'deleted';
   readonly path: string;
   readonly hunks: readonly ParsedPatchHunk[];
+  /** The file whose text it starts from, when that is another one, and whether that one goes. */
+  readonly from?: { readonly path: string; readonly goes: boolean };
+  /** The mode it gets, when the patch changes it. */
+  readonly newMode?: string;
 }
 
 export type PatchCheckVerdict = 'allow' | 'warn' | 'block';
@@ -73,6 +84,8 @@ export type PatchCheckVerdict = 'allow' | 'warn' | 'block';
 export interface AppliedPatchFileSummary {
   readonly path: string;
   readonly status: 'added' | 'modified' | 'deleted';
+  /** The name it had. That one is in the list too, as deleted. */
+  readonly renamedFrom?: string;
   readonly addedLines: number;
   readonly removedLines: number;
 }
@@ -85,6 +98,8 @@ export interface PatchCheckReport {
   readonly rejectedPaths: readonly { readonly path: string; readonly reason: string }[];
   readonly review?: ChangeReviewReport;
   readonly affectedTests?: AffectedTestsReport;
+  /** What the patch does to files that cannot be judged, and the edits in the folder that were not read. */
+  readonly notRead: readonly NotRead[];
   readonly elapsedMs: number;
 }
 
@@ -96,6 +111,8 @@ export interface EvaluateProposedPatchInput {
   readonly baseSymbols?: SymbolIndex | null;
   readonly basePrecise?: PreciseIndex | null;
   readonly invariants?: readonly InvariantRule[];
+  /** A rules file on the disk that is in no commit and in no edit (`rulesOnDiskOnly`). */
+  readonly rulesNotSeen?: readonly NotRead[];
   readonly prefixes?: readonly string[];
   readonly maxHops?: number;
   readonly limits?: PatchCheckLimits;
@@ -103,17 +120,53 @@ export interface EvaluateProposedPatchInput {
 
 const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 const WINDOWS_DRIVE_RE = /^[A-Za-z]:/;
+/** The letters before the two names: `a` and `b`, or those of `diff.mnemonicPrefix`. */
+const GIT_PREFIX = /^"?[abciow]\//;
+const NOT_SHOWN = 'the patch does not show its content, which is not text';
 
-function sanitizeDiffPath(raw: string): {
+/** A name as git writes it: in quotes, with `\\303\\274` for a letter that is not ASCII. */
+function unquoted(raw: string): string {
+  const inside = /^"(.*)"$/.exec(raw)?.[1];
+  if (inside === undefined) return raw;
+  const named: Record<string, string> = { t: '\t', n: '\n', r: '\r', '"': '"', '\\': '\\' };
+  const bytes = inside.replace(/\\([0-7]{3})|\\(.)|([^\\]+)/g, (_, octal, sign, text) =>
+    octal !== undefined
+      ? String.fromCharCode(Number.parseInt(octal, 8))
+      : Buffer.from(text ?? named[sign] ?? '\0', 'utf8').toString('latin1'),
+  );
+  return Buffer.from(bytes, 'latin1').toString('utf8');
+}
+
+/** The names in `Binary files a/x and b/x differ`. Without a pattern, which could take very long. */
+function binaryNotice(line: string): { readonly before: string; readonly after: string } | null {
+  if (!line.startsWith('Binary files ') || !line.endsWith(' differ')) return null;
+  const names = line.slice('Binary files '.length, -' differ'.length);
+  const middle = names.lastIndexOf(' and ');
+  return middle < 0 ? null : { before: names.slice(0, middle), after: names.slice(middle + 5) };
+}
+
+/** The one name in `a/x b/x`, for an entry that has no lines with a name of their own. */
+function nameInHeader(rest: string): string | null {
+  const quoted = /^"(?:[^"\\]|\\.)*"/.exec(rest)?.[0];
+  if (quoted !== undefined) return quoted;
+  const middle = (rest.length - 1) / 2;
+  const [first, second] = [rest.slice(0, middle), rest.slice(middle + 1)];
+  const bare = (name: string): string => name.replace(GIT_PREFIX, '');
+  return rest[middle] === ' ' && bare(first) === bare(second) ? first : null;
+}
+
+function sanitizeDiffPath(
+  raw: string,
+  prefix: RegExp | null = /^[ab]\//,
+): {
   path: string | null;
   isDevNull: boolean;
   reason?: string;
 } {
-  const trimmed = raw.trim().split('\t')[0]?.trim() ?? '';
+  const trimmed = unquoted(raw.trim().split('\t')[0]?.trim() ?? '');
   if (trimmed === '/dev/null') return { path: null, isDevNull: true };
   // Strip optional git `a/` or `b/` prefix ONLY once when present.
-  const stripped =
-    trimmed.startsWith('a/') || trimmed.startsWith('b/') ? trimmed.slice(2) : trimmed;
+  const stripped = prefix ? trimmed.replace(prefix, '') : trimmed;
   if (!stripped || stripped.length > 1024) {
     return { path: null, isDevNull: false, reason: 'invalid-path-length' };
   }
@@ -155,7 +208,12 @@ export function parseUnifiedPatch(
   rawPatch: string,
   limits?: PatchCheckLimits,
 ):
-  | { readonly ok: true; readonly files: readonly ParsedPatchFile[] }
+  | {
+      readonly ok: true;
+      readonly files: readonly ParsedPatchFile[];
+      /** What the patch says about files that it does not show, or that are no files with text. */
+      readonly notJudged: readonly NotRead[];
+    }
   | {
       readonly ok: false;
       readonly reason: string;
@@ -197,198 +255,243 @@ export function parseUnifiedPatch(
   const lines = rawPatch.replace(/\r\n/g, '\n').split('\n');
   const files: ParsedPatchFile[] = [];
   const rejectedPaths: Array<{ path: string; reason: string }> = [];
-  const seenPaths = new Set<string>();
+  const seenPaths = new Map<string, { readonly deleted: boolean; readonly special: boolean }>();
 
+  const notJudged: NotRead[] = [];
   let i = 0;
+  const refuse = (reason: string) => ({ ok: false as const, reason, rejectedPaths });
+  /** The path, or why the patch is refused. */
+  const pathOf = (raw: string, which: string, prefix?: RegExp | null) => {
+    const { path, isDevNull, reason = 'invalid-path' } = sanitizeDiffPath(raw, prefix);
+    if (path !== null || isDevNull) return { path };
+    rejectedPaths.push({ path: raw.slice(0, 120), reason });
+    return refuse(`Refused unsafe ${which} path in patch (${reason}).`);
+  };
+
   while (i < lines.length) {
     const line = lines[i] ?? '';
-    if (line.startsWith('GIT binary patch') || line.startsWith('Binary files ')) {
-      return {
-        ok: false,
-        reason: 'Binary diffs are not supported in read-only check_patch.',
-        rejectedPaths,
-      };
-    }
-
-    // Skip optional `diff --git ...`, `index ...`, `new file mode ...`, `deleted file mode ...` lines.
-    if (!line.startsWith('--- ')) {
+    const git = line.startsWith('diff --git ');
+    if (line.startsWith('diff --cc ') || line.startsWith('diff --combined '))
+      return refuse('This is the diff of a merge, which cannot be checked. Compare two commits.');
+    if (line.startsWith('@@ '))
+      return refuse(`The hunk at patch line ${i + 1} has no file header above it.`);
+    if (line.startsWith('GIT binary patch'))
+      return refuse(`The binary content at patch line ${i + 1} has no file header above it.`);
+    const differ = binaryNotice(line);
+    if (!git && !line.startsWith('--- ') && differ === null) {
       i++;
       continue;
     }
 
-    const oldHeader = line.slice(4);
-    const nextLine = lines[i + 1] ?? '';
-    if (!nextLine.startsWith('+++ ')) {
-      return {
-        ok: false,
-        reason: `Malformed unified diff near line ${i + 1}: expected "+++ " after "--- ".`,
-        rejectedPaths,
-      };
+    let oldPath: string | null = null;
+    let newPath: string | null = null;
+    let from: ParsedPatchFile['from'];
+    let named = false;
+    let shown = differ === null;
+    const modes: { old?: string; new?: string; added?: true; deleted?: true } = {};
+    if (differ !== null) {
+      const at = pathOf(differ.after === '/dev/null' ? differ.before : differ.after, 'target');
+      if ('ok' in at) return at;
+      oldPath = newPath = at.path;
+      named = true;
+      i++;
     }
-    const newHeader = nextLine.slice(4);
-    i += 2;
+    // `i/x w/x` with `diff.mnemonicPrefix`; without both letters it is `diff.noprefix`.
+    const prefix = git
+      ? /^diff --git "?([abciow])\/.* "?([abciow])\//.test(line) && !/^diff --git "?b\//.test(line)
+        ? /^[abciow]\//
+        : null
+      : undefined;
+    const renamed: { from?: string; to?: string; copy?: true } = {};
+    if (git) {
+      i++;
+      for (; i < lines.length; i++) {
+        const cur = lines[i] ?? '';
+        const mode = /^(old|new|deleted file|new file) mode (\d{6})$/.exec(cur);
+        const move = /^(rename|copy) (from|to) (.+)$/.exec(cur);
+        const index = /^index [0-9a-f]+\.\.[0-9a-f]+(?: (\d{6}))?$/.exec(cur);
+        if (mode) {
+          if (mode[1] === 'old' || mode[1] === 'deleted file') modes.old = mode[2] as string;
+          else modes.new = mode[2] as string;
+          if (mode[1] === 'deleted file') modes.deleted = true;
+          if (mode[1] === 'new file') modes.added = true;
+        } else if (move) {
+          renamed[move[2] as 'from' | 'to'] = move[3] as string;
+          if (move[1] === 'copy') renamed.copy = true;
+        } else if (index) {
+          if (index[1] !== undefined) modes.old = modes.new = index[1];
+        } else if (binaryNotice(cur)) shown = false;
+        else if (cur.startsWith('GIT binary patch')) {
+          shown = false;
+          while (i + 1 < lines.length && !lines[i + 1]?.startsWith('diff --git ')) i++;
+        } else if (!/^(?:dis)?similarity index \d+%$/.test(cur)) break;
+      }
+      const name = renamed.to ?? nameInHeader(line.slice('diff --git '.length));
+      const next = lines[i] ?? '';
+      if (!next.startsWith('--- ') && name === null)
+        return refuse(`The file names in "${line.slice(0, 200)}" cannot be told apart.`);
+      if (!next.startsWith('--- ') && next.trim() !== '' && !/^(?:diff --|-- $)/.test(next))
+        return refuse(
+          `Malformed header of ${unquoted(name ?? '').replace(GIT_PREFIX, '')} at patch line ${i + 1}.`,
+        );
+      if (renamed.from !== undefined) {
+        const at = pathOf(renamed.from, 'source', null);
+        if ('ok' in at) return at;
+        from = { path: at.path as string, goes: renamed.copy !== true };
+      }
+      if (name !== null) {
+        const at = pathOf(name, 'target', renamed.to !== undefined ? null : prefix);
+        if ('ok' in at) return at;
+        oldPath = modes.added ? null : at.path;
+        newPath = modes.deleted ? null : at.path;
+        named = true;
+      }
+    }
 
-    const oldParsed = sanitizeDiffPath(oldHeader);
-    const newParsed = sanitizeDiffPath(newHeader);
+    if ((lines[i] ?? '').startsWith('--- ') && differ === null) {
+      const oldHeader = (lines[i] ?? '').slice(4);
+      const nextLine = lines[i + 1] ?? '';
+      if (!nextLine.startsWith('+++ '))
+        return refuse(`Malformed unified diff near line ${i + 1}: expected "+++ " after "--- ".`);
+      i += 2;
+      const before = pathOf(oldHeader, 'source', prefix);
+      if ('ok' in before) return before;
+      const after = pathOf(nextLine.slice(4), 'target', prefix);
+      if ('ok' in after) return after;
+      if (before.path === null && after.path === null)
+        return refuse('Patch entry cannot have both /dev/null source and target.');
+      oldPath = before.path;
+      newPath = after.path;
+    } else if (!named) return refuse(`Malformed header at patch line ${i + 1}.`);
 
-    if (!oldParsed.isDevNull && !oldParsed.path) {
-      rejectedPaths.push({
-        path: oldHeader.slice(0, 120),
-        reason: oldParsed.reason ?? 'invalid-path',
-      });
-      return {
-        ok: false,
-        reason: `Refused unsafe source path in patch (${oldParsed.reason ?? 'invalid-path'}).`,
-        rejectedPaths,
-      };
-    }
-    if (!newParsed.isDevNull && !newParsed.path) {
-      rejectedPaths.push({
-        path: newHeader.slice(0, 120),
-        reason: newParsed.reason ?? 'invalid-path',
-      });
-      return {
-        ok: false,
-        reason: `Refused unsafe target path in patch (${newParsed.reason ?? 'invalid-path'}).`,
-        rejectedPaths,
-      };
-    }
-    if (oldParsed.isDevNull && newParsed.isDevNull) {
-      return {
-        ok: false,
-        reason: 'Patch entry cannot have both /dev/null source and target.',
-        rejectedPaths,
-      };
-    }
-
-    const status: 'added' | 'modified' | 'deleted' = oldParsed.isDevNull
-      ? 'added'
-      : newParsed.isDevNull
-        ? 'deleted'
-        : 'modified';
-    const targetPath = (status === 'deleted' ? oldParsed.path : newParsed.path) as string;
-
-    if (seenPaths.has(targetPath)) {
-      return {
-        ok: false,
-        reason: `Duplicate patch entry for path: ${targetPath}.`,
-        rejectedPaths,
-      };
-    }
-    seenPaths.add(targetPath);
-
-    if (files.length >= maxFiles) {
-      return {
-        ok: false,
-        reason: `Patch touches more than ${maxFiles} files (limit exceeded).`,
-        rejectedPaths,
-      };
-    }
+    const status = from || oldPath === null ? 'added' : newPath === null ? 'deleted' : 'modified';
+    const targetPath = (status === 'deleted' ? oldPath : newPath) as string;
+    const mode = modes.new ?? modes.old;
+    const special = mode === '160000' || mode === '120000';
+    // A file that becomes a link has two entries: the one goes, and the other comes.
+    const earlier = seenPaths.get(targetPath);
+    const turned = status === 'added' && earlier?.deleted && earlier.special !== special;
+    if (earlier && !turned) return refuse(`Duplicate patch entry for path: ${targetPath}.`);
+    seenPaths.set(targetPath, { deleted: status === 'deleted', special });
+    if (seenPaths.size > maxFiles)
+      return refuse(`Patch touches more than ${maxFiles} files (limit exceeded).`);
 
     const hunks: ParsedPatchHunk[] = [];
     while (i < lines.length) {
       const cur = lines[i] ?? '';
-      if (cur.startsWith('diff --git ') || cur.startsWith('--- ')) break;
-      if (cur.startsWith('GIT binary patch') || cur.startsWith('Binary files ')) {
-        return { ok: false, reason: 'Binary diffs are not supported.', rejectedPaths };
-      }
+      if (cur.startsWith('diff --') || cur.startsWith('--- ') || differ !== null) break;
+      // The end of what `git format-patch` writes. Whatever follows has to begin with a header.
+      if (cur === '-- ') break;
       const hm = HUNK_HEADER_RE.exec(cur);
       if (!hm) {
         if (cur.trim().length === 0) {
           i++;
           continue;
         }
-        return {
-          ok: false,
-          reason: `Malformed hunk header in ${targetPath} at patch line ${i + 1}.`,
-          rejectedPaths,
-        };
+        return refuse(`Malformed hunk header in ${targetPath} at patch line ${i + 1}.`);
       }
-      if (hunks.length >= maxHunksPerFile) {
-        return {
-          ok: false,
-          reason: `Too many hunks in ${targetPath} (exceeds cap of ${maxHunksPerFile}).`,
-          rejectedPaths,
-        };
-      }
+      if (hunks.length >= maxHunksPerFile)
+        return refuse(`Too many hunks in ${targetPath} (exceeds cap of ${maxHunksPerFile}).`);
       const oldStart = Number(hm[1]);
       const oldCount = hm[2] !== undefined ? Number(hm[2]) : 1;
       const newStart = Number(hm[3]);
       const newCount = hm[4] !== undefined ? Number(hm[4]) : 1;
-      if (oldCount > 20_000 || newCount > 20_000) {
-        return {
-          ok: false,
-          reason: `Hunk line count exceeds safety cap in ${targetPath}.`,
-          rejectedPaths,
-        };
-      }
+      if (oldCount > 20_000 || newCount > 20_000)
+        return refuse(`Hunk line count exceeds safety cap in ${targetPath}.`);
       i++;
 
       const hunkLines: string[] = [];
+      const openEnd = { before: false, after: false };
       let seenOld = 0;
       let seenNew = 0;
-      while (i < lines.length && (seenOld < oldCount || seenNew < newCount)) {
+      while (i < lines.length) {
         const hl = lines[i] ?? '';
-        if (hl === '\\ No newline at end of file') {
+        // It stands behind the line it is about, so also behind the last one of the hunk.
+        if (hl.startsWith('\\ ')) {
+          const sign = hunkLines.at(-1)?.[0];
+          if (sign !== '+') openEnd.before = true;
+          if (sign !== '-') openEnd.after = true;
           i++;
           continue;
         }
-        const prefix = hl[0];
-        if (prefix === ' ') {
+        if (seenOld >= oldCount && seenNew >= newCount) break;
+        const sign = hl[0];
+        if (sign === '-') seenOld++;
+        else if (sign === '+') seenNew++;
+        else if (sign === ' ' || (hl === '' && i < lines.length - 1)) {
+          // An empty line of the file stands without its space with `diff.suppressBlankEmpty`.
           seenOld++;
           seenNew++;
-          hunkLines.push(hl);
-          i++;
-        } else if (prefix === '-') {
-          seenOld++;
-          hunkLines.push(hl);
-          i++;
-        } else if (prefix === '+') {
-          seenNew++;
-          hunkLines.push(hl);
-          i++;
-        } else if (hl === '' && i === lines.length - 1) {
-          break;
-        } else {
-          return {
-            ok: false,
-            reason: `Malformed hunk line in ${targetPath} at patch line ${i + 1}.`,
-            rejectedPaths,
-          };
-        }
+        } else if (hl === '') break;
+        else return refuse(`Malformed hunk line in ${targetPath} at patch line ${i + 1}.`);
+        hunkLines.push(hl === '' ? ' ' : hl);
+        i++;
       }
-      if (seenOld !== oldCount || seenNew !== newCount) {
-        return {
-          ok: false,
-          reason: `Truncated hunk in ${targetPath}: expected -${oldCount}/+${newCount}, got -${seenOld}/+${seenNew}.`,
-          rejectedPaths,
-        };
-      }
-      hunks.push({ oldStart, oldCount, newStart, newCount, lines: hunkLines });
+      if (seenOld !== oldCount || seenNew !== newCount)
+        return refuse(
+          `Truncated hunk in ${targetPath}: expected -${oldCount}/+${newCount}, got -${seenOld}/+${seenNew}.`,
+        );
+      hunks.push({ oldStart, oldCount, newStart, newCount, lines: hunkLines, openEnd });
     }
 
-    if (hunks.length === 0 && status === 'modified') {
-      return { ok: false, reason: `Modified file ${targetPath} has no hunks.`, rejectedPaths };
+    if (special) {
+      notJudged.push({
+        path: targetPath,
+        reason:
+          mode === '160000'
+            ? 'it is a repository of its own, which was not looked at'
+            : 'it is a link, and what it leads to was not looked at',
+      });
+      continue;
     }
-
+    if (!shown) {
+      notJudged.push({ path: targetPath, reason: NOT_SHOWN });
+      continue;
+    }
+    const newMode = modes.new !== modes.old && !modes.added ? modes.new : undefined;
+    if (hunks.length === 0 && status === 'modified' && newMode === undefined)
+      return refuse(`Modified file ${targetPath} has no hunks.`);
     files.push({
-      oldPath: oldParsed.path,
-      newPath: newParsed.path,
+      oldPath,
+      newPath,
       status,
       path: targetPath,
       hunks,
+      ...(from ? { from } : {}),
+      ...(newMode !== undefined ? { newMode } : {}),
     });
   }
 
-  if (files.length === 0) {
-    return {
-      ok: false,
-      reason: 'No valid unified diff file entries found (expected "--- a/..." and "+++ b/...").',
-      rejectedPaths,
-    };
-  }
+  if (files.length + notJudged.length === 0)
+    return refuse(
+      'No valid unified diff file entries found (expected "--- a/..." and "+++ b/...").',
+    );
+  return { ok: true, files, notJudged };
+}
 
-  return { ok: true, files };
+const MARKER = /\[redacted: [\w-]+\]/;
+
+/**
+ * Whether a line of a patch is the line of the copy. A patch is written from the file on disk, and
+ * the copy hides secrets, so there only what is shown has to agree. The hidden text itself is not
+ * compared: an answer that depends on it would let somebody try out values.
+ */
+function sameLine(kept: string | undefined, line: string): boolean {
+  if (kept === undefined) return false;
+  if (kept === line) return true;
+  const shown = kept.split(MARKER);
+  if (shown.length < 2) return false;
+  const first = shown.shift() as string;
+  const last = shown.pop() as string;
+  const end = line.length - last.length;
+  let at = first.length;
+  if (!line.startsWith(first) || !line.endsWith(last) || end < at) return false;
+  for (const part of shown) {
+    const found = line.indexOf(part, at);
+    if (found < 0 || found + part.length > end) return false;
+    at = found + part.length;
+  }
+  return true;
 }
 
 function applyHunksInMemory(
@@ -403,7 +506,8 @@ function applyHunksInMemory(
       readonly removed: number;
     }
   | { readonly ok: false; readonly reason: string } {
-  if (file.status === 'added') {
+  const after = file.hunks.some((h) => h.openEnd.after);
+  if (file.status === 'added' && !file.from) {
     if (originalText !== null) {
       return { ok: false, reason: `Cannot add ${file.path}: file already exists.` };
     }
@@ -424,7 +528,7 @@ function applyHunksInMemory(
     }
     return {
       ok: true,
-      text: addedLines.length > 0 ? `${addedLines.join('\n')}\n` : '',
+      text: addedLines.length > 0 ? `${addedLines.join('\n')}${after ? '' : '\n'}` : '',
       added: addedLines.length,
       removed: 0,
     };
@@ -467,7 +571,7 @@ function applyHunksInMemory(
       const kind = hl[0];
       const text = hl.slice(1);
       if (kind === ' ') {
-        if (cursor >= origLines.length || origLines[cursor] !== text) {
+        if (!sameLine(origLines[cursor], text)) {
           return {
             ok: false,
             reason: `Hunk context mismatch in ${file.path} near line ${cursor + 1}.`,
@@ -475,7 +579,7 @@ function applyHunksInMemory(
         }
         out.push(origLines[cursor++] as string);
       } else if (kind === '-') {
-        if (cursor >= origLines.length || origLines[cursor] !== text) {
+        if (!sameLine(origLines[cursor], text)) {
           return {
             ok: false,
             reason: `Hunk deletion mismatch in ${file.path} near line ${cursor + 1}.`,
@@ -504,7 +608,10 @@ function applyHunksInMemory(
     return { ok: true, text: null, added: 0, removed: totalRemoved || origLines.length };
   }
 
-  const finalText = out.length > 0 ? `${out.join('\n')}\n` : '';
+  // Without a hunk that reaches the end, the file ends as it did.
+  const openEnd =
+    after || (!hadTrailingNewline && !file.hunks.some((h) => h.openEnd.before) && out.length > 0);
+  const finalText = out.length > 0 ? `${out.join('\n')}${openEnd ? '' : '\n'}` : '';
   return { ok: true, text: finalText, added: totalAdded, removed: totalRemoved };
 }
 
@@ -512,7 +619,7 @@ function buildInMemoryPatchedSnapshot(
   current: OpenSnapshot,
   patchedEntries: ReadonlyMap<
     string,
-    { text: string; sha256: string; size: number; lines: number }
+    { text: string; sha256: string; size: number; lines: number; redactions: Redaction[] }
   >,
   deletedPaths: ReadonlySet<string>,
 ): OpenSnapshot {
@@ -529,7 +636,7 @@ function buildInMemoryPatchedSnapshot(
         size: updated.size,
         lines: updated.lines,
         sha256: updated.sha256,
-        redactions: [],
+        redactions: updated.redactions,
       });
     } else {
       manifestFiles.push(mf);
@@ -545,7 +652,7 @@ function buildInMemoryPatchedSnapshot(
       size: entry.size,
       lines: entry.lines,
       sha256: entry.sha256,
-      redactions: [],
+      redactions: entry.redactions,
     });
   }
   manifestFiles.sort((a, b) => gitTreeCompare(a.path, b.path));
@@ -584,6 +691,18 @@ function buildInMemoryPatchedSnapshot(
   };
 }
 
+/** Why the text of a file that a patch starts from is not known here. Undefined for one that is not there. */
+function whyNotHere(
+  path: string,
+  snapshot: OpenSnapshot,
+  notRead: readonly NotRead[],
+): string | undefined {
+  const reason = snapshot.manifest.dropped?.find((d) => d.path === path)?.reason;
+  return reason !== undefined
+    ? (LEFT_OUT[reason] ?? 'its text is not kept here')
+    : notRead.find((n) => n.path === path)?.reason;
+}
+
 /**
  * Evaluates a proposed unified diff purely in memory (zero disk writes) against
  * `WorkingTreeOverlay` + `InvariantRegistry` + `ChangeReview` + `BoundaryDataflow` +
@@ -608,6 +727,7 @@ export function evaluateProposedPatch(input: EvaluateProposedPatchInput): PatchC
       reasons: [parsed.reason],
       appliedFiles: [],
       rejectedPaths: parsed.rejectedPaths,
+      notRead: [],
       elapsedMs: Math.round((performance.now() - started) * 100) / 100,
     };
   }
@@ -619,16 +739,33 @@ export function evaluateProposedPatch(input: EvaluateProposedPatchInput): PatchC
     baseSnapshot = baseSnapshot.baseSnapshot;
   }
   const prePatchSnapshot = workingTree ? workingTree.wrapSnapshot(baseSnapshot) : baseSnapshot;
+  const notRead = notReadIn(workingTree, input.prefixes);
 
   const patchedEntries = new Map<
     string,
-    { text: string; sha256: string; size: number; lines: number }
+    { text: string; sha256: string; size: number; lines: number; redactions: Redaction[] }
   >();
   const deletedPaths = new Set<string>();
   const appliedFiles: AppliedPatchFileSummary[] = [];
 
+  const notJudged: NotRead[] = [...parsed.notJudged];
+  const modesChanged: string[] = [];
+  const goes = new Set(parsed.files.flatMap((f) => (f.from?.goes ? [f.from.path] : [])));
   for (const file of parsed.files) {
-    const existing = prePatchSnapshot.read(file.path);
+    const source = file.from?.path ?? file.path;
+    // A new file may take the name of one that the same patch moves away.
+    const existing =
+      file.status === 'added' && !file.from && goes.has(file.path)
+        ? null
+        : prePatchSnapshot.read(source);
+    const why =
+      existing || (file.status === 'added' && !file.from)
+        ? undefined
+        : whyNotHere(source, baseSnapshot, notRead);
+    if (why !== undefined) {
+      notJudged.push({ path: file.path, reason: why });
+      continue;
+    }
     const applied = applyHunksInMemory(existing ? existing.text : null, file, maxLinesPerFile);
     if (!applied.ok) {
       return {
@@ -637,8 +774,19 @@ export function evaluateProposedPatch(input: EvaluateProposedPatchInput): PatchC
         reasons: [applied.reason],
         appliedFiles,
         rejectedPaths: [{ path: file.path, reason: 'apply-failed' }],
+        notRead,
         elapsedMs: Math.round((performance.now() - started) * 100) / 100,
       };
+    }
+    if (file.newMode !== undefined) modesChanged.push(`${file.path} changes to ${file.newMode}`);
+    if (file.from?.goes) {
+      deletedPaths.add(file.from.path);
+      appliedFiles.push({
+        path: file.from.path,
+        status: 'deleted',
+        addedLines: 0,
+        removedLines: 0,
+      });
     }
     if (applied.text === null) {
       deletedPaths.add(file.path);
@@ -651,49 +799,43 @@ export function evaluateProposedPatch(input: EvaluateProposedPatchInput): PatchC
           reasons: [`Patched file ${file.path} exceeds byte cap (${maxFileBytes} bytes).`],
           appliedFiles,
           rejectedPaths: [{ path: file.path, reason: 'file-too-large' }],
+          notRead,
           elapsedMs: Math.round((performance.now() - started) * 100) / 100,
         };
       }
-      const { text: redacted } = redact(applied.text);
+      const { text: redacted, redactions } = redactFile(applied.text, {
+        data: isDataFile(file.path),
+      });
       const buf = Buffer.from(redacted, 'utf8');
       patchedEntries.set(file.path, {
         text: redacted,
         sha256: createHash('sha256').update(buf).digest('hex'),
         size: buf.byteLength,
         lines: lineCount(redacted),
+        redactions,
       });
     }
     appliedFiles.push({
       path: file.path,
       status: file.status,
-      addedLines: applied.added,
-      removedLines: applied.removed,
+      ...(file.from?.goes ? { renamedFrom: file.from.path } : {}),
+      // A copy is a file more, with all its lines.
+      addedLines:
+        file.from && !file.from.goes ? (patchedEntries.get(file.path)?.lines ?? 0) : applied.added,
+      removedLines: file.from && !file.from.goes ? 0 : applied.removed,
     });
   }
 
+  for (const path of patchedEntries.keys()) deletedPaths.delete(path);
   const patchedSnapshot = buildInMemoryPatchedSnapshot(
     prePatchSnapshot,
     patchedEntries,
     deletedPaths,
   );
-  const repoRules = loadRepoInvariants(patchedSnapshot);
-  const rules = [...repoRules, ...(input.invariants ?? [])];
-
-  const review = analyzeChangeReview({
-    sourceId: input.sourceId,
-    baseSnapshot: prePatchSnapshot,
-    afterSnapshot: patchedSnapshot,
-    baseSymbols: input.baseSymbols ?? null,
-    basePrecise: input.basePrecise ?? null,
-    invariants: rules,
-    prefixes: input.prefixes,
-    maxImpactHops: input.maxHops,
-    baseRef: 'current',
-    headRef: 'proposed-patch',
-  });
 
   const affectedTests = selectAffectedTests({
     sourceId: input.sourceId,
+    indexMs: GATE_INDEX_MS,
     baseSnapshot: prePatchSnapshot,
     afterSnapshot: patchedSnapshot,
     changedPaths: appliedFiles.map((f) => f.path),
@@ -703,16 +845,53 @@ export function evaluateProposedPatch(input: EvaluateProposedPatchInput): PatchC
     headRef: 'proposed-patch',
   });
 
+  const review = analyzeChangeReview({
+    sourceId: input.sourceId,
+    indexMs: GATE_INDEX_MS,
+    affectedTests,
+    baseSnapshot: prePatchSnapshot,
+    afterSnapshot: patchedSnapshot,
+    baseSymbols: input.baseSymbols ?? null,
+    basePrecise: input.basePrecise ?? null,
+    // The rules of the commit, so that neither the patch nor an edit before it can take one away. Rules
+    // that are not committed yet hold too.
+    rulesFrom: readRepoRules(baseSnapshot).state === 'absent' ? prePatchSnapshot : baseSnapshot,
+    ...(input.invariants ? { invariants: input.invariants } : {}),
+    ...(input.rulesNotSeen ? { rulesNotSeen: input.rulesNotSeen } : {}),
+    prefixes: input.prefixes,
+    maxImpactHops: input.maxHops,
+    baseRef: 'current',
+    headRef: 'proposed-patch',
+  });
+
   const reasons: string[] = [];
-  const mustFails = review.invariantReport?.mustFailed ?? 0;
-  const shouldFails = (review.invariantReport?.violations.length ?? 0) - mustFails;
-  const highDataflow = (review.dataflowFindings ?? []).filter((f) => f.severity === 'high').length;
-  const medDataflow = (review.dataflowFindings ?? []).length - highDataflow;
+  const broken = review.invariantReport?.violations ?? [];
+  const mustFails = broken.filter((v) => v.severity === 'must').length;
+  const shouldFails = broken.length - mustFails;
+  const rulesNotChecked = review.invariantReport?.notRead ?? [];
+  const rulesChange = review.invariantReport?.rulesChange;
+  // A patch that breaks or deletes the rules file ends the rules for every change after it.
+  const endsRules = rulesNotChecked.some(
+    (n) => n.path !== null && appliedFiles.some((f) => f.path === n.path),
+  );
+  const inPatch = review.notRead.filter(
+    (n) => mayHoldCode(n) && !rulesNotChecked.includes(n),
+  ).length;
+  if (inPatch > 0) {
+    reasons.push(
+      `${inPatch} file(s) are hidden here or were not finished in time, so they were not checked to the end.`,
+    );
+  }
+  // The review lists the first flows only, and counts all of them.
+  const highDataflow = review.summary.highDataflowFindingsCount ?? 0;
+  const medDataflow = (review.summary.dataflowFindingsCount ?? 0) - highDataflow;
   const removedContracts = review.contractDiffs.filter((c) => c.change === 'removed').length;
 
   if (mustFails > 0) {
     reasons.push(`${mustFails} blocking (must) architectural invariant violation(s).`);
   }
+  for (const n of rulesNotChecked) reasons.push(`${notReadText(n)}.`);
+  if (rulesChange) reasons.push(rulesChange.text);
   if (highDataflow > 0) {
     reasons.push(
       `${highDataflow} high-severity boundary dataflow finding(s) (SQL/shell injection risk).`,
@@ -726,6 +905,13 @@ export function evaluateProposedPatch(input: EvaluateProposedPatchInput): PatchC
   if (removedContracts > 0) {
     reasons.push(`Removes ${removedContracts} boundary contract endpoint(s).`);
   }
+  const [gone, ...others] = review.blastRadius.stillUsed;
+  if (gone) {
+    const use = gone.uses[0];
+    reasons.push(
+      `Takes away ${gone.name}, which ${use?.path}:${use?.startLine} still uses${others.length > 0 ? `, and ${others.length} more that are still used` : ''}.`,
+    );
+  }
   if (review.summary.soundnessRegressionsCount > 0) {
     reasons.push(`${review.summary.soundnessRegressionsCount} compiler soundness regression(s).`);
   }
@@ -733,22 +919,36 @@ export function evaluateProposedPatch(input: EvaluateProposedPatchInput): PatchC
     reasons.push(`${shouldFails} advisory (should) invariant warning(s).`);
   }
   if (medDataflow > 0) {
-    reasons.push(`${medDataflow} medium-severity boundary dataflow finding(s) (fs-path/raw-html).`);
+    reasons.push(`${medDataflow} medium-severity boundary dataflow finding(s).`);
   }
   if (review.boundaryTestGaps.length > 0) {
     reasons.push(`${review.boundaryTestGaps.length} changed boundary file(s) lack test coverage.`);
   }
+  for (const n of notJudged) reasons.push(`${n.path} was not checked: ${n.reason}.`);
+  for (const text of modesChanged) reasons.push(`The mode of ${text}. That was not judged.`);
+  const unread = notRead.filter(mayHoldCode).length;
+  if (unread > 0) {
+    reasons.push(
+      `${unread} edit(s) in this folder were not read, so the patch was not checked against them.`,
+    );
+  }
   if (reasons.length === 0) {
-    reasons.push('Proposed patch passes invariants, boundary dataflow, and structural checks.');
+    reasons.push('No rule fails, and nothing that Salidium looks for was found in this patch.');
   }
 
   const verdict: PatchCheckVerdict =
     mustFails > 0 ||
+    endsRules ||
     highDataflow > 0 ||
     review.blastRadius.newCycles.length > 0 ||
     removedContracts > 0
       ? 'block'
-      : shouldFails > 0 ||
+      : unread > 0 ||
+          notJudged.some(mayHoldCode) ||
+          inPatch > 0 ||
+          shouldFails > 0 ||
+          rulesNotChecked.length > 0 ||
+          (rulesChange && rulesChange.removed.length + rulesChange.changed.length > 0) ||
           medDataflow > 0 ||
           review.summary.soundnessRegressionsCount > 0 ||
           review.summary.riskLevel === 'high' ||
@@ -764,6 +964,7 @@ export function evaluateProposedPatch(input: EvaluateProposedPatchInput): PatchC
     rejectedPaths: [],
     review,
     affectedTests,
+    notRead: [...notJudged, ...notRead],
     elapsedMs: Math.round((performance.now() - started) * 100) / 100,
   };
 }

@@ -11,8 +11,10 @@
  * - `boundary-test-required`: protocol boundary handlers must carry test coverage
  */
 
-import { posix } from 'node:path';
+import { lstatSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { isDeepStrictEqual } from 'node:util';
 import {
   excludeReason,
   inPrefixes,
@@ -23,13 +25,21 @@ import {
   safeRelPath,
   scrubText,
 } from '@salidium/views';
-import { computeArchMap } from '../analytics/analytics.ts';
-import { buildPolyglotStructuralIndex } from '../graph/polyglot.ts';
+import {
+  type ArchGap,
+  computeWholeArchMap,
+  repoImportsOf,
+  type WholeArchMap,
+} from '../analytics/analytics.ts';
 import { extractLinks } from '../links/extract.ts';
+import { moduleCycles } from '../links/module-cycles.ts';
+import { importFamily } from '../links/repo-imports.ts';
 import type { WorkspaceLinks } from '../links/resolve.ts';
 import type { Endpoint, LinkKind, SourceLinks } from '../links/types.ts';
 import type { PreciseIndex } from '../precise/index.ts';
+import { gitSync } from '../repo/git.ts';
 import type { OpenSnapshot } from '../repo/snapshot.ts';
+import type { NotRead } from '../review/notRead.ts';
 import { SymbolIndex } from '../symbols/symbols.ts';
 
 export type InvariantSeverity = 'must' | 'should';
@@ -108,6 +118,10 @@ export interface InvariantRuleResult {
   severity: InvariantSeverity;
   description: string;
   status: 'pass' | 'fail' | 'unverified';
+  /** Not checked because the caller asked for other folders. Such a rule stops no gate. */
+  outOfScope?: true;
+  /** Folders that the rule names and that hold no file. */
+  absent?: string[];
   summary: string;
   violations: InvariantViolation[];
 }
@@ -120,9 +134,24 @@ export interface InvariantCheckReport {
   failed: number;
   unverified: number;
   mustFailed: number;
+  /** Rules of severity `must` that could not be checked. A gate does not pass with one of them. */
+  mustUnverified: number;
   results: InvariantRuleResult[];
   violations: InvariantViolation[];
+  /** What stops a gate although no rule is broken: a rules file or a must-rule that was not checked. */
+  notRead: NotRead[];
+  /** Present when the change that is checked also changes the rules. */
+  rulesChange?: RulesChange;
   elapsedMs: number;
+}
+
+/** What a change does to the rules themselves, by the ids of the rules. */
+export interface RulesChange {
+  added: string[];
+  removed: string[];
+  changed: string[];
+  /** The same in one or two sentences. */
+  text: string;
 }
 
 export interface VerifyInvariantsInput {
@@ -135,6 +164,8 @@ export interface VerifyInvariantsInput {
   workspaceLinks?: WorkspaceLinks | null;
   prefixes?: readonly string[];
   scrubRoots?: readonly string[];
+  /** The files that a change adds or edits, when a change is checked. */
+  edited?: ReadonlySet<string>;
 }
 
 export const REPO_INVARIANTS_PATH = '.salidium/invariants.json';
@@ -144,7 +175,8 @@ const SAFE_SYMBOL_RE = /^[A-Za-z_$][A-Za-z0-9_$.]{0,127}$/;
 const VALID_LINK_KINDS = new Set<LinkKind>(['package', 'http', 'interface', 'name', 'bridge']);
 const MAX_RULES = 64;
 const MAX_FORBIDDEN_TARGETS = 24;
-const MAX_VIOLATIONS_PER_RULE = 24;
+/** A rule is not looked at further behind so many. */
+export const MAX_VIOLATIONS_PER_RULE = 24;
 
 function cleanText(raw: string, roots: readonly string[] = []): string {
   return (
@@ -167,6 +199,11 @@ function normalizeRulePrefix(raw: unknown): string | null {
 function matchesPrefix(path: string, prefix: string): boolean {
   if (prefix === '') return true;
   return path === prefix || path.startsWith(`${prefix}/`);
+}
+
+function matchesAnyFile(paths: Iterable<string>, prefix: string): boolean {
+  for (const path of paths) if (matchesPrefix(path, prefix)) return true;
+  return false;
 }
 
 function makeLoc(
@@ -233,6 +270,17 @@ export function parseInvariantConfig(
       scopePrefix = p;
     }
 
+    /** A number that a rule may leave out. One that is there and is wrong would be a limit that is off. */
+    let wrong: string | undefined;
+    const whole = (name: string, min: number, max: number): number | undefined => {
+      const value = o[name];
+      if (value === undefined || value === null) return undefined;
+      if (typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max)
+        return value;
+      wrong ??= `rule "${id}" needs a whole number ${max === Number.MAX_SAFE_INTEGER ? `of ${min} or more` : `from ${min} to ${max}`} for ${name}`;
+      return undefined;
+    };
+
     switch (o.kind) {
       case 'layer-boundary': {
         const fromPrefix = normalizeRulePrefix(o.fromPrefix);
@@ -265,13 +313,8 @@ export function parseInvariantConfig(
         break;
       }
       case 'zero-cycles': {
-        const archDepth =
-          typeof o.archDepth === 'number' &&
-          Number.isInteger(o.archDepth) &&
-          o.archDepth >= 1 &&
-          o.archDepth <= 4
-            ? o.archDepth
-            : undefined;
+        const archDepth = whole('archDepth', 1, 4);
+        if (wrong !== undefined) return { ok: false, error: wrong };
         rules.push({
           id,
           description,
@@ -344,31 +387,13 @@ export function parseInvariantConfig(
         break;
       }
       case 'coupling-threshold': {
-        const archDepth =
-          typeof o.archDepth === 'number' &&
-          Number.isInteger(o.archDepth) &&
-          o.archDepth >= 1 &&
-          o.archDepth <= 4
-            ? o.archDepth
-            : undefined;
-        const maxSubsystemFanIn =
-          typeof o.maxSubsystemFanIn === 'number' &&
-          Number.isInteger(o.maxSubsystemFanIn) &&
-          o.maxSubsystemFanIn >= 0
-            ? o.maxSubsystemFanIn
-            : undefined;
-        const maxSubsystemFanOut =
-          typeof o.maxSubsystemFanOut === 'number' &&
-          Number.isInteger(o.maxSubsystemFanOut) &&
-          o.maxSubsystemFanOut >= 0
-            ? o.maxSubsystemFanOut
-            : undefined;
-        const maxSymbolFanIn =
-          typeof o.maxSymbolFanIn === 'number' &&
-          Number.isInteger(o.maxSymbolFanIn) &&
-          o.maxSymbolFanIn >= 0
-            ? o.maxSymbolFanIn
-            : undefined;
+        const archDepth = whole('archDepth', 1, 4);
+        const [maxSubsystemFanIn, maxSubsystemFanOut, maxSymbolFanIn] = [
+          'maxSubsystemFanIn',
+          'maxSubsystemFanOut',
+          'maxSymbolFanIn',
+        ].map((name) => whole(name, 0, Number.MAX_SAFE_INTEGER));
+        if (wrong !== undefined) return { ok: false, error: wrong };
         if (
           maxSubsystemFanIn === undefined &&
           maxSubsystemFanOut === undefined &&
@@ -400,27 +425,287 @@ export function parseInvariantConfig(
         break;
       }
       default:
-        return { ok: false, error: `rule "${id}" has unsupported kind` };
+        return {
+          ok: false,
+          error: `rule "${id}" has the unknown kind "${cleanText(String(o.kind)).slice(0, 40)}"`,
+        };
     }
   }
 
   return { ok: true, rules };
 }
 
-/**
- * Loads declared architectural invariants from `.salidium/invariants.json` inside a redacted
- * `OpenSnapshot` (never touches the raw filesystem). Returns empty array when absent or invalid.
- */
-export function loadRepoInvariants(snapshot: OpenSnapshot): InvariantRule[] {
+/** What the rules file of one state of a repository holds. One that cannot be used is not "no rules". */
+export type RepoRules =
+  | { state: 'absent' }
+  | { state: 'read'; rules: InvariantRule[] }
+  | { state: 'unusable'; reason: string };
+
+const MAX_RULES_FILE_CHARS = 200_000;
+
+/** Some editors begin a file with a byte order mark, and JSON does not know it. */
+export const withoutMark = (text: string): string => text.replace(/^\uFEFF/, '');
+
+/** Reads `.salidium/invariants.json` from a redacted `OpenSnapshot`, never from the raw filesystem. */
+export function readRepoRules(snapshot: OpenSnapshot): RepoRules {
   const file = snapshot.read(REPO_INVARIANTS_PATH);
-  if (!file || file.text.length > 200_000) return [];
+  if (!file) {
+    const dropped = snapshot.manifest.dropped?.find((d) => d.path === REPO_INVARIANTS_PATH);
+    return dropped
+      ? { state: 'unusable', reason: `the file could not be read (${dropped.reason})` }
+      : { state: 'absent' };
+  }
+  if (file.text.length > MAX_RULES_FILE_CHARS) {
+    return { state: 'unusable', reason: 'the file is longer than 200,000 characters' };
+  }
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(file.text) as unknown;
-    const checked = parseInvariantConfig(parsed);
-    return checked.ok ? checked.rules : [];
+    parsed = JSON.parse(withoutMark(file.text));
+  } catch (error) {
+    // The rest of the message quotes the file.
+    const place = /line \d+ column \d+/.exec(error instanceof Error ? error.message : '')?.[0];
+    return { state: 'unusable', reason: `not valid JSON${place ? ` (${place})` : ''}` };
+  }
+  const checked = parseInvariantConfig(parsed);
+  return checked.ok
+    ? { state: 'read', rules: checked.rules }
+    : { state: 'unusable', reason: checked.error };
+}
+
+/** The rules of a repository, and none when its rules file is absent or cannot be used. */
+export function loadRepoInvariants(snapshot: OpenSnapshot): InvariantRule[] {
+  const found = readRepoRules(snapshot);
+  return found.state === 'read' ? found.rules : [];
+}
+
+/** Why the rules of a file are not checked, for `notRead`. Empty when they are, or when there is no file. */
+export function rulesNotRead(found: RepoRules): NotRead[] {
+  if (found.state !== 'unusable') return [];
+  return [
+    {
+      path: REPO_INVARIANTS_PATH,
+      reason: `the rules in this file were not checked, because it cannot be used: ${found.reason}`,
+    },
+  ];
+}
+
+/** What a person should know about the rules, although it stops nothing. One sentence or two each. */
+export function rulesNotes(snapshot: OpenSnapshot, report?: InvariantCheckReport): string[] {
+  const some = (all: readonly string[]): string =>
+    `${cleanText(all.slice(0, 5).join(', '))}${all.length > 5 ? ` and ${all.length - 5} more` : ''}`;
+  const elsewhere = snapshot.manifest.files.flatMap(({ path }) =>
+    path.endsWith(`/${REPO_INVARIANTS_PATH}`) ? [path] : [],
+  );
+  // A must-rule that was not checked for this is in `notRead`.
+  const empty = (report?.results ?? []).flatMap((r) =>
+    r.absent && !(r.severity === 'must' && r.status === 'unverified')
+      ? [`${r.ruleId} (${r.absent.join(', ')})`]
+      : [],
+  );
+  return [
+    ...(empty.length > 0
+      ? [
+          `${empty.length === 1 ? 'This rule names' : 'These rules name'} a folder without files: ${some(empty)}. Correct the rule if the folder has another name now.`,
+        ]
+      : []),
+    ...(elsewhere.length > 0
+      ? [
+          `${some(elsewhere)} ${elsewhere.length === 1 ? 'is' : 'are'} not used. Salidium reads only ${REPO_INVARIANTS_PATH} at the top of the repository.`,
+        ]
+      : []),
+  ];
+}
+
+/**
+ * A rules file that lies on the disk and is in none of the states that were checked: git ignores it, or
+ * it is not committed and only commits were looked at. Between two commits (`range`) a file that is just
+ * not committed yet is no part of the question, so only an ignored one is told.
+ */
+export function rulesOnDiskOnly(
+  repoRoot: string,
+  states: readonly OpenSnapshot[],
+  range = false,
+): NotRead[] {
+  if (states.some((state) => readRepoRules(state).state !== 'absent')) return [];
+  try {
+    if (!lstatSync(join(repoRoot, REPO_INVARIANTS_PATH)).isFile()) return [];
   } catch {
     return [];
   }
+  if (range && gitSync(repoRoot, ['check-ignore', '--', REPO_INVARIANTS_PATH]) === null) return [];
+  return [
+    {
+      path: REPO_INVARIANTS_PATH,
+      reason:
+        'the rules in this file were not checked, because git ignores it or it is not committed. Add it to git, or name it with --invariants',
+    },
+  ];
+}
+
+function rulesChangeText(added: string[], removed: string[], changed: string[]): string {
+  const parts = [
+    ...(removed.length > 0 ? [`${removed.join(', ')} taken out`] : []),
+    ...(changed.length > 0 ? [`${changed.join(', ')} changed`] : []),
+    ...(added.length > 0 ? [`${added.join(', ')} added`] : []),
+  ];
+  const kept = removed.length + changed.length > 0;
+  return `The rules in ${REPO_INVARIANTS_PATH} are edited too: ${parts.join('; ')}.${kept ? ' The rules from before were checked.' : ''}`;
+}
+
+const hasFolder = (snapshot: OpenSnapshot, folder: string): boolean =>
+  snapshot.manifest.files.some((f) => matchesPrefix(f.path, folder)) ||
+  snapshot.manifest.dropped.some((f) => matchesPrefix(f.path, folder));
+
+/**
+ * Where a folder of a rule went: the folders that have at least half of its files now, by their place
+ * in it or by their text. Empty when the folder is still there, was not there, or is really gone.
+ */
+function movedTo(before: OpenSnapshot, after: OpenSnapshot, folder: string): string[] {
+  const old = before.manifest.files.filter((f) => matchesPrefix(f.path, folder));
+  if (old.length === 0 || hasFolder(after, folder)) return [];
+  const known = new Set(before.manifest.files.map((f) => f.path));
+  const byName = new Map<string, string[]>();
+  const byText = new Map<string, string>();
+  for (const { path, sha256 } of after.manifest.files) {
+    if (known.has(path)) continue;
+    const name = posix.basename(path);
+    byName.set(name, [...(byName.get(name) ?? []), path]);
+    byText.set(sha256, path);
+  }
+  const files = new Map<string, string[]>();
+  for (const { path, sha256 } of old) {
+    const inside = path === folder ? posix.basename(path) : path.slice(folder.length + 1);
+    const tops = (byName.get(posix.basename(path)) ?? [])
+      .slice(0, 40)
+      .flatMap((p) => (p.endsWith(`/${inside}`) ? [p.slice(0, -inside.length - 1)] : []));
+    const same = byText.get(sha256);
+    if (tops.length === 0 && same !== undefined) tops.push(posix.dirname(same));
+    for (const top of tops) files.set(top, [...(files.get(top) ?? []), path]);
+  }
+  const found = new Set<string>();
+  const places: string[] = [];
+  for (const [top, paths] of [...files].sort(
+    (a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1),
+  )) {
+    if (paths.every((path) => found.has(path))) continue;
+    for (const path of paths) found.add(path);
+    places.push(top);
+    if (found.size * 2 >= old.length) return places;
+  }
+  return [];
+}
+
+/** The folders that a rule names, by what they are for. */
+const foldersOf = (rule: InvariantRule | undefined): readonly string[][] => [
+  rule?.kind === 'layer-boundary' ? [rule.fromPrefix] : [],
+  rule?.kind === 'layer-boundary' ? rule.forbiddenTargetPrefixes : [],
+  rule?.scopePrefix ? [rule.scopePrefix] : [],
+];
+
+/**
+ * Checks a change with the rules from before it, so that it cannot take away the rule that stops it.
+ * Rules that it adds are checked too, and a rule that it changes is checked in both forms. When a folder
+ * of a rule gets another name, the rule does not hold there until it names the new one.
+ */
+export function verifyInvariantsOfChange(
+  input: Omit<VerifyInvariantsInput, 'rules'> & {
+    before: OpenSnapshot;
+    /** Rules of the caller. One with the id of a rule of the repository takes its place. */
+    extraRules?: readonly InvariantRule[];
+    /** What the caller knows about rules that are in neither state (`rulesOnDiskOnly`). */
+    rulesNotSeen?: readonly NotRead[];
+  },
+): InvariantCheckReport | undefined {
+  const { before, extraRules = [], rulesNotSeen = [], ...rest } = input;
+  const now = readRepoRules(input.snapshot);
+  const then = before === input.snapshot ? now : readRepoRules(before);
+  const own = new Set(extraRules.map((r) => r.id));
+  const rulesOf = (found: RepoRules): InvariantRule[] =>
+    found.state === 'read' ? found.rules.filter((r) => !own.has(r.id)) : [];
+  const thenById = new Map(rulesOf(then).map((r) => [r.id, r]));
+  const nowById = new Map(rulesOf(now).map((r) => [r.id, r]));
+
+  const added = [...nowById.keys()].filter((id) => !thenById.has(id));
+  const changed = [...nowById.keys()].filter(
+    (id) => thenById.has(id) && !isDeepStrictEqual(thenById.get(id), nowById.get(id)),
+  );
+  const removed = now.state === 'read' ? [...thenById.keys()].filter((id) => !nowById.has(id)) : [];
+
+  const notRead = [...rulesNotRead(now), ...rulesNotSeen];
+  if (now.state === 'absent' && then.state !== 'absent') {
+    notRead.push({
+      path: REPO_INVARIANTS_PATH,
+      reason:
+        'the rules file is deleted. The rules from before were checked, and later changes would have none',
+    });
+  }
+  const rulesChange: RulesChange | undefined =
+    then.state === 'unusable' && now.state === 'read'
+      ? {
+          added,
+          removed,
+          changed,
+          text: `${REPO_INVARIANTS_PATH} could not be used before (${then.reason}). The rules in it now were checked.`,
+        }
+      : then.state === 'read' && added.length + removed.length + changed.length > 0
+        ? { added, removed, changed, text: rulesChangeText(added, removed, changed) }
+        : undefined;
+
+  const rules = [
+    ...thenById.values(),
+    ...added.map((id) => nowById.get(id) as InvariantRule),
+    ...extraRules,
+  ];
+  if (rules.length === 0 && notRead.length === 0 && !rulesChange) return undefined;
+
+  const old = new Map(before.manifest.files.map((f) => [f.path, f.sha256]));
+  const edited = new Set(
+    input.snapshot.manifest.files.flatMap((f) => (old.get(f.path) === f.sha256 ? [] : [f.path])),
+  );
+  const report = verifyInvariants({ ...rest, rules, edited });
+  const next = changed.map((id) => nowById.get(id) as InvariantRule);
+  const fresh = next.length === 0 ? [] : verifyInvariants({ ...rest, rules: next, edited }).results;
+  // The old form of a rule may name a folder that this change renames. Then the new one counts.
+  const settled = new Set(fresh.filter((r) => r.status !== 'unverified').map((r) => r.ruleId));
+  const givenBefore = new Map([...thenById, ...extraRules.map((r) => [r.id, r] as const)]);
+  /** The first folder of a rule that has another name now, which the rule does not name. */
+  const renamed = (rule: InvariantRule): string | undefined => {
+    const named = foldersOf(nowById.get(rule.id));
+    for (const [use, folders] of foldersOf(rule).entries())
+      for (const folder of folders) {
+        const to = (
+          before === input.snapshot ? [] : movedTo(before, input.snapshot, folder)
+        ).filter((place) => !named[use]?.some((f) => matchesPrefix(place, f)));
+        if (to.length > 0)
+          return `${folder} is ${to.join(' and ')} now. Name ${to.length === 1 ? 'that folder' : 'those folders'} in the rule, so that it holds there too.`;
+      }
+    return undefined;
+  };
+  report.results = [
+    ...report.results.flatMap((r): InvariantRuleResult[] => {
+      const rule = givenBefore.get(r.ruleId);
+      if (rule === undefined) return [r];
+      const summary = r.status === 'fail' || r.outOfScope ? undefined : renamed(rule);
+      if (summary !== undefined)
+        return [{ ...r, status: 'unverified', summary: cleanText(summary, rest.scrubRoots) }];
+      if (changed.includes(r.ruleId))
+        return r.status === 'unverified' && settled.has(r.ruleId)
+          ? []
+          : [{ ...r, summary: `As it was before: ${r.summary}` }];
+      // The folder is gone, and its rule with it.
+      const over = foldersOf(rule).some(
+        (f, use) => use !== 1 && f.some((p) => !hasFolder(input.snapshot, p)),
+      );
+      return r.status === 'unverified' && removed.includes(r.ruleId) && over ? [] : [r];
+    }),
+    ...fresh,
+  ];
+  countResults(report);
+  return {
+    ...report,
+    notRead: [...notRead, ...report.notRead],
+    ...(rulesChange ? { rulesChange } : {}),
+  };
 }
 
 /**
@@ -435,10 +720,15 @@ export function extractBaselineInvariants(input: {
 }): InvariantRule[] {
   const depth = Math.max(1, Math.min(4, input.archDepth ?? 2));
   const rules: InvariantRule[] = [];
-  const arch = computeArchMap(input.snapshot, '', depth, input.prefixes);
+  const arch = computeWholeArchMap(input.snapshot, '', depth, input.prefixes);
 
   // 1. If the repository currently has zero subsystem cycles, codify zero-cycles as a baseline invariant.
-  if (detectSubsystemCycles(arch.edges).length === 0 && arch.modules.length >= 2) {
+  // Not where that cannot be known, because the gate could never pass.
+  if (
+    arch.modules.length >= 2 &&
+    moduleCycles(arch.edges, 1).length === 0 &&
+    openCycle(arch).length === 0
+  ) {
     rules.push({
       id: 'INV-ZERO-CYCLES',
       kind: 'zero-cycles',
@@ -528,105 +818,37 @@ export function extractBaselineInvariants(input: {
   return rules;
 }
 
-function detectSubsystemCycles(edges: ReadonlyArray<{ from: string; to: string }>): string[][] {
-  const adj = new Map<string, string[]>();
-  const nodes = new Set<string>();
-  for (const e of edges) {
-    if (e.from === e.to) continue;
-    nodes.add(e.from);
-    nodes.add(e.to);
-    const list = adj.get(e.from);
-    if (list) list.push(e.to);
-    else adj.set(e.from, [e.to]);
-  }
-  const sorted = [...nodes].sort();
-  for (const list of adj.values()) list.sort();
-
-  const seen = new Set<string>();
-  const cycles: string[][] = [];
-  const state = new Map<string, 0 | 1 | 2>();
-  const stack: string[] = [];
-
-  const dfs = (u: string): void => {
-    if (cycles.length >= 24) return;
-    state.set(u, 1);
-    stack.push(u);
-    for (const v of adj.get(u) ?? []) {
-      const st = state.get(v) ?? 0;
-      if (st === 1) {
-        const idx = stack.indexOf(v);
-        if (idx >= 0) {
-          const cyc = stack.slice(idx);
-          const minNode = [...cyc].sort()[0] ?? '';
-          const rot = cyc.indexOf(minNode);
-          const canonical = rot > 0 ? [...cyc.slice(rot), ...cyc.slice(0, rot)] : cyc;
-          const key = canonical.join('->');
-          if (!seen.has(key)) {
-            seen.add(key);
-            cycles.push(canonical);
-          }
-        }
-      } else if (st === 0) {
-        dfs(v);
-      }
-    }
-    stack.pop();
-    state.set(u, 2);
-  };
-
-  for (const n of sorted) {
-    if ((state.get(n) ?? 0) === 0) dfs(n);
-  }
-  return cycles;
+/** The first few reasons why a rule could not be checked, and how many more there are. */
+function whyOpen(reasons: Iterable<string>): string {
+  const all = [...new Set(reasons)];
+  const more = all.length > 3 ? ` (and ${(all.length - 3).toLocaleString('en-US')} more)` : '';
+  return `${all.slice(0, 3).join('; ')}${more}`;
 }
 
-function resolveJsRelativeTarget(
-  fromPath: string,
-  spec: string,
-  fileSet: ReadonlySet<string>,
-): string | null {
-  if (!spec.startsWith('.')) return null;
-  const clean = spec.split(/[?#]/)[0] ?? '';
-  if (!clean) return null;
-  const dir = posix.dirname(fromPath);
-  const base = posix.normalize(dir === '.' ? clean : posix.join(dir, clean));
-  if (!base || base === '.' || base.startsWith('..') || base.startsWith('/')) return null;
-  if (fileSet.has(base)) return base;
-  const swap: Readonly<Record<string, readonly string[]>> = {
-    '.js': ['.ts', '.tsx', '.mts'],
-    '.jsx': ['.tsx', '.ts'],
-    '.mjs': ['.mts', '.ts'],
-    '.cjs': ['.cts', '.ts'],
-  };
-  for (const [jsExt, tsExts] of Object.entries(swap)) {
-    if (base.endsWith(jsExt)) {
-      const stem = base.slice(0, -jsExt.length);
-      for (const alt of tsExts) {
-        if (fileSet.has(`${stem}${alt}`)) return `${stem}${alt}`;
-      }
-    }
-  }
-  for (const ext of ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']) {
-    if (fileSet.has(`${base}${ext}`)) return `${base}${ext}`;
-  }
-  for (const idx of ['/index.ts', '/index.tsx', '/index.js', '/index.mjs']) {
-    if (fileSet.has(`${base}${idx}`)) return `${base}${idx}`;
-  }
-  return null;
+/** Why a cycle may be there that no known import shows. Empty when the gaps cannot close one. */
+function openCycle(arch: WholeArchMap): string[] {
+  if (arch.gaps.length === 0) return [];
+  const why = new Map<string, string>();
+  for (const { from, to, reason } of arch.gaps)
+    for (const target of to)
+      if (!why.has(`${from}\0${target}`)) why.set(`${from}\0${target}`, reason);
+  const maybe = [...why.keys()].map((key) => {
+    const [from, to] = key.split('\0') as [string, string];
+    return { from, to };
+  });
+  const known = new Set(arch.edges.map((e) => `${e.from}\0${e.to}`));
+  return moduleCycles([...arch.edges, ...maybe]).flatMap((cycle) =>
+    cycle.flatMap((from, i) => {
+      const key = `${from}\0${cycle[(i + 1) % cycle.length]}`;
+      return known.has(key) ? [] : (why.get(key) ?? []);
+    }),
+  );
 }
 
 /**
  * Verifies a set of architectural invariants deterministically against an `OpenSnapshot` and
  * engine indexes, returning Loc-anchored violations with strict soundness honesty.
  */
-type FileImportEdge = {
-  fromPath: string;
-  toPath: string;
-  line: number;
-  specifier: string;
-};
-
-const FILE_IMPORT_EDGES_CACHE = new WeakMap<SymbolIndex, Map<string, readonly FileImportEdge[]>>();
 const ALLOWED_MANIFEST_CACHE = new WeakMap<
   OpenSnapshot,
   Map<
@@ -634,6 +856,26 @@ const ALLOWED_MANIFEST_CACHE = new WeakMap<
     { filesRef: readonly unknown[]; fileSet: Set<string>; lineCounts: Map<string, number> }
   >
 >();
+
+/** Fills in everything in a report that follows from its results. */
+function countResults(report: InvariantCheckReport): InvariantCheckReport {
+  const { results } = report;
+  const count = (status: InvariantRuleResult['status']) =>
+    results.filter((r) => r.status === status);
+  const mustUnverified = count('unverified').filter((r) => r.severity === 'must' && !r.outOfScope);
+  report.totalRules = results.length;
+  report.passed = count('pass').length;
+  report.failed = count('fail').length;
+  report.unverified = count('unverified').length;
+  report.mustFailed = count('fail').filter((r) => r.severity === 'must').length;
+  report.mustUnverified = mustUnverified.length;
+  report.violations = results.flatMap((r) => r.violations);
+  report.notRead = mustUnverified.map((r) => ({
+    path: null,
+    reason: `rule ${r.ruleId} was not checked: ${r.summary.replace(/\.$/, '')}`,
+  }));
+  return report;
+}
 
 export function verifyInvariants(input: VerifyInvariantsInput): InvariantCheckReport {
   const started = performance.now();
@@ -643,13 +885,6 @@ export function verifyInvariants(input: VerifyInvariantsInput): InvariantCheckRe
   const precise = input.precise ?? null;
   const sourceLinks = input.sourceLinks ?? extractLinks(sourceId, snapshot, { deadlineMs: 1_500 });
   const workspaceLinks = input.workspaceLinks ?? null;
-  const polyglot = buildPolyglotStructuralIndex({
-    sourceId,
-    snapshot,
-    symbols,
-    prefixes: input.prefixes,
-  });
-
   const prefixKey =
     input.prefixes && input.prefixes.length > 0 ? input.prefixes.join('\u0001') : '*';
   let byPrefixManifest = ALLOWED_MANIFEST_CACHE.get(snapshot);
@@ -681,117 +916,129 @@ export function verifyInvariants(input: VerifyInvariantsInput): InvariantCheckRe
     byPrefixManifest.set(prefixKey, { filesRef: snapshot.manifest.files, fileSet, lineCounts });
   }
 
-  const getFileImportEdges = (): readonly FileImportEdge[] => {
-    const edgeKey = `${snapshot.commit}\u0000${input.prefixes && input.prefixes.length > 0 ? input.prefixes.join('\u0001') : '*'}`;
-    let byKey = FILE_IMPORT_EDGES_CACHE.get(symbols);
-    const cached = byKey?.get(edgeKey);
-    if (cached) return cached;
-    const edges: FileImportEdge[] = [];
-    for (const f of symbols.files) {
-      if (!fileSet.has(f.path)) continue;
-      if (f.lang === 'js') {
-        for (const imp of f.imports) {
-          const target = resolveJsRelativeTarget(f.path, imp.from, fileSet);
-          if (target && target !== f.path) {
-            edges.push({
-              fromPath: f.path,
-              toPath: target,
-              line: Math.max(1, imp.line),
-              specifier: imp.from,
-            });
-          }
-        }
-        for (const re of f.reexports) {
-          const target = resolveJsRelativeTarget(f.path, re.from, fileSet);
-          if (target && target !== f.path) {
-            edges.push({ fromPath: f.path, toPath: target, line: 1, specifier: re.from });
-          }
-        }
-      }
-    }
-    for (const pe of polyglot.importEdges) {
-      edges.push({
-        fromPath: pe.fromPath,
-        toPath: pe.toPath,
-        line: pe.line,
-        specifier: pe.specifier,
-      });
-    }
-    if (!byKey) {
-      byKey = new Map();
-      FILE_IMPORT_EDGES_CACHE.set(symbols, byKey);
-    }
-    byKey.set(edgeKey, edges);
-    return edges;
-  };
-
+  /** Why a rule about endpoints cannot be checked. */
+  const linksOpen = sourceLinks.stats.partial
+    ? 'Not all files were searched for endpoints, because it took too long or there are too many.'
+    : null;
   const results: InvariantRuleResult[] = [];
-  const allViolations: InvariantViolation[] = [];
 
-  for (const rule of input.rules.slice(0, MAX_RULES)) {
+  // Each file holds at most `MAX_RULES`. What comes together from two of them is all checked.
+  for (const rule of input.rules) {
     const violations: InvariantViolation[] = [];
 
-    if (rule.kind === 'layer-boundary') {
+    const [field, folder] =
+      rule.kind === 'layer-boundary' && !matchesAnyFile(fileSet, rule.fromPrefix)
+        ? ['fromPrefix', rule.fromPrefix]
+        : ['scopePrefix', rule.scopePrefix ?? ''];
+    if (folder !== '' && !matchesAnyFile(fileSet, folder)) {
+      const elsewhere = snapshot.manifest.files.some((f) => matchesPrefix(f.path, folder));
+      results.push({
+        ruleId: rule.id,
+        kind: rule.kind,
+        severity: rule.severity,
+        description: rule.description,
+        status: 'unverified',
+        ...(elsewhere ? { outOfScope: true as const } : { absent: [folder] }),
+        summary: elsewhere
+          ? `${folder} is outside of the folders that were asked for, so this rule was not checked.`
+          : `No file matches ${folder}, so this rule checks nothing. Correct its ${field}, or take the rule out.`,
+        violations: [],
+      });
+    } else if (rule.kind === 'layer-boundary') {
+      const imports = repoImportsOf(snapshot, input.prefixes);
+      const forbiddenBy = (path: string): string | undefined =>
+        rule.forbiddenTargetPrefixes.find((fp) => matchesPrefix(path, fp));
+      const isFrom = (path: string): boolean =>
+        matchesPrefix(path, rule.fromPrefix) &&
+        (!rule.scopePrefix || matchesPrefix(path, rule.scopePrefix)) &&
+        !isTestPath(path);
+      const familyIsForbidden = new Map<string, boolean>();
+      /** Whether a file of this kind could import one from a forbidden folder at all. */
+      const mayBreak = (path: string): boolean => {
+        const family = importFamily(path) ?? '';
+        let may = familyIsForbidden.get(family);
+        if (may === undefined) {
+          may = (imports.families.get(family) ?? []).some((p) => forbiddenBy(p) !== undefined);
+          familyIsForbidden.set(family, may);
+        }
+        return may;
+      };
+      const absent = rule.forbiddenTargetPrefixes.filter((p) => !hasFolder(snapshot, p));
       const seenEdge = new Set<string>();
-      for (const edge of getFileImportEdges()) {
-        if (isTestPath(edge.fromPath)) continue;
-        if (rule.scopePrefix && !matchesPrefix(edge.fromPath, rule.scopePrefix)) continue;
-        if (!matchesPrefix(edge.fromPath, rule.fromPrefix)) continue;
-        const hitForbidden = rule.forbiddenTargetPrefixes.find((fp) =>
-          matchesPrefix(edge.toPath, fp),
-        );
-        if (!hitForbidden) continue;
-        const ek = `${edge.fromPath}:${edge.line}->${edge.toPath}`;
-        if (seenEdge.has(ek)) continue;
-        seenEdge.add(ek);
-        violations.push({
-          ruleId: rule.id,
-          kind: rule.kind,
-          severity: rule.severity,
-          message: cleanText(
-            `Forbidden layer import: ${edge.fromPath}:${edge.line} imports ${edge.toPath} (boundary ${rule.fromPrefix} must not depend on ${hitForbidden}).`,
-            roots,
-          ),
-          nodeIds: [`file:${edge.fromPath}`, `file:${edge.toPath}`],
-          evidence: [
-            makeLoc(
-              sourceId,
-              snapshot.commit,
-              edge.fromPath,
-              edge.line,
-              edge.line,
-              lineCounts.get(edge.fromPath) ?? 1,
+      const open: string[] = [];
+      for (const [fromPath, { edges, open: unclear }] of imports.files) {
+        if (!isFrom(fromPath)) continue;
+        for (const { line, spec, places } of unclear)
+          if (
+            places.length === 0
+              ? mayBreak(fromPath) || (absent.length > 0 && input.edited?.has(fromPath))
+              : places.some((place) => forbiddenBy(place) !== undefined)
+          )
+            open.push(
+              `${fromPath}:${line} imports ${spec}, and it is not clear which file that is`,
+            );
+        for (const { line, toPath } of edges) {
+          const hitForbidden = forbiddenBy(toPath);
+          const ek = `${fromPath}:${line}->${toPath}`;
+          if (hitForbidden === undefined || seenEdge.has(ek)) continue;
+          if (violations.length >= MAX_VIOLATIONS_PER_RULE) break;
+          seenEdge.add(ek);
+          const toLines = lineCounts.get(toPath);
+          violations.push({
+            ruleId: rule.id,
+            kind: rule.kind,
+            severity: rule.severity,
+            message: cleanText(
+              `Forbidden layer import: ${fromPath}:${line} imports ${toPath} (boundary ${rule.fromPrefix} must not depend on ${hitForbidden}).`,
+              roots,
             ),
-            makeLoc(
-              sourceId,
-              snapshot.commit,
-              edge.toPath,
-              1,
-              Math.min(10, lineCounts.get(edge.toPath) ?? 1),
-              lineCounts.get(edge.toPath) ?? 1,
-            ),
-          ],
-        });
-        if (violations.length >= MAX_VIOLATIONS_PER_RULE) break;
+            nodeIds: [`file:${fromPath}`, `file:${toPath}`],
+            evidence: [
+              makeLoc(
+                sourceId,
+                snapshot.commit,
+                fromPath,
+                line,
+                line,
+                lineCounts.get(fromPath) ?? 1,
+              ),
+              // What a build writes and what is outside of the folders asked for has no text to show.
+              ...(toLines === undefined
+                ? []
+                : [makeLoc(sourceId, snapshot.commit, toPath, 1, Math.min(10, toLines), toLines)]),
+            ],
+          });
+        }
       }
+      for (const { path, reason } of imports.notRead)
+        if (isFrom(path) && mayBreak(path)) open.push(`${path} was not read: ${reason}`);
+      for (const [language, paths] of imports.notFollowed)
+        if (paths.some((path) => isFrom(path) && mayBreak(path)))
+          open.push(`imports in ${language} files are not followed`);
 
       results.push({
         ruleId: rule.id,
         kind: rule.kind,
         severity: rule.severity,
         description: rule.description,
-        status: violations.length === 0 ? 'pass' : 'fail',
-        summary:
-          violations.length === 0
-            ? `No forbidden imports from ${rule.fromPrefix} into ${rule.forbiddenTargetPrefixes.join(', ')}.`
-            : `${violations.length} forbidden layer import violation(s) detected.`,
+        ...(absent.length > 0 ? { absent } : {}),
+        status: violations.length > 0 ? 'fail' : open.length > 0 ? 'unverified' : 'pass',
+        summary: cleanText(
+          violations.length > 0
+            ? `${violations.length} forbidden layer import violation(s) detected.`
+            : open.length > 0
+              ? `Not all imports of ${rule.fromPrefix} could be followed: ${whyOpen(open)}.`
+              : `No forbidden imports from ${rule.fromPrefix} into ${rule.forbiddenTargetPrefixes.join(', ')}.${absent.length > 0 ? ` No file matches ${absent.join(', ')}.` : ''}`,
+          roots,
+        ),
         violations,
       });
     } else if (rule.kind === 'zero-cycles') {
       const depth = Math.max(1, Math.min(4, rule.archDepth ?? 2));
-      const arch = computeArchMap(snapshot, rule.scopePrefix ?? '', depth, input.prefixes);
+      const arch = computeWholeArchMap(snapshot, rule.scopePrefix ?? '', depth, input.prefixes);
       const edgeBySubPair = new Map(arch.edges.map((e) => [`${e.from}\u0000${e.to}`, e]));
-      const cycles = detectSubsystemCycles(arch.edges);
+      const cycles = moduleCycles(arch.edges);
+      const open = cycles.length === 0 ? openCycle(arch) : [];
       for (const cyc of cycles.slice(0, MAX_VIOLATIONS_PER_RULE)) {
         const evidence: Loc[] = [];
         for (let i = 0; i < cyc.length; i++) {
@@ -826,11 +1073,15 @@ export function verifyInvariants(input: VerifyInvariantsInput): InvariantCheckRe
         kind: rule.kind,
         severity: rule.severity,
         description: rule.description,
-        status: violations.length === 0 ? 'pass' : 'fail',
-        summary:
-          violations.length === 0
-            ? `Verified 0 dependency cycles across ${arch.modules.length} subsystems.`
-            : `${violations.length} subsystem dependency cycle(s) detected.`,
+        status: violations.length > 0 ? 'fail' : open.length > 0 ? 'unverified' : 'pass',
+        summary: cleanText(
+          violations.length > 0
+            ? `${violations.length} subsystem dependency cycle(s) detected.`
+            : open.length > 0
+              ? `No dependency cycle was found, but not all imports could be followed: ${whyOpen(open)}.`
+              : `Verified 0 dependency cycles across ${arch.modules.length} subsystems.`,
+          roots,
+        ),
         violations,
       });
     } else if (rule.kind === 'contract-parity') {
@@ -926,12 +1177,17 @@ export function verifyInvariants(input: VerifyInvariantsInput): InvariantCheckRe
         kind: rule.kind,
         severity: rule.severity,
         description: rule.description,
-        status: violations.length === 0 ? 'pass' : 'fail',
-        summary:
-          violations.length === 0
-            ? 'All checked protocol contracts satisfy parity requirements.'
-            : `${violations.length} contract parity violation(s) detected.`,
-        violations,
+        // What seems to have no other side may have it in a file that was not searched.
+        ...(linksOpen !== null
+          ? { status: 'unverified' as const, summary: linksOpen, violations: [] }
+          : {
+              status: violations.length === 0 ? ('pass' as const) : ('fail' as const),
+              summary:
+                violations.length === 0
+                  ? 'All checked protocol contracts satisfy parity requirements.'
+                  : `${violations.length} contract parity violation(s) detected.`,
+              violations,
+            }),
       });
     } else if (rule.kind === 'soundness-ceiling') {
       if (!precise || !precise.buildComplete) {
@@ -1041,7 +1297,8 @@ export function verifyInvariants(input: VerifyInvariantsInput): InvariantCheckRe
       }
     } else if (rule.kind === 'coupling-threshold') {
       const depth = Math.max(1, Math.min(4, rule.archDepth ?? 2));
-      const arch = computeArchMap(snapshot, rule.scopePrefix ?? '', depth, input.prefixes);
+      const arch = computeWholeArchMap(snapshot, rule.scopePrefix ?? '', depth, input.prefixes);
+      const open: string[] = [];
       const fanIn = new Map<string, number>();
       const fanOut = new Map<string, number>();
       for (const e of arch.edges) {
@@ -1088,6 +1345,14 @@ export function verifyInvariants(input: VerifyInvariantsInput): InvariantCheckRe
             evidence: loc ? [loc] : [],
           });
         }
+        for (const [most, isPart, count] of [
+          [rule.maxSubsystemFanOut, (g: ArchGap) => g.from === mod.name, fo],
+          [rule.maxSubsystemFanIn, (g: ArchGap) => g.to.includes(mod.name), fi],
+        ] as const) {
+          const gaps = most === undefined ? [] : arch.gaps.filter(isPart);
+          if (gaps.reduce((sum, g) => sum + g.atMost, count) > (most ?? 0))
+            open.push(...gaps.map((g) => g.reason));
+        }
         if (violations.length >= MAX_VIOLATIONS_PER_RULE) break;
       }
 
@@ -1123,11 +1388,15 @@ export function verifyInvariants(input: VerifyInvariantsInput): InvariantCheckRe
         kind: rule.kind,
         severity: rule.severity,
         description: rule.description,
-        status: violations.length === 0 ? 'pass' : 'fail',
-        summary:
-          violations.length === 0
-            ? 'All checked subsystems and symbols are within coupling thresholds.'
-            : `${violations.length} coupling threshold violation(s) detected.`,
+        status: violations.length > 0 ? 'fail' : open.length > 0 ? 'unverified' : 'pass',
+        summary: cleanText(
+          violations.length > 0
+            ? `${violations.length} coupling threshold violation(s) detected.`
+            : open.length > 0
+              ? `Not all imports could be followed, and with the others a threshold may be passed: ${whyOpen(open)}.`
+              : 'All checked subsystems and symbols are within coupling thresholds.',
+          roots,
+        ),
         violations,
       });
     } else if (rule.kind === 'boundary-test-required') {
@@ -1194,33 +1463,28 @@ export function verifyInvariants(input: VerifyInvariantsInput): InvariantCheckRe
         kind: rule.kind,
         severity: rule.severity,
         description: rule.description,
-        status: violations.length === 0 ? 'pass' : 'fail',
+        status: violations.length > 0 ? 'fail' : linksOpen !== null ? 'unverified' : 'pass',
         summary:
           violations.length === 0
-            ? 'All protocol boundary handlers have detected test coverage.'
+            ? (linksOpen ?? 'All protocol boundary handlers have detected test coverage.')
             : `${violations.length} untested boundary handler violation(s) detected.`,
         violations,
       });
     }
-
-    allViolations.push(...violations);
   }
 
-  const passed = results.filter((r) => r.status === 'pass').length;
-  const failed = results.filter((r) => r.status === 'fail').length;
-  const unverified = results.filter((r) => r.status === 'unverified').length;
-  const mustFailed = results.filter((r) => r.status === 'fail' && r.severity === 'must').length;
-
-  return {
+  return countResults({
     sourceId,
     commit: snapshot.commit,
-    totalRules: results.length,
-    passed,
-    failed,
-    unverified,
-    mustFailed,
+    totalRules: 0,
+    passed: 0,
+    failed: 0,
+    unverified: 0,
+    mustFailed: 0,
+    mustUnverified: 0,
     results,
-    violations: allViolations,
+    violations: [],
+    notRead: [],
     elapsedMs: Math.round((performance.now() - started) * 100) / 100,
-  };
+  });
 }

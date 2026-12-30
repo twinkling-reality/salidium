@@ -10,8 +10,12 @@ import { type DataflowFindingDto, formatLocShort } from '../../api/explorerClien
 
 export interface DataflowTraceExplorerProps {
   findings: readonly DataflowFindingDto[];
+  /** All that were found, when `findings` holds the first ones only. */
+  total?: number;
   sanitizedCount?: number;
   compilerBacked?: boolean;
+  /** What the search knows, for the case that it found nothing. */
+  scope?: string;
   heading?: string;
   onOpenPack: (opts: { title: string; locs?: Loc[] }) => void;
 }
@@ -25,11 +29,15 @@ const ROLE_LABELS: Record<string, string> = {
 
 export function DataflowTraceExplorer({
   findings,
+  total = findings.length,
   sanitizedCount,
   compilerBacked,
+  scope = '',
   heading = 'Boundary dataflow',
   onOpenPack,
 }: DataflowTraceExplorerProps) {
+  const shown = findings.slice(0, 16);
+  const more = total - shown.length;
   const [expandedId, setExpandedId] = useState<string | null>(findings[0]?.id ?? null);
 
   return (
@@ -40,12 +48,16 @@ export function DataflowTraceExplorer({
     >
       <div className="ex-section-bar">
         <h3 className="ex-section-label">
-          {heading} ({findings.length})
+          {heading} ({total})
         </h3>
         <span className="ex-quiet mono">
           {[
             typeof sanitizedCount === 'number' ? `${sanitizedCount} guarded` : null,
-            compilerBacked !== undefined ? (compilerBacked ? 'compiler CFG' : 'syntax CFG') : null,
+            compilerBacked !== undefined
+              ? compilerBacked
+                ? 'calls from an index'
+                : 'calls by name'
+              : null,
           ]
             .filter(Boolean)
             .join(' · ')}
@@ -53,13 +65,10 @@ export function DataflowTraceExplorer({
       </div>
 
       {findings.length === 0 ? (
-        <p className="ex-quiet">
-          No unguarded boundary input flows reached SQL, shell, filesystem, HTML, SSRF, or dynamic
-          execution sinks.
-        </p>
+        <p className="ex-quiet">{`No data flow was found. ${scope}`.trim()}</p>
       ) : (
         <div className="ex-hairline-list">
-          {findings.slice(0, 16).map((f) => {
+          {shown.map((f) => {
             const isOpen = expandedId === f.id;
             const traceLocs = f.trace.map((step) => step.loc);
             return (
@@ -140,6 +149,7 @@ export function DataflowTraceExplorer({
           })}
         </div>
       )}
+      {more > 0 && <p className="ex-quiet">{more} more are not listed.</p>}
     </section>
   );
 }

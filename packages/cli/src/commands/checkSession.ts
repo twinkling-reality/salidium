@@ -40,6 +40,7 @@ import {
   SqliteStore,
   storedPage,
 } from '@salidium/daemon';
+import { newFilesBelow } from '@salidium/engine';
 import {
   type ChangedFile,
   type ExecutionLinks,
@@ -74,6 +75,7 @@ import {
   sessionSearchQuery,
 } from '../showSession.ts';
 import { checkText, collisionLines, driftReasons, failedCheck } from './checkText.ts';
+import { wrongGateFlag } from './gateFlags.ts';
 import { isTimeout, NOT_IN_TIME, presenceSoon, salidiumHome, silentDaemon } from './shared.ts';
 
 export const CHECK_SESSION_HELP = `Usage:
@@ -87,7 +89,8 @@ the reasons for the exit code:
     check failed later
   - Unchanged files that import such a file (needs a project map), or with another --since any file
     that changed in that time
-Below them it names other sessions at work right now on the same files.
+Below them it names other sessions at work right now on the same files, and says when it did not read
+every changed file for its imports.
 SESSION_ID is the id, its start or end, or words of its name, repository or path.
 With --fail-on-drift it exits with 2 when there is a reason. With --json it prints all fields, and
 among them a brief for the agent.
@@ -110,6 +113,8 @@ export interface CheckSessionResult {
   supersedingSessions?: SupersedingSessionRef[];
   /** Others at work in this project that may belong to `concurrentCollisions`. */
   unreadSessions?: UnreadSessions;
+  /** Why files that import a changed one may be missing in this answer. */
+  missing?: readonly string[];
   delta: SessionDeltaSummary;
   steeringBrief: CompiledSteeringBrief;
 }
@@ -133,6 +138,8 @@ export interface LocalSessionUnderstanding {
   concurrentCollisions: ConcurrentCollisionRef[];
   supersedingSessions: SupersedingSessionRef[];
   unread: UnreadSessions | undefined;
+  /** What of the folder was not looked at for the files that import a changed one. */
+  missing: string[];
 }
 
 type OptedInRepoRecord = ReturnType<typeof listOptedInRepositories>[number];
@@ -151,8 +158,12 @@ const SKIP_SCAN_DIRS = new Set([
   'target',
   'vendor',
 ]);
+/** Never code of the project itself. */
+const NEVER_SCAN_DIRS = new Set(['.git', 'node_modules']);
 const MAX_LOCAL_OVERLAY_CANDIDATES = 64;
 const MAX_SCANNED_ENTRIES = 20_000;
+/** Folders and links that git is asked about in one call. */
+const MAX_DOUBTFUL = 1_000;
 /** Files compared with the commit by their content, before only their size and time are. */
 const MAX_HASHED_BYTES = 64 * 1024 * 1024;
 /** The newest sessions looked through for one of this folder. */
@@ -330,6 +341,20 @@ export const findSessionId = (
     if (pick.kind === 'several') throw new SeveralSessionsError(requestedId, pick.sessions);
     return pick.session.id;
   });
+
+/**
+ * The sessions that ran in a folder above this repository. Such a folder holds other repositories too,
+ * so what a session there was about is told by its files.
+ */
+export const sessionsAbove = (home: string, folder: string): SessionSummary[] =>
+  readStore(home, (store) => {
+    const root = resolveGitRootsSync(folder, [])?.mainRoot ?? normalizeComparePath(folder);
+    if (!root) return [];
+    return store.listSessions(SESSIONS_READ).filter((row) => {
+      const at = normalizeComparePath(row.worktree?.root ?? row.repoRoot ?? row.cwd);
+      return at !== undefined && at !== root && isInFolder(root, at);
+    });
+  }) ?? [];
 
 export const loadRunState = (home: string, id: string): RunState | undefined =>
   readStore(home, (store) => rehydrateRunStateFromOpenStore(store, id));
@@ -550,6 +575,15 @@ function isSparseCheckout(worktreeRoot: string): boolean {
   return existsSync(join(gitDir, 'info', 'sparse-checkout'));
 }
 
+/** Also through a link. */
+function isFolder(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /** Git's name for these bytes, to tell a file that was only written again from one that changed. */
 function isBlob(path: string, oid: string, size: number): boolean {
   try {
@@ -564,16 +598,52 @@ function isBlob(path: string, oid: string, size: number): boolean {
   }
 }
 
+/** So many names stand in one sentence. The rest is counted. */
+const NAMES_LEFT = 5;
+
+/**
+ * The map of a commit with the files of the folder as they are now. `left` says in words what was not
+ * looked at, for an answer that would otherwise claim to know every user of a file.
+ */
+export function mapOfFolderSync(
+  maps: Pick<DaemonProjectMapService, 'overlayWorkingTree'>,
+  map: ProjectMap,
+  { worktreeRoot, mainRoot }: { worktreeRoot: string; mainRoot: string },
+  priorityRelativePaths: ReadonlyArray<string>,
+): { map: ProjectMap; left: string[] } {
+  const dirty = collectDirtyWorktreeCandidatesSync(worktreeRoot, map, priorityRelativePaths);
+  if (dirty.paths.length === 0) return { map, left: dirty.left };
+  const refused: string[] = [];
+  const overlaid = maps.overlayWorkingTree(map, {
+    worktreeRoot,
+    mainRoot,
+    candidatePaths: dirty.paths,
+    // The map of the commit already says what it did not read of a file that has not changed.
+    onNotRead: (path) => {
+      if (dirty.changed.has(path)) refused.push(path);
+    },
+  });
+  if (refused.length === 0) return { map: overlaid, left: dirty.left };
+  const names = refused.slice(0, NAMES_LEFT).join(', ');
+  const more = refused.length > NAMES_LEFT ? ` and ${refused.length - NAMES_LEFT} more` : '';
+  return {
+    map: overlaid,
+    left: [
+      `${refused.length} changed ${refused.length === 1 ? 'file' : 'files'} could not be read: ${names}${more}.`,
+      ...dirty.left,
+    ],
+  };
+}
+
 /**
  * The files whose links differ from the commit of the map: what changed, is new or is gone, and what
- * imports a file that is gone. `left` says in words what was not looked at, for an answer that would
- * otherwise claim to know every user of a file.
+ * imports a file that is gone.
  */
-export function collectDirtyWorktreeCandidatesSync(
+function collectDirtyWorktreeCandidatesSync(
   worktreeRoot: string,
   baseMap: ProjectMap,
   priorityRelativePaths: ReadonlyArray<string>,
-): { paths: string[]; left: string[] } {
+): { paths: string[]; changed: ReadonlySet<string>; left: string[] } {
   const paths = new Set<string>();
   const usable = (rel: string) => !!rel && !rel.startsWith('/') && !rel.split('/').includes('..');
   for (const p of priorityRelativePaths) {
@@ -583,6 +653,7 @@ export function collectDirtyWorktreeCandidatesSync(
   const priorityDirs = new Set([...paths].map((rel) => dirname(rel)));
 
   const known = new Set<string>();
+  const links = new Set<string>();
   const changed: string[] = [];
   const beside: string[] = [];
   const gone = new Set<string>();
@@ -591,7 +662,11 @@ export function collectDirtyWorktreeCandidatesSync(
   // In a sparse checkout a tracked file that is not there was not deleted.
   const sparse = isSparseCheckout(worktreeRoot);
   for (const node of baseMap.nodes) {
-    if (node.kind !== 'file' || node.entry === 'symlink') continue;
+    if (node.kind !== 'file') continue;
+    if (node.entry === 'symlink') {
+      links.add(node.path);
+      continue;
+    }
     known.add(node.path);
     if (!SCANNABLE_SOURCE_RE.test(node.path)) continue;
     const full = join(worktreeRoot, node.path);
@@ -604,7 +679,10 @@ export function collectDirtyWorktreeCandidatesSync(
       changed.push(node.path);
       continue;
     }
-    if (!st.isFile()) continue;
+    if (!st.isFile()) {
+      changed.push(node.path);
+      continue;
+    }
     const written = !Number.isFinite(commitMs) || st.mtimeMs >= commitMs - 2_000;
     let same = node.bytes === st.size && !written;
     // A fresh clone writes every file after the commit, so its time alone says nothing.
@@ -623,24 +701,33 @@ export function collectDirtyWorktreeCandidatesSync(
 
   // What the commit does not know: every folder is looked through for new files.
   const queue = [''];
+  /** Links, and folders that usually hold what a build made. Git says which of them it leaves out. */
+  const doubtful: string[] = [];
   let entries = 0;
+  let unopened = false;
   for (let dir = queue.shift(); dir !== undefined && entries < MAX_SCANNED_ENTRIES; ) {
     let found: Dirent[] = [];
     try {
       found = readdirSync(join(worktreeRoot, dir), { withFileTypes: true });
-    } catch {
-      // A folder that cannot be read holds nothing the overlay could read either.
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unopened = true;
     }
     for (const entry of found) {
       entries += 1;
-      if (SKIP_SCAN_DIRS.has(entry.name)) continue;
+      if (NEVER_SCAN_DIRS.has(entry.name)) continue;
       const rel = dir ? `${dir}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) queue.push(rel);
+      if (entry.isSymbolicLink() ? !links.has(rel) : SKIP_SCAN_DIRS.has(entry.name))
+        doubtful.push(rel);
+      else if (entry.isDirectory()) queue.push(rel);
       else if (entry.isFile() && SCANNABLE_SOURCE_RE.test(rel) && !known.has(rel))
         changed.push(rel);
     }
     dir = queue.shift();
   }
+
+  const below = newFilesBelow(worktreeRoot, doubtful.slice(0, MAX_DOUBTFUL));
+  for (const rel of below ?? [])
+    if (SCANNABLE_SOURCE_RE.test(rel) || isFolder(join(worktreeRoot, rel))) changed.push(rel);
 
   let unread = 0;
   for (const rel of new Set([...changed, ...importers])) {
@@ -651,11 +738,17 @@ export function collectDirtyWorktreeCandidatesSync(
   for (const rel of beside) if (paths.size < MAX_LOCAL_OVERLAY_CANDIDATES) paths.add(rel);
   return {
     paths: [...paths],
+    changed: new Set(changed),
     left: [
       ...(unread > 0
         ? [`${unread} changed ${unread === 1 ? 'file was' : 'files were'} not read again.`]
         : []),
-      ...(entries >= MAX_SCANNED_ENTRIES ? ['Not every folder was searched for new files.'] : []),
+      ...(entries >= MAX_SCANNED_ENTRIES ||
+      unopened ||
+      below === null ||
+      doubtful.length > MAX_DOUBTFUL
+        ? ['Not every folder was searched for new files.']
+        : []),
     ],
   };
 }
@@ -745,7 +838,13 @@ export interface PeerSessions {
 export function loadRepoPeerSessionsSync(
   home: string,
   targetMainRoot: string | undefined,
-  options: { excludeSessionId?: string; limit?: number; includeCleanSessions?: boolean } = {},
+  options: {
+    excludeSessionId?: string;
+    /** Sessions that whoever asks may not be told of. */
+    leaveOut?: ReadonlySet<string>;
+    limit?: number;
+    includeCleanSessions?: boolean;
+  } = {},
 ): PeerSessions {
   if (!targetMainRoot) return { peers: [], unread: [] };
   const paths = daemonPaths(home);
@@ -765,6 +864,7 @@ export function loadRepoPeerSessionsSync(
     for (const summary of summaries) {
       if (matched.length >= limit) break;
       if (options.excludeSessionId && summary.id === options.excludeSessionId) continue;
+      if (options.leaveOut?.has(summary.id)) continue;
       if (!options.includeCleanSessions && summary.counts.filesChanged === 0) continue;
 
       const sumMain = summary.worktree?.mainRoot
@@ -922,11 +1022,13 @@ function placedState(
 export function resolveLocalSessionUnderstanding(
   home: string,
   state: RunState,
+  leaveOut?: ReadonlySet<string>,
 ): LocalSessionUnderstanding {
   const optedInRepos = safeListOptedInRepositories(home);
   const roots = inferSessionRoots(state, optedInRepos);
   const { peers, unread } = loadRepoPeerSessionsSync(home, roots.mainRoot, {
     excludeSessionId: state.sessionId,
+    ...(leaveOut ? { leaveOut } : {}),
     limit: 30,
   });
 
@@ -1015,6 +1117,7 @@ export function resolveLocalSessionUnderstanding(
     repoList.push(roots.mainRoot);
   }
 
+  const missing: string[] = [];
   const mapsService = optedInRepos.length > 0 ? new DaemonProjectMapService({ home }) : undefined;
 
   for (const repoRoot of repoList) {
@@ -1049,19 +1152,13 @@ export function resolveLocalSessionUnderstanding(
         worktreeRoot: roots.worktreeRoot ?? opted.root,
         relPaths: [],
       };
-    const { paths: candidatePaths } = collectDirtyWorktreeCandidatesSync(
-      bucket.worktreeRoot,
+    const { map: overlaid, left } = mapOfFolderSync(
+      mapsService,
       cached.map,
+      { worktreeRoot: bucket.worktreeRoot, mainRoot: opted.root },
       bucket.relPaths,
     );
-    const overlaid =
-      candidatePaths.length > 0
-        ? mapsService.overlayWorkingTree(cached.map, {
-            worktreeRoot: bucket.worktreeRoot,
-            mainRoot: opted.root,
-            candidatePaths,
-          })
-        : cached.map;
+    missing.push(...left);
 
     overlaidMapsByMain.set(normRepo, overlaid);
     repoResolutions.set(repoRoot, {
@@ -1129,6 +1226,7 @@ export function resolveLocalSessionUnderstanding(
       unread.filter(isAtWork),
       (session) => `other ${session} at work in this project`,
     ),
+    missing,
   };
 }
 
@@ -1136,6 +1234,7 @@ export interface DriftOptions {
   since?: string | undefined;
   links?: CanvasLinksInput | undefined;
   unread?: UnreadSessions | undefined;
+  missing?: readonly string[] | undefined;
 }
 
 export const evaluateSessionDriftFromState = (
@@ -1206,6 +1305,7 @@ export function evaluateSessionDrift(
     ...(concurrentCollisions && concurrentCollisions.length > 0 ? { concurrentCollisions } : {}),
     ...(supersedingSessions && supersedingSessions.length > 0 ? { supersedingSessions } : {}),
     ...(unread ? { unreadSessions: unread } : {}),
+    ...(options.missing?.length ? { missing: options.missing } : {}),
     delta,
     steeringBrief,
   };
@@ -1230,6 +1330,11 @@ export async function runCheckSessionCommand(
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
   const jsonOutput = options.json ?? argv.includes('--json');
+  const wrong = wrongGateFlag('check-session', argv);
+  if (wrong !== undefined) {
+    io.err(`${wrong}\n`);
+    return 2;
+  }
   const failOnDrift = argv.includes('--fail-on-drift');
   let sinceArg = 'last-pass';
   for (let i = 0; i < argv.length; i++) {

@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   appendFileSync,
   chmodSync,
@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { KnownValues, refusedReads } from '@salidium/core';
 import type { Heard, SessionPage, StoredEvent } from '@salidium/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -199,7 +199,33 @@ describe('the command line', () => {
       DISABLE_AUTOUPDATER: '1',
       CLAUDE_CODE_MAX_RETRIES: '2',
       CLAUDE_CODE_TMPDIR: '/own/asked/1',
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'safe.bareRepository',
+      GIT_CONFIG_VALUE_0: 'explicit',
     });
+  });
+
+  it('keeps git from a folder among the files that is a whole git folder', () => {
+    // Its settings name a program, as a repository can carry it in a folder of any name.
+    const planted = join(folder, 'docs', 'example');
+    const git = (cwd: string, env: NodeJS.ProcessEnv, ...args: string[]) =>
+      spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...env } });
+    expect(git(folder, {}, 'init', '-q', '--bare', planted).status).toBe(0);
+    git(planted, {}, 'config', 'alias.look', '!echo ran');
+    const own = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'user.name', GIT_CONFIG_VALUE_0: 'Dev' };
+    const environment = askEnvironment({ ...process.env, ...own }, folder, '/own/asked/1');
+    expect(git(planted, own, 'look').stdout).toBe('ran\n');
+    expect(git(planted, environment, 'look').stdout).toBe('');
+    expect(git(folder, environment, 'config', 'user.name').stdout).toBe('Dev\n');
+  });
+
+  it('finds no program in the project when the session began in one of its folders', () => {
+    mkdirSync(join(folder, '.git'), { recursive: true });
+    const inside = join(folder, 'packages', 'one');
+    const bin = join(folder, 'bin');
+    for (const path of [inside, bin]) mkdirSync(path, { recursive: true });
+    const environment = { HOME: root, PATH: `${bin}${delimiter}${join(root, 'bin')}` };
+    expect(askEnvironment(environment, inside, '/own/asked/1').PATH).toBe(join(root, 'bin'));
   });
 });
 

@@ -26,23 +26,26 @@ function slips(a: string, b: string): number {
 }
 
 /**
- * The commands in the help that come nearest to a word that is none, nearest first and three at the
- * most. A command that holds the word, as `install-hooks` holds `hooks`, comes before one that only
- * looks like it. When nothing is near, nothing is named: a guess would only lead away.
+ * The names that come nearest to a word that is none, nearest first and three at the most. A name that
+ * holds the word, as `install-hooks` holds `hooks`, comes before one that only looks like it. When
+ * nothing is near, nothing is named: a guess would only lead away.
  */
-export function nearestCommands(word: string, help: string): string[] {
-  const names = new Set(
-    [...help.matchAll(/^ {2}salidium ([a-z][a-z-]*)/gm)].map((m) => m[1] ?? ''),
-  );
-  const near = [...names].flatMap((name) => {
+export function nearest(word: string, names: readonly string[]): string[] {
+  const near = names.flatMap((name) => {
     const holds =
       Math.min(word.length, name.length) > 2 && (name.includes(word) || word.includes(name));
     const distance = slips(word.toLowerCase(), name);
     if (!holds && distance > word.length / 2) return [];
-    return [{ name, rank: holds ? Math.min(1, distance) : distance }];
+    return [{ name, distance, rank: holds ? Math.min(1, distance) : distance }];
   });
   return near
-    .sort((a, b) => a.rank - b.rank || a.name.length - b.name.length)
+    .sort((a, b) => a.rank - b.rank || a.distance - b.distance || a.name.length - b.name.length)
     .slice(0, 3)
     .map(({ name }) => name);
+}
+
+/** The commands in the help that come nearest to a word that is none. */
+export function nearestCommands(word: string, help: string): string[] {
+  const names = [...help.matchAll(/^ {2}salidium ([a-z][a-z-]*)/gm)].map((m) => m[1] ?? '');
+  return nearest(word, [...new Set(names)]);
 }

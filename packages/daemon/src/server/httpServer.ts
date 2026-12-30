@@ -983,7 +983,12 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       const rest = m[2] ?? '';
       if (req.method === 'DELETE' && rest === '') {
         await registry.whenWritable();
-        const leftBehind = [...registry.forget(sessionId)];
+        let leftBehind: string[];
+        try {
+          leftBehind = [...registry.forget(sessionId)];
+        } catch (error) {
+          return json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+        }
         const erased = await registry.eraseForgotten().catch(() => false);
         if (!erased) leftBehind.push(REST_IS_ERASED_LATER);
         return json(res, 200, { ok: true, ...(leftBehind.length > 0 ? { leftBehind } : {}) });

@@ -920,8 +920,8 @@ none it gives null rather than an empty list, because code can name a file in wa
 the stored record of a session at work there is damaged, `unreadSessions` names that session, because its
 changes are missing in the answer. The document holds only what is committed. For the page of a session,
 the files that the session changed are read from the working tree and laid over it; `check-session` and
-`salidium_file_impact` do the same with every source file that is changed or new, up to a limit. The
-record behind the map is
+`salidium_file_impact` do the same with every source file that is changed or new, up to a limit. What they
+did not read, they say in `missing`. The record behind the map is
 [project-map-validation.md](project-map-validation.md).
 
 - **Consent.** A repository is mapped only after `salidium map allow`, stored owner-only in

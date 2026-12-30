@@ -12,18 +12,12 @@ import { providerIcon, providerKey } from '../../lib/providerLabel.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { type ExplorerDrawerTab, useExplorerNavStore } from '../../store/explorerNavStore.ts';
 import { Icon, type IconName } from '../Icon.tsx';
+import { SharedClientNote, shortZone, useZoneChoice, zoneText } from './zoneChoice.tsx';
 
 export interface ExplorerSidebarProps {
   now: number;
   onOpenSession: (sessionId: string) => void;
 }
-
-const TRUST_ZONE_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: 'personal', label: 'Personal' },
-  { value: 'oss-reference', label: 'OSS reference' },
-  { value: 'internal', label: 'Internal' },
-  { value: 'client:default', label: 'Client (isolated)' },
-];
 
 const WORKSPACE_VIEWS: Array<{
   id: ExplorerDrawerTab | null;
@@ -58,7 +52,7 @@ export function ExplorerSidebar({ now, onOpenSession }: ExplorerSidebarProps) {
 
   const [pathInput, setPathInput] = useState('');
   const [labelInput, setLabelInput] = useState('');
-  const [trustZone, setTrustZone] = useState<string>('personal');
+  const zone = useZoneChoice(pathInput, 'field ex-rail-input');
   const [ndaLock, setNdaLock] = useState(false);
 
   const activeRepo = useMemo(
@@ -90,12 +84,13 @@ export function ExplorerSidebar({ now, onOpenSession }: ExplorerSidebarProps) {
     const ok = await onRegisterRepo({
       path: pathInput.trim(),
       label: labelInput.trim() || undefined,
-      trustZone,
+      ...zone.chosen,
       ndaLock,
     });
     if (ok) {
       setPathInput('');
       setLabelInput('');
+      zone.reset();
       setNdaLock(false);
       setAddRepoOpen(false);
     }
@@ -135,18 +130,8 @@ export function ExplorerSidebar({ now, onOpenSession }: ExplorerSidebarProps) {
               value={labelInput}
               onChange={(e) => setLabelInput(e.target.value)}
             />
-            <select
-              className="field ex-rail-input"
-              aria-label="Trust zone"
-              value={trustZone}
-              onChange={(e) => setTrustZone(e.target.value)}
-            >
-              {TRUST_ZONE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+            {zone.select}
+            {zone.clientName}
             <label className="ex-rail-check">
               <input
                 type="checkbox"
@@ -170,6 +155,7 @@ export function ExplorerSidebar({ now, onOpenSession }: ExplorerSidebarProps) {
           </form>
         )}
 
+        <SharedClientNote repos={repos} />
         <div className="ex-rail-list">
           {repos.length === 0 ? (
             <p className="ex-rail-empty">No repositories added yet.</p>
@@ -183,13 +169,16 @@ export function ExplorerSidebar({ now, onOpenSession }: ExplorerSidebarProps) {
                   className={`ex-rail-row ${isSelected ? 'is-active' : ''}`}
                   aria-current={isSelected ? 'true' : undefined}
                   onClick={() => onSelectRepo?.(r.repoId)}
+                  title={zoneText(r)}
                   data-testid={`sidebar-repo-${r.repoId}`}
                 >
                   <span className="ex-rail-row-ico" aria-hidden="true">
                     <Icon name="folder" />
                   </span>
                   <span className="ex-rail-row-label ex-truncate">{r.displayName}</span>
-                  {r.ndaLock && <span className="ex-rail-tag mono">NDA</span>}
+                  {r.ndaLock && (
+                    <span className="ex-rail-tag mono">{r.claimedBy ? shortZone(r) : 'NDA'}</span>
+                  )}
                   {isSelected && changedFilesCount > 0 ? (
                     <span className="ex-rail-count mono">{changedFilesCount}</span>
                   ) : r.dirty ? (

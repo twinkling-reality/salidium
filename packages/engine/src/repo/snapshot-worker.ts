@@ -4,7 +4,7 @@
  *
  * Strictly preserves bit-for-bit manifest parity with serial `buildSnapshot`:
  * - Identical binary / UTF-8 / lone-CR filtering.
- * - Identical `redact(text, { data: isDataFile(path) })` output and redaction records.
+ * - Identical `redactFile(text, { data: isDataFile(path) })` output and redaction records.
  * - Identical `sha256`, `size`, and `lines`.
  * - In `'files'` mode: disjoint `wx` (`0600`) writes into pre-created `0700` parent directories,
  *   reporting any unexpected APFS `EEXIST` collision back to the main thread.
@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, openSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { parentPort } from 'node:worker_threads';
-import { isDataFile, lineCount, type Redaction, redact } from '@salidium/views';
+import { isDataFile, lineCount, type Redaction, redactFile } from '@salidium/views';
 
 export interface SnapshotWorkerInputItem {
   readonly index: number;
@@ -138,7 +138,7 @@ function processBatch(batch: SnapshotWorkerBatch): {
       continue;
     }
 
-    const { text: clean, redactions } = redact(text, { data: isDataFile(path) });
+    const { text: clean, redactions } = redactFile(text, { data: isDataFile(path) });
     const unchanged = redactions.length === 0 && clean === text;
     const writePayload = unchanged ? bytes : Buffer.from(clean, 'utf8');
 

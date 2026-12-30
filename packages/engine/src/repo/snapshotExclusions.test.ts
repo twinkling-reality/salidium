@@ -89,7 +89,12 @@ describe('what a snapshot leaves out', () => {
       expect(snapshot.manifest.files.map((file) => file.path).sort()).toEqual([...ALLOWED].sort());
       for (const [reason, paths] of Object.entries(EXCLUDED))
         for (const path of paths) {
-          expect(snapshot.manifest.dropped).toContainEqual({ path, reason });
+          // Git's id of the content is all that is kept of it, to tell later that it changed.
+          expect(snapshot.manifest.dropped).toContainEqual({
+            path,
+            reason,
+            blob: expect.stringMatching(/^[0-9a-f]{40}$/),
+          });
           expect(snapshot.read(path)).toBeNull();
         }
       expect(everythingUnder(dir)).toContain('kept in the copy');

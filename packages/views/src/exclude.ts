@@ -5,7 +5,11 @@
  * configuration the CLI could act on; Salidium's sensitive paths (`sensitive.ts`, copied) plus the
  * names the auditor found it allows (auditor threat model 1.1.5) and any `secret`, `secrets` or
  * `private` folder. Git-ignored files never reach this point: snapshots read committed objects only.
+ *
+ * Files that hold secrets among other text (a kubeconfig, a dump, a table of users) are not listed
+ * here: they are read with their values taken out (`redact.ts`).
  */
+import { isEnvTemplate } from './redact.ts';
 import { isSensitivePath } from './sensitive.ts';
 
 /**
@@ -70,6 +74,15 @@ const EXTRA_PATTERNS: RegExp[] = [
   /\.keychain(-db)?$/,
   /\.sqlite3?$/,
   /\.(mobileprovision|provisionprofile)$/,
+  // What a shell remembers: whole command lines. Dot files only, so `bin/show_history` is read.
+  /(^|\/)(\.[\w.-]+_history|fish_history)$/,
+  /\.ovpn$/,
+  /\.tfvars\.json$/,
+  /adminsdk[\w.-]*\.json$/,
+  // Copies of a key (`id_rsa_prod`), not the code that handles them (`deploy_key.ts`).
+  /(^|\/)(id_(rsa|dsa|ecdsa|ed25519)|deploy_key)[\w-]*(\.(pub|txt|bak|old|json|ya?ml|conf))?$/,
+  /(^|\/)\.[\w-]+credentials$/,
+  /(^|\/)(credentials|accesskeys|rootkey)\.(csv|txt|ini)$/,
 ];
 
 const SECRET_FOLDERS = new Set(['secret', 'secrets', 'private']);
@@ -104,7 +117,14 @@ function computeExcludeReason(path: string): ExcludeReason | null {
   const base = parts.at(-1) as string;
   const folders = parts.slice(0, -1);
   if (AGENT_BASENAMES.has(base) || folders.some((f) => AGENT_FOLDERS.has(f))) return 'agent-config';
-  if (isSensitivePath(path) || (folded !== path && isSensitivePath(folded))) return 'sensitive';
+  // `.env.example` is committed to say which variables there are; `redact` keeps only their names.
+  const template = isEnvTemplate(base) ? [...folders, 'env.example'].join('/') : null;
+  if (
+    isSensitivePath(template ?? path) ||
+    (folded !== path && isSensitivePath(template ?? folded))
+  ) {
+    return 'sensitive';
+  }
   if (EXTRA_BASENAMES.has(base) || EXTRA_PATTERNS.some((p) => p.test(folded))) return 'sensitive';
   if (folders.some((f) => SECRET_FOLDERS.has(f))) return 'sensitive';
   return null;

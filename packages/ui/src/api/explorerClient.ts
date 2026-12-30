@@ -4,7 +4,16 @@
 import type { SessionStructuralSummary } from '@salidium/core';
 import type { ComparisonView, GuidedTourView, Loc } from '@salidium/views';
 
-export type ExplorerPreciseStatus = 'idle' | 'building' | 'ready' | 'failed';
+/** `unavailable`: this version has no compiler index, so there is nothing to build. */
+export type ExplorerPreciseStatus = 'idle' | 'building' | 'ready' | 'failed' | 'unavailable';
+
+/** What a repository is before it is added. */
+export interface ZoneInForce {
+  /** Null when nothing is known about it. */
+  zone: string | null;
+  /** The name of its client, or a free one to suggest. */
+  client: string;
+}
 
 export interface ExplorerRepoSummary {
   repoId: string;
@@ -13,9 +22,12 @@ export interface ExplorerRepoSummary {
   dirty: boolean;
   trustZone: string;
   ndaLock: boolean;
+  /** The clients, when more than one claims it. */
+  claimedBy?: string[];
   allowPersonalRecall: boolean;
   readOnly: boolean;
   preciseStatus?: ExplorerPreciseStatus;
+  preciseNotes?: string[];
   compilerBacked?: boolean;
   compilerBuildComplete?: boolean | null;
   compilerOpenSites?: number | null;
@@ -75,6 +87,8 @@ export interface GraphOverviewDto {
   subsystems: GraphSubsystemDto[];
   edges: GraphEdgeDto[];
   projected?: DualBoundLabelDto[];
+  /** Files that no number of the overview counts. */
+  leftOut?: { codeFiles: number; otherFiles: number; text: string };
   elapsedMs: number;
 }
 
@@ -136,6 +150,7 @@ export interface GraphTraceDto {
   entry: { label: string; loc: Loc } | null;
   hops: TraceHopDto[];
   branches: { atStep: number; reason: string; alternatives: string[] }[];
+  notes?: string[];
   soundness: {
     backend: 'compiler' | 'syntax';
     complete: boolean;
@@ -190,6 +205,7 @@ export interface TransitiveImpactDto {
     shortestPath: ImpactHopDto[];
   }[];
   shortestPaths: ImpactPathDto[];
+  notes?: string[];
   soundness: {
     backend: 'compiler' | 'syntax';
     complete: boolean;
@@ -227,6 +243,8 @@ export interface ChangeReviewDto {
   baseRef?: string;
   headRef?: string;
   dirty: boolean;
+  /** Edits that git shows and that are not in this review. Without a path nobody knows which. */
+  notRead?: { path: string | null; reason: string }[];
   elapsedMs: number;
   summary: {
     changedFiles: number;
@@ -247,6 +265,9 @@ export interface ChangeReviewDto {
     testGapsCount?: number;
     boundaryTestGapsCount?: number;
     invariantViolationsCount: number;
+    /** All of them; `dataflowFindings` holds the first ones. */
+    dataflowFindingsCount?: number;
+    dataflowScope?: string;
   };
   changedFiles: {
     path: string;
@@ -266,6 +287,8 @@ export interface ChangeReviewDto {
     touchedSubsystems: string[];
     impactedSubsystems: string[];
     impactedFiles: string[];
+    /** Deleted files and names that are gone, with the places that still use them. */
+    stillUsed?: { name: string; path: string; uses: Loc[] }[];
     maxImpactDepth: number;
     affectedEntrypoints: {
       kind: string;
@@ -278,6 +301,7 @@ export interface ChangeReviewDto {
       openSites: number;
       shortestPath: ImpactHopDto[];
     }[];
+    notes?: string[];
     transitiveImpactPaths?: ImpactPathDto[];
     transitiveSoundness?: {
       backend: 'compiler' | 'syntax';
@@ -349,7 +373,7 @@ export interface DataflowTraceStepDto {
 export interface DataflowFindingDto {
   id: string;
   sourceKind: 'http' | 'ipc' | 'cli';
-  sinkKind: 'sql' | 'shell' | 'fs-path' | 'raw-html' | 'ssrf' | 'dynamic-exec';
+  sinkKind: 'sql' | 'shell' | 'fs-path' | 'raw-html' | 'ssrf' | 'dynamic-exec' | 'open-redirect';
   severity: 'high' | 'medium';
   backend: 'compiler' | 'syntax';
   confidence: 'high' | 'medium';
@@ -368,11 +392,15 @@ export interface BoundaryDataflowDto {
   commit: string;
   summary: {
     filesAnalyzed: number;
+    filesNotRead: number;
+    /** All of them; `findings` holds the first ones, the serious ones before the rest. */
     totalFindings: number;
     sanitizedFlowsRecognized: number;
     bySink: Record<string, number>;
     bySource: Record<string, number>;
     compilerBacked: boolean;
+    /** What the search knows: nothing found is no proof. */
+    scope?: string;
   };
   findings: DataflowFindingDto[];
   elapsedMs: number;
@@ -414,7 +442,10 @@ export interface AffectedTestsDto {
     reductionRatio: number;
     compilerBacked: boolean;
     compilerBuildComplete: boolean | null;
+    complete?: boolean;
   };
+  /** What was not followed: with any, a test can be missing from the list. */
+  gaps?: string[];
   suggestedCommand: string | null;
   elapsedMs: number;
 }
@@ -501,7 +532,9 @@ export interface RepoDiagnosticsDto {
   commit: string;
   elapsedMs: number;
   summary: {
+    /** All of them, as in the two counts below; `findings` holds the first ones of each category. */
     totalFindings: number;
+    notShown: number;
     byCategory: Record<string, number>;
     bySeverity: Record<string, number>;
   };
@@ -513,6 +546,17 @@ export interface RepoDiagnosticsDto {
     unprovedCount: number;
     items: UnreferencedExportItemDto[];
   };
+}
+
+/** These say what the code is like. They are no fault, however many there are. */
+const DESCRIBES_CODE = ['complexity-churn-hub', 'unreferenced-export', 'extension-point'];
+
+/** How many findings a person should look at: all but those that only describe the code. */
+export function findingsToLookAt({ summary }: Pick<RepoDiagnosticsDto, 'summary'>): number {
+  return DESCRIBES_CODE.reduce(
+    (left, category) => left - (summary.byCategory[category] ?? 0),
+    summary.totalFindings,
+  );
 }
 
 export interface DriftSnapshotDto {
@@ -677,6 +721,8 @@ export interface ExplorerSseHandlers {
   }) => void;
   onWorkingTreeChanged?: (payload: {
     repoId: string;
+    /** The commit that is checked out now. */
+    commit?: string;
     overlayRevision: number;
     dirty: boolean;
     changedFilesCount: number;
@@ -689,7 +735,13 @@ export interface ExplorerSseHandlers {
     buildComplete: boolean | null;
     openSites: number | null;
     checkpointHit: boolean;
+    notes?: string[];
     elapsedMs: number;
+  }) => void;
+  onPreciseStatus?: (payload: {
+    repoId: string;
+    preciseStatus: ExplorerPreciseStatus;
+    notes: string[];
   }) => void;
   onError?: (err: Error) => void;
 }
@@ -778,12 +830,20 @@ export class ExplorerClient {
     return this.request('GET', '/api/explorer/repos');
   }
 
+  zoneOf(path: string): Promise<ZoneInForce> {
+    return this.request('POST', '/api/explorer/repos/zone', { path });
+  }
+
   registerRepo(input: {
     path: string;
     trustZone?: string;
+    /** The name of its client, instead of a zone. */
+    client?: string;
     ndaLock?: boolean;
     label?: string;
-  }): Promise<{ repo: ExplorerRepoSummary }> {
+    /** The person confirmed that this opens a repository that is there already. */
+    widen?: boolean;
+  }): Promise<{ repo: ExplorerRepoSummary; notes?: string[] }> {
     return this.request('POST', '/api/explorer/repos/register', input);
   }
 
@@ -900,12 +960,12 @@ export class ExplorerClient {
   }
 
   listCatalogRepos(params: {
-    trustZone?: string;
+    /** The repository that asks: its zone and its lock decide what is listed. */
+    repoId: string;
     allowPersonal?: boolean;
     ndaLock?: boolean;
   }): Promise<{ repos: CatalogRepoDto[]; policy: { allowed: boolean; allowedZones: string[] } }> {
-    const qs = new URLSearchParams();
-    if (params.trustZone) qs.set('trustZone', params.trustZone);
+    const qs = new URLSearchParams({ repoId: params.repoId });
     if (params.allowPersonal) qs.set('allowPersonal', 'true');
     if (params.ndaLock) qs.set('ndaLock', 'true');
     return this.request('GET', `/api/explorer/catalog/repos?${qs.toString()}`);
@@ -915,7 +975,6 @@ export class ExplorerClient {
     repoId: string;
     referenceCatalogId: string;
     topic?: string;
-    trustZone?: string;
     allowPersonal?: boolean;
     ndaLock?: boolean;
   }): Promise<CompareResponseDto> {
@@ -1017,6 +1076,10 @@ export class ExplorerClient {
                 } else if (eventName === 'precise-upgraded') {
                   handlers.onPreciseUpgraded?.(
                     payload as Parameters<NonNullable<ExplorerSseHandlers['onPreciseUpgraded']>>[0],
+                  );
+                } else if (eventName === 'precise-status') {
+                  handlers.onPreciseStatus?.(
+                    payload as Parameters<NonNullable<ExplorerSseHandlers['onPreciseStatus']>>[0],
                   );
                 }
               } catch {

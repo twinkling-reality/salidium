@@ -105,6 +105,41 @@ describe('the size of the store', () => {
   });
 });
 
+describe('the copies of source code', () => {
+  const show = { assumeYes: false, json: false, quiet: false };
+  const copy = (path: string, bytes: number) => {
+    const file = join(home, 'engine', path);
+    mkdirSync(join(file, '..'), { recursive: true });
+    writeFileSync(file, Buffer.alloc(bytes));
+  };
+
+  it('count in the size on disk, with a line of their own', async () => {
+    new SqliteStore(db).close();
+    const store = statSync(db).size;
+    await runStorageCommand(undefined, [], show);
+    expect(output).toContain(`Total on disk: ${formatBytes(store)} · `);
+    expect(output).not.toMatch(/copies/i);
+
+    copy('snapshots/0123456789abcdef/c1/blobs.pack', 30_000_000);
+    copy('remote/r1/a.ts', 12_000_000);
+    output = '';
+    await runStorageCommand(undefined, [], show);
+    expect(output).toContain(`Total on disk: ${formatBytes(store + 42_000_000)} · `);
+    expect(output).toContain('Copies of source code: 42.0 MB\n');
+
+    output = '';
+    await runStorageCommand('composition', [], show);
+    expect(output).toMatch(new RegExp(`^On this computer: ${formatBytes(store + 42_000_000)}\n`));
+    expect(output).toMatch(/^ {2}Copies of source code +42\.0 MB$/m);
+  });
+
+  it('are named when no session was ever recorded', async () => {
+    copy('snapshots/0123456789abcdef/c1/blobs.pack', 30_000_000);
+    expect(await runStorageCommand(undefined, [], show)).toBe(0);
+    expect(output).toBe('No sessions are recorded.\nCopies of source code: 30.0 MB\n');
+  });
+});
+
 describe('storage forget --all', () => {
   it.each(['running', 'stopped'])('names what it could not remove, %s', async (state) => {
     await startOnce();
@@ -130,12 +165,12 @@ describe('storage forget --all', () => {
     try {
       const forget = (json: boolean) =>
         runStorageCommand('forget', ['--all'], { assumeYes: true, json, quiet: false });
-      expect(await forget(false)).toBe(0);
+      expect(await forget(false)).toBe(1);
       expect(errors).toMatch(
-        /^Not removed: hook payloads set aside in spool\/pending \(\w+\)\.\n$/,
+        /^Not removed: hook payloads set aside in spool\/pending: \/.*unattributed \(it is a folder, ERR_FS_EISDIR\)\.\n$/,
       );
       output = '';
-      expect(await forget(true)).toBe(0);
+      expect(await forget(true)).toBe(1);
       expect(JSON.parse(output)).toMatchObject({
         leftBehind: [expect.stringContaining('hook payloads set aside')],
       });
@@ -199,7 +234,7 @@ describe('one session, by its id', () => {
       expect(await runForgetCommand(id, false)).toBe(2);
       expect(kept().known).toHaveLength(2);
       errors = '';
-      expect(await runForgetCommand(id, true)).toBe(0);
+      expect(await runForgetCommand(id, true)).toBe(1);
       expect(kept().known).toEqual(['claude-code:other']);
       expect(output).toContain(`Forgot ${id}.`);
       expect(errors).toMatch(/^Not removed: hook payloads set aside/);
@@ -262,6 +297,60 @@ describe('a deletion whose answer does not arrive', () => {
         expect(errors).toContain('no session');
       }
       expect(output).not.toContain('Forgot');
+    } finally {
+      await daemon.stop();
+    }
+  });
+});
+
+describe('a deletion that Salidium cannot do', () => {
+  it.each(['one session', 'all'])('says why, %s', async (what) => {
+    await startOnce();
+    const id = 'claude-code:one';
+    const before = new SqliteStore(db);
+    before.upsertSession({
+      id,
+      provider: 'claude-code',
+      providerSessionId: 'one',
+      cwd: '/repo',
+      title: 'Rotate the keys',
+      status: 'ended',
+      lastEventAt: '2026-08-18T00:00:00.000Z',
+      latestSeq: 0,
+      counts: {},
+    } as never);
+    before.close();
+    let errors = '';
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      errors += String(chunk);
+      return true;
+    });
+    const daemon = await startDaemon({
+      home,
+      userHome,
+      port: 0,
+      providers: [],
+      gitEnrichment: false,
+      historyDays: 0,
+      logLevel: 'silent',
+    });
+    const full = () => {
+      throw new Error('database or disk is full');
+    };
+    vi.spyOn(SqliteStore.prototype, 'applyStorageDeletion').mockImplementation(full);
+    vi.spyOn(SqliteStore.prototype, 'forgetSession').mockImplementation(full);
+    try {
+      const options = { assumeYes: true, json: false, quiet: false };
+      const code =
+        what === 'all'
+          ? await runStorageCommand('forget', ['--all'], options)
+          : await runForgetCommand(id, true);
+      expect(code).toBe(1);
+      expect(errors).toMatch(/^daemon refused .*: database or disk is full(\.|\n$)/);
+      if (what === 'all')
+        expect(errors).toMatch(
+          /full\. .*Free some space on the disk, .* the same command again\.\n$/,
+        );
     } finally {
       await daemon.stop();
     }

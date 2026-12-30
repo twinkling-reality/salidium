@@ -511,6 +511,8 @@ export const CollectionStatusSchema = z.object({
     recovered: z.array(CollectionGapEpisodeSchema),
     omittedEpisodes: z.number().int().nonnegative(),
   }),
+  /** Why new lines of a session can come late, in words, when folders of an agent are not watched. */
+  unwatched: z.string().optional(),
 });
 export type CollectionStatus = z.infer<typeof CollectionStatusSchema>;
 

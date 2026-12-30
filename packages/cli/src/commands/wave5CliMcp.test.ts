@@ -13,6 +13,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -319,6 +320,35 @@ describe('Wave 5 CI/PR review, invariants CLI, checkpoint CLI, precise mode, and
       'precise-checkpoint.zst',
     );
     expect(statSync(restoredCp).mode & 0o777).toBe(0o600);
+
+    // One of another repository is refused with the reason, and leaves nothing behind.
+    const other = join(tmp, 'other');
+    initRepo(other, { 'a.ts': 'export const other = 1;\n' });
+    const otherHome = join(tmp, 'other-home');
+    const refused = captureIo();
+    expect(
+      await runCheckpointCommand(['checkpoint', 'import', exportFile, other], {
+        home: otherHome,
+        cwd: tmp,
+        io: refused.io,
+      }),
+    ).toBe(1);
+    expect(refused.stderr).toContain(
+      `it is for the commit ${commit.slice(0, 12)}, which this repository does not have`,
+    );
+    const refusedJson = captureIo();
+    await runCheckpointCommand(['checkpoint', 'import', exportFile, other, '--json'], {
+      home: otherHome,
+      cwd: tmp,
+      io: refusedJson.io,
+    });
+    expect(JSON.parse(refusedJson.stdout)).toMatchObject({
+      ok: false,
+      reason: 'commit-not-in-repository',
+      commit,
+    });
+    const snapshots = join(otherHome, 'engine', 'snapshots');
+    expect(existsSync(snapshots) ? readdirSync(snapshots) : []).toEqual([]);
 
     // Tampered import fails closed cleanly
     const badFile = join(tmp, 'corrupt.slcp');

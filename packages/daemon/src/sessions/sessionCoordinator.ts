@@ -362,7 +362,9 @@ export class SessionCoordinator {
       state = cp.state;
       state.revision = 0;
     } else {
-      state = createInitialState({ sessionId, provider, providerSessionId, cwd: args.cwd });
+      // The entry that names the folder can be stored after the first commands that ran in it.
+      const cwd = args.cwd ?? store.getSession(sessionId)?.cwd;
+      state = createInitialState({ sessionId, provider, providerSessionId, cwd });
     }
     const after = cp?.seq ?? -1;
     const latest = store.latestSeq(sessionId);

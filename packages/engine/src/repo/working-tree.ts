@@ -5,8 +5,12 @@
  * the exact path hygiene, sensitivity, symlink, binary, UTF-8, lone-CR, size, collision, and
  * redaction invariants of `snapshot.ts`, and caches per-file results by `(path, mtime, size, ino)`
  * so live edits never require rebuilding the committed snapshot.
+ *
+ * The edits are the ones that the person's own `git status` shows, so their ignore file and their
+ * line ends count (`gitSettings.ts`). No filter is started (`gitFilters.ts`). An edit that is not
+ * read is in `notRead` with the reason, and so is a `git status` that gave no answer.
  */
-import { execFile, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   type BigIntStats,
@@ -20,7 +24,7 @@ import {
   realpathSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { join, sep } from 'node:path';
 import {
   type ChangeHunk,
   type ChangeView,
@@ -40,14 +44,28 @@ import {
   OVERLAID_SNAPSHOT_TAG,
   overlaySensitiveEntry,
   type Redaction,
-  redact,
+  redactFile,
   safeRelPath,
   scrubText,
   VIEW_LIMITS,
 } from '@salidium/views';
 import { Bm25, tokens } from '../look/bm25.ts';
 import { type NameDecl, scanNames } from '../look/names.ts';
-import { checkRepoRoot, GIT_BINARY, gitArgs, gitEnv } from './git.ts';
+import { MAX_OVERLAY_FILES } from '../precise/vfs.ts';
+import { mayHoldCode, type NotRead, notReadList } from '../review/notRead.ts';
+import { checkRepoRoot, gitArgs, gitEnv } from './git.ts';
+import { filtersOff, filtersOffAsync } from './gitFilters.ts';
+import { gitProgram } from './gitProgram.ts';
+import {
+  type GitResult,
+  type GitRun,
+  runGit,
+  type Steps,
+  step,
+  stepsLater,
+  stepsNow,
+} from './gitRun.ts';
+import { type PersonalSettings, personalQuestion, personalSettings } from './gitSettings.ts';
 import {
   DEFAULT_LIMITS,
   gitTreeCompare,
@@ -86,6 +104,9 @@ export interface WorkingTreeSummary {
   files: WorkingTreeFileEntry[];
   totalAdded: number;
   totalRemoved: number;
+  /** Every edit that `git status` shows and that is not in `files`. */
+  notRead: NotRead[];
+  /** How many there are, also when `notRead` names only the first of them. */
   skippedCount: number;
   refreshedAt: number;
 }
@@ -105,6 +126,8 @@ export interface WorkingTreeDiffResult {
   totalFiles: number;
   totalAdded: number;
   totalRemoved: number;
+  /** The same as in the summary, for the folders asked for. */
+  notRead: NotRead[];
 }
 
 export interface MappedLineRange {
@@ -174,6 +197,8 @@ export interface WorkingTreeOverlayOptions {
   git?: string;
   /** Skip redundant synchronous checkRepoRoot when caller already verified the repository root. */
   skipRepoCheck?: boolean;
+  /** How long one git call may take. */
+  statusTimeoutMs?: number;
 }
 
 // Shared OVERLAID_SNAPSHOT_TAG imported from @salidium/views.
@@ -187,17 +212,43 @@ const MAX_MYERS_LINES = 4_000;
 const MAX_MYERS_EDIT_DISTANCE = 800;
 const GIANT_SUMMARY_EDGE_LINES = 12;
 const MAX_LINE_NUMBER = 10_000_000;
-const MAX_DIRTY_FILES = 2_000;
 const MAX_TOTAL_OVERLAY_BYTES = 32 * 1024 * 1024;
+/** Largest Git LFS file that is compared with its pointer, and how much one look compares. */
+const MAX_LFS_BYTES = 32 * 1024 * 1024;
+const MAX_LFS_LOOK_BYTES = 64 * 1024 * 1024;
+/** More files under a filter than this are not looked up one by one. */
+const MAX_FILTERED_FILES = 200;
+const MAX_SUBMODULES = 20;
+/** How long the answer for the inside of a submodule is used. */
+const SUBMODULE_TTL_MS = 5_000;
+/** After the search for new files took too long, this long passes before the next try. */
+const NEW_FILES_PAUSE_MS = 5 * 60_000;
+/** After no answer at all, the longest time before the next try. */
+const MAX_WAIT_MS = 30_000;
 const MAX_STORED_HUNKS_PER_FILE = HARD_MAX_HUNKS * 2;
 const MAX_STORED_HUNK_LINES = 500;
-const MAX_GIT_CONFIG_BYTES = 256 * 1024;
 const MAX_PACKED_REFS_BYTES = 2 * 1024 * 1024;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control-character sanitization
 const UNSAFE_VIEW_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Cf}]/gu;
 const EMAIL_CHECK = /@[A-Za-z0-9-]+\./;
+const UNSAFE_IN_NAME = new RegExp(UNSAFE_VIEW_CHARS.source, 'u');
 
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
+
+/** The edits that were not read in the folders asked for. No folders means all of them. */
+export function notReadIn(
+  workingTree: WorkingTreeOverlay | null | undefined,
+  prefixes?: readonly string[],
+): readonly NotRead[] {
+  if (!workingTree) return [];
+  return workingTree.diff({ maxHunks: 1, ...(prefixes?.length ? { prefixes } : {}) }).notRead;
+}
+
+/** When there are too many edits, files that git knows stay first, then new code, then new data. */
+export function cutRank(path: string, isNew: boolean): 0 | 1 | 2 {
+  if (!isNew) return 0;
+  return isDataFile(path) || !mayHoldCode({ path, reason: '' }) ? 2 : 1;
+}
 
 export function isOverlaidSnapshot(s: OpenSnapshot): s is OverlaidSnapshot {
   return (
@@ -214,6 +265,10 @@ interface ParsedStatusRecord {
   path: string;
   hasWorktreeFile: boolean;
   isDeleted: boolean;
+  /** Not in git, or not any more. */
+  untracked: boolean;
+  /** Added to git and not committed yet. */
+  added: boolean;
 }
 
 interface LineDelta {
@@ -235,6 +290,8 @@ interface CachedFileRecord {
   redactions: Redaction[];
   redacted: boolean;
   baseSha256: string | null;
+  /** What of the edit is not in the cleaned text, or null. */
+  hidden: string | null;
   status: 'modified' | 'added';
   addedLines: number;
   removedLines: number;
@@ -261,11 +318,39 @@ interface ActiveDeleted {
   hunks: WorkingTreeHunk[];
 }
 
+/** Why a path is never opened, or null when it may be. */
+function heldBack(relPath: string): string | null {
+  if (relPath.endsWith('/')) return 'another git repository inside this one';
+  const why = excludeReason(relPath);
+  if (why === 'invalid-path' || safeRelPath(relPath) !== relPath)
+    return 'its name holds characters that are not read';
+  if (why === 'git-metadata') return 'held back, because its name looks like a folder of git';
+  if (why === 'agent-config') return 'held back, because it tells an agent what to do';
+  if (why !== null || overlaySensitiveEntry(relPath))
+    return 'held back, because its name or folder says that it may hold secrets';
+  return null;
+}
+
 function isEligiblePath(relPath: string): boolean {
-  if (safeRelPath(relPath) !== relPath) return false;
-  if (excludeReason(relPath) !== null) return false;
-  if (overlaySensitiveEntry(relPath)) return false;
-  return true;
+  return heldBack(relPath) === null;
+}
+
+/** A name in the way `git status` writes it when it cannot be printed as it is. */
+export function shownPath(name: Buffer): string {
+  let text: string | null = null;
+  try {
+    text = utf8Decoder.decode(name);
+  } catch {
+    // It is not UTF-8, so every byte above ASCII is written as a number.
+  }
+  if (text !== null && !UNSAFE_IN_NAME.test(text)) return text;
+  let out = '';
+  for (const byte of name) {
+    if (byte === 0x22 || byte === 0x5c) out += `\\${String.fromCharCode(byte)}`;
+    else if (byte < 0x20 || byte > 0x7e) out += `\\${byte.toString(8).padStart(3, '0')}`;
+    else out += String.fromCharCode(byte);
+  }
+  return `"${out}"`;
 }
 
 function normalizePathPrefix(raw?: string): string | null {
@@ -764,12 +849,17 @@ function computeFileDiff(
   };
 }
 
+/** An edit that was not read. `at` is its path for choosing by folder, when it has one. */
+interface LeftOut extends NotRead {
+  readonly at: string | null;
+}
+
 function parsePorcelainStatus(buf: Buffer): {
   records: ParsedStatusRecord[];
-  decodeSkipped: number;
+  unnamed: LeftOut[];
 } {
   const byPath = new Map<string, ParsedStatusRecord>();
-  let decodeSkipped = 0;
+  const unnamed: LeftOut[] = [];
   let pos = 0;
 
   while (pos < buf.length) {
@@ -787,7 +877,8 @@ function parsePorcelainStatus(buf: Buffer): {
     try {
       relPath = utf8Decoder.decode(rec.subarray(3));
     } catch {
-      decodeSkipped++;
+      const path = shownPath(rec.subarray(3));
+      unnamed.push({ at: null, path, reason: 'its name is not UTF-8 text' });
       relPath = null;
     }
 
@@ -811,14 +902,17 @@ function parsePorcelainStatus(buf: Buffer): {
         path: relPath,
         hasWorktreeFile: existsInWorktree,
         isDeleted: isDeleteRecord,
+        untracked: isUntracked,
+        added: x === 'A',
       });
     } else {
       prev.hasWorktreeFile = prev.hasWorktreeFile || existsInWorktree;
       prev.isDeleted = prev.isDeleted || isDeleteRecord;
+      prev.untracked = prev.untracked || isUntracked;
     }
   }
 
-  return { records: [...byPath.values()], decodeSkipped };
+  return { records: [...byPath.values()], unnamed };
 }
 
 interface VerifiedFileStat {
@@ -831,12 +925,32 @@ interface VerifiedFileStat {
   dev: bigint;
 }
 
+/** Why the edits of a repository are not known. */
+const NO_ANSWER = 'git status gave no answer, so it is not known which files were edited';
+const NO_SETTINGS =
+  'the git settings could not be read, so it is not known which files were edited';
+const NO_NEW_FILES =
+  'the search for new files took too long or found too many, so it is not known which there are';
+const MOVED = 'the branch moved to another commit, so it is not known which files were edited';
+
+/** Why one edited file is not read. */
+const LINK = 'a link, which is not followed';
+const NOT_TEXT = 'not UTF-8 text';
+const HIDDEN = 'the change is inside a value that is hidden here';
+const NOT_OPENED = 'it could not be opened';
+const SUBMODULE = 'a submodule with changes, and Salidium does not look into submodules';
+
+function sizeText(bytes: number): string {
+  return bytes >= 1_000_000 ? `${Math.floor(bytes / 1_000_000)} MB` : `${bytes} bytes`;
+}
+
+/** The file to read, or why it is not read. */
 function statSafeWorkingTreeFile(
   realRoot: string,
   rootPrefix: string,
   relPath: string,
   maxBlobBytes: number,
-): VerifiedFileStat | null {
+): VerifiedFileStat | string {
   const segments = relPath.split('/');
   let cur = realRoot;
   let finalBig: BigIntStats | null = null;
@@ -846,27 +960,31 @@ function statSafeWorkingTreeFile(
     try {
       if (i < segments.length - 1) {
         const st = lstatSync(cur);
-        if (st.isSymbolicLink() || !st.isDirectory()) return null;
+        if (st.isSymbolicLink()) return LINK;
+        if (!st.isDirectory()) return NOT_OPENED;
       } else {
         const big = lstatSync(cur, { bigint: true });
-        if (big.isSymbolicLink() || !big.isFile() || big.nlink > 1n) return null;
+        if (big.isSymbolicLink()) return LINK;
+        if (big.isDirectory()) return SUBMODULE;
+        if (!big.isFile()) return 'not a plain file';
+        if (big.nlink > 1n) return 'a hard link, whose content has a second name somewhere else';
         finalBig = big;
       }
     } catch {
-      return null;
+      return NOT_OPENED;
     }
   }
 
-  if (!finalBig) return null;
-  if (finalBig.size > BigInt(maxBlobBytes)) return null;
+  if (!finalBig) return NOT_OPENED;
+  if (finalBig.size > BigInt(maxBlobBytes)) return `larger than ${sizeText(maxBlobBytes)}`;
 
   let realFile: string;
   try {
     realFile = realpathSync.native(cur);
   } catch {
-    return null;
+    return NOT_OPENED;
   }
-  if (!realFile.startsWith(rootPrefix)) return null;
+  if (!realFile.startsWith(rootPrefix)) return LINK;
 
   return {
     fullPath: cur,
@@ -925,6 +1043,16 @@ function readVerifiedFileBytes(stat: VerifiedFileStat, maxBlobBytes: number): Bu
       // ignore close errors
     }
   }
+}
+
+/** Whether git gives this content the id `blob`, as it is or with other line ends. */
+function hasBlobId(blob: string, bytes: Buffer, normalized: string): boolean {
+  const id = (content: Buffer | string): string =>
+    createHash(blob.length === 64 ? 'sha256' : 'sha1')
+      .update(`blob ${Buffer.byteLength(content)}\0`)
+      .update(content)
+      .digest('hex');
+  return [bytes, normalized, normalized.replace(/\n/g, '\r\n')].some((c) => id(c) === blob);
 }
 
 function safeMtimeNs(path: string): bigint | null {
@@ -988,126 +1116,29 @@ function fastCheckGitDir(gitDir: string): boolean {
   return true;
 }
 
-function collectFilterNamesFromConfig(
-  configPath: string,
-  out: Set<string>,
-  visited: Set<string>,
-  depth: number,
-): boolean {
-  if (depth > 2 || visited.size >= 16) return true;
-  let realCfg: string;
-  try {
-    const st = lstatSync(configPath);
-    if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_GIT_CONFIG_BYTES) return false;
-    realCfg = realpathSync.native(configPath);
-  } catch {
-    return true;
-  }
-  if (visited.has(realCfg)) return true;
-  visited.add(realCfg);
-  const text = readSmallSafeFile(realCfg, MAX_GIT_CONFIG_BYTES);
-  if (text === null) return false;
-
-  const sectionRe = /^\s*\[\s*filter\s+"((?:\\.|[^"\\])+)"\s*\]/gim;
-  for (let m = sectionRe.exec(text); m !== null; m = sectionRe.exec(text)) {
-    const name = m[1]!.replace(/\\(.)/g, '$1');
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control-character sanitization
-    if (name.length > 0 && name.length <= 128 && !/[\x00-\x1f\x7f]/.test(name)) {
-      out.add(name);
-      if (out.size >= 64) break;
-    }
-  }
-  // Scan `[include]` / `[includeIf ...]` paths so included configs cannot smuggle clean/process filters.
-  let inInclude = false;
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (line.startsWith('[')) {
-      inInclude = /^\[\s*include(?:if\b[^\]]*)?\]/i.test(line);
-      continue;
-    }
-    if (!inInclude) continue;
-    const inc = /^path\s*=\s*(.+)$/i.exec(line);
-    if (!inc) continue;
-    const rawTarget = inc[1]!.trim().replace(/^"(.*)"$/, '$1');
-    if (!rawTarget || rawTarget.includes('\0') || rawTarget.startsWith('~')) return false;
-    const resolved = rawTarget.startsWith('/') ? rawTarget : join(dirname(realCfg), rawTarget);
-    if (!collectFilterNamesFromConfig(resolved, out, visited, depth + 1)) return false;
-  }
-  return true;
-}
-
-function collectFilterNamesFromAttributes(attrPath: string, out: Set<string>): void {
-  const text = readSmallSafeFile(attrPath, MAX_GIT_CONFIG_BYTES);
-  if (!text) return;
-  for (const m of text.matchAll(/(?:^|\s)filter=([^\s#]+)/g)) {
-    const name = m[1]!;
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control-character sanitization
-    if (name.length > 0 && name.length <= 128 && !/[\x00-\x1f\x7f]/.test(name)) {
-      out.add(name);
-      if (out.size >= 64) break;
-    }
-  }
-}
-
 /**
- * Builds hardened git status argv that prevents submodule recursion, disables external diff and
- * global attributes, and neutralizes every `[filter "<name>"]` clean/process/smudge command found
- * in repository git configs or attributes so untrusted repositories can never execute commands.
+ * `git status` as the person sees it, without external diffs. It can start the filters of the
+ * repository, so it only ever runs with the environment of `filtersOff`. Looking into a submodule
+ * would start the filters that the submodule names, so only its commit is compared.
  */
-function buildSafeStatusArgs(realRoot: string, gitDir: string | null): string[] | null {
-  const filters = new Set<string>();
-  const visited = new Set<string>();
-  const cfgDirs = new Set<string>();
-  if (gitDir) {
-    cfgDirs.add(gitDir);
-    const commonRaw = readSmallSafeFile(join(gitDir, 'commondir'), 1024)?.trim();
-    if (commonRaw) {
-      const commonPath = commonRaw.startsWith('/') ? commonRaw : join(gitDir, commonRaw);
-      try {
-        cfgDirs.add(realpathSync.native(commonPath));
-      } catch {
-        return null;
-      }
-    }
-  }
-  for (const dir of cfgDirs) {
-    if (!collectFilterNamesFromConfig(join(dir, 'config'), filters, visited, 0)) {
-      return null;
-    }
-    collectFilterNamesFromAttributes(join(dir, 'info', 'attributes'), filters);
-  }
-  collectFilterNamesFromAttributes(join(realRoot, '.gitattributes'), filters);
-
-  const extra: string[] = [
-    '-c',
-    'core.attributesFile=/dev/null',
+function statusArgs(root: string, personal: readonly string[], untracked: string): string[] {
+  return gitArgs(root, [
+    ...personal,
     '-c',
     'diff.external=',
-    '-c',
-    'core.autocrlf=false',
-  ];
-  for (const name of filters) {
-    extra.push(
-      '-c',
-      `filter.${name}.clean=`,
-      '-c',
-      `filter.${name}.process=`,
-      '-c',
-      `filter.${name}.smudge=`,
-      '-c',
-      `filter.${name}.required=false`,
-    );
-  }
-  return gitArgs(realRoot, [
-    ...extra,
     'status',
     '--porcelain=v1',
     '-z',
-    '-uall',
+    untracked,
     '--no-renames',
-    '--ignore-submodules=all',
+    '--ignore-submodules=dirty',
   ]);
 }
+
+const LFS_POINTER =
+  /^version https:\/\/git-lfs\.github\.com\/spec\/v1\n(?:ext-[^\n]*\n)*oid sha256:([0-9a-f]{64})\nsize (\d{1,15})\n?$/;
+/** Filters that keep a file encrypted in git. What is on disk instead is meant to stay there. */
+const ENCRYPTING_FILTER = /crypt|sops|vault|secret|gpg|cipher|seal|^r?age$/i;
 
 function readCurrentHeadCommit(gitDir: string | null): string | null {
   if (!gitDir) return null;
@@ -1376,7 +1407,8 @@ export function createWorkingTreeOverlay(
     return null;
   }
 
-  const git = options.git ?? GIT_BINARY;
+  const git = options.git ?? gitProgram(realRoot);
+  const timeoutMs = options.statusTimeoutMs ?? GIT_STATUS_TIMEOUT_MS;
   const ttlMs =
     typeof options.ttlMs === 'number' && Number.isFinite(options.ttlMs) && options.ttlMs >= 0
       ? options.ttlMs
@@ -1397,14 +1429,23 @@ export function createWorkingTreeOverlay(
   const baseByPath = new Map<string, ManifestFile>(
     baseSnapshot.manifest.files.map((f) => [f.path, f]),
   );
+  const submodules = baseSnapshot.manifest.dropped
+    .filter((d) => d.reason === 'submodule')
+    .map((d) => d.path);
 
   const perFileCache = new Map<string, CachedFileRecord>();
+  /** By path: whether a Git LFS file on disk is the one its pointer names. */
+  const lfsCache = new Map<string, { key: string; same: boolean }>();
+  const submoduleCache = new Map<string, { until: number; changed: boolean }>();
   let overrides = new Map<string, ActiveOverride>();
   let deleted = new Map<string, ActiveDeleted>();
   let currentEntries: WorkingTreeFileEntry[] = [];
   let currentTotalAdded = 0;
   let currentTotalRemoved = 0;
-  let currentSkipped = 0;
+  let currentLeft: readonly LeftOut[] = [];
+  let skipNewUntil = 0;
+  let lastTookMs = 0;
+  let waitMs = ttlMs;
   let lastRefreshedAt = 0;
   let lastIndexMtimeNs: bigint | null = null;
   let lastHeadMtimeNs: bigint | null = null;
@@ -1419,47 +1460,178 @@ export function createWorkingTreeOverlay(
     files: currentEntries.map((e) => ({ ...e })),
     totalAdded: currentTotalAdded,
     totalRemoved: currentTotalRemoved,
-    skippedCount: currentSkipped,
+    notRead: listOf(currentLeft),
+    skippedCount: currentLeft.length,
     refreshedAt: lastRefreshedAt,
   });
 
-  const resetOnStatusError = (): WorkingTreeSummary => {
-    const nextSig = '';
-    if (nextSig !== stateSignature) {
-      overrides = new Map();
-      deleted = new Map();
-      currentEntries = [];
-      currentTotalAdded = 0;
-      currentTotalRemoved = 0;
-      currentSkipped = 0;
-      stateSignature = nextSig;
-      revision++;
-    }
-    return buildSummaryObject();
+  const listOf = (left: readonly LeftOut[]): NotRead[] =>
+    notReadList(left.map(({ path, reason }) => ({ path, reason })));
+
+  /** The edits are not known. That is not the same as none, so the reason is all that stays. */
+  const editsUnknown = (reason: string): void => {
+    // A review reads thousands of files, and each of them may look again when the time is up. With
+    // a git that only answers after its time limit, each would wait for that limit.
+    waitMs = Math.max(ttlMs, Math.min(MAX_WAIT_MS, lastTookMs * 5));
+    const nextSig = `?${reason}`;
+    currentLeft = [{ at: null, path: null, reason }];
+    if (nextSig === stateSignature) return;
+    overrides = new Map();
+    deleted = new Map();
+    currentEntries = [];
+    currentTotalAdded = 0;
+    currentTotalRemoved = 0;
+    stateSignature = nextSig;
+    revision++;
   };
 
-  const applyStatusBuffer = (
+  const gitRun = (args: string[], more: Partial<GitRun> = {}): Steps<GitResult> =>
+    runGit(git, {
+      args,
+      env: gitEnv(realRoot),
+      timeoutMs,
+      maxBytes: GIT_STATUS_MAX_BUFFER,
+      ...more,
+    });
+
+  /** Which of the changed files a filter that starts a program is named for. Asking starts none. */
+  function* filteredFiles(
+    paths: readonly string[],
+    personal: PersonalSettings,
+  ): Steps<Map<string, string> | null> {
+    const named = new Map<string, string>();
+    if (personal.filters.size === 0 || paths.length === 0) return named;
+    const { code, out } = yield* gitRun(
+      gitArgs(realRoot, [...personal.args, 'check-attr', '-z', '--stdin', 'filter']),
+      { input: paths.map((path) => `${path}\0`).join('') },
+    );
+    if (code !== 0) return null;
+    const parts = out.toString('utf8').split('\0');
+    for (let i = 0; i + 2 < parts.length; i += 3)
+      if (personal.filters.has(parts[i + 2]!)) named.set(parts[i]!, parts[i + 2]!);
+    return named;
+  }
+
+  /**
+   * Of these paths, the ones that git keeps just as they were on disk although a filter is named for
+   * them. The index holds how long the file was when git last looked at it. When that is the length
+   * of what git stored, the filter left it alone, and the text on disk can be compared.
+   */
+  function* keptAsTheyWere(paths: readonly string[]): Steps<Set<string>> {
+    const kept = new Set<string>();
+    if (paths.length === 0 || paths.length > MAX_FILTERED_FILES) return kept;
+    const listed = yield* gitRun(
+      gitArgs(realRoot, ['--literal-pathspecs', 'ls-files', '-z', '-s', '--debug', '--', ...paths]),
+    );
+    if (listed.code !== 0) return kept;
+    const found = [
+      ...listed.out
+        .toString('utf8')
+        .matchAll(/\d{6} ([0-9a-f]+) 0\t([^\0]+)\0[^\0]*?\n {2}size: (\d+)\t/g),
+    ].map(([, id, path, size]) => ({ id: id!, path: path!, size: size! }));
+    const sizes = yield* gitRun(gitArgs(realRoot, ['cat-file', '--batch-check']), {
+      input: found.map(({ id }) => `${id}\n`).join(''),
+    });
+    const stored = new Set(sizes.out.toString('latin1').split('\n'));
+    for (const { id, path, size } of found) if (stored.has(`${id} blob ${size}`)) kept.add(path);
+    return kept;
+  }
+
+  /** Why a file under a filter is not read, or null when it is the one that git keeps. */
+  const underLfs = (path: string, pointer: RegExpExecArray, budget: { bytes: number }) => {
+    const other = 'kept in Git LFS, so its new content was not read';
+    const st = statSafeWorkingTreeFile(realRoot, rootPrefix, path, Number.MAX_SAFE_INTEGER);
+    if (typeof st === 'string') return st;
+    if (st.size !== Number(pointer[2])) return other;
+    const key = `${pointer[1]} ${st.mtimeNs} ${st.ctimeNs} ${st.ino} ${st.dev}`;
+    const known = lfsCache.get(path);
+    if (known?.key === key) return known.same ? null : other;
+    if (st.size > MAX_LFS_BYTES || st.size > budget.bytes)
+      return 'kept in Git LFS and too large to compare. It may be unchanged';
+    budget.bytes -= st.size;
+    const bytes = readVerifiedFileBytes(st, MAX_LFS_BYTES);
+    if (!bytes) return NOT_OPENED;
+    const same = createHash('sha256').update(bytes).digest('hex') === pointer[1];
+    lfsCache.set(path, { key, same });
+    return same ? null : other;
+  };
+
+  /** The submodules with edits inside that are not committed there. */
+  function* changedInside(personal: PersonalSettings): Steps<LeftOut[]> {
+    const out: LeftOut[] = [];
+    for (const [n, path] of submodules.entries()) {
+      if (n >= MAX_SUBMODULES) {
+        const reason = `edits inside the submodules after the first ${MAX_SUBMODULES} are not known`;
+        return [...out, { at: null, path: null, reason }];
+      }
+      let known = submoduleCache.get(path);
+      if (!known || known.until < Date.now()) {
+        const root = join(realRoot, path);
+        // Without one it is not checked out, and there is nothing inside to edit.
+        if (safeMtimeNs(join(root, '.git')) === null) continue;
+        const off = yield* step(
+          () => filtersOff(git, root),
+          () => filtersOffAsync(git, root),
+        );
+        const inside = off
+          ? yield* gitRun(statusArgs(root, personal.args, '-unormal'), {
+              env: { ...gitEnv(root), ...off },
+            })
+          : null;
+        known = {
+          until: Date.now() + SUBMODULE_TTL_MS,
+          changed: inside?.code !== 0 || inside.out.length > 0,
+        };
+        submoduleCache.set(path, known);
+      }
+      if (known.changed)
+        out.push({ at: path, path: shownPath(Buffer.from(path)), reason: SUBMODULE });
+    }
+    return out;
+  }
+
+  /** Reads the files that git named. It ends with what makes them the state. */
+  function* readEdits(
     rawStatus: Buffer,
-    curIndexMtime: bigint | null,
-  ): WorkingTreeSummary => {
-    const { records, decodeSkipped } = parsePorcelainStatus(rawStatus);
-    let skippedCount = decodeSkipped;
+    personal: PersonalSettings,
+    alreadyLeft: readonly LeftOut[],
+  ): Steps<() => void> {
+    const { records, unnamed } = parsePorcelainStatus(rawStatus);
+    const left: LeftOut[] = [...alreadyLeft, ...unnamed];
+    const named = new Set<string>();
+    const leave = (path: string, reason: string): void => {
+      if (named.has(path)) return;
+      named.add(path);
+      left.push({ at: path, path: shownPath(Buffer.from(path)), reason });
+    };
     // Plumbing repos created without a checkout (no .git/index) report every tracked file as deleted;
     // ignore phantom deletions unless an index exists on disk while still observing real worktree edits.
-    const hasCheckedOutIndex = curIndexMtime !== null;
+    const hasCheckedOutIndex = safeMtimeNs(indexPath) !== null;
 
     const nextDeleted = new Map<string, ActiveDeleted>();
-    const candidateWorktree: { path: string; status: 'modified' | 'added'; tracked: boolean }[] =
-      [];
+    const candidateWorktree: {
+      path: string;
+      status: 'modified' | 'added';
+      tracked: boolean;
+      /** Git was told to forget it, and it is still there. */
+      forgotten: boolean;
+    }[] = [];
 
+    const rank = new Map(records.map((rec) => [rec, cutRank(rec.path, rec.untracked)]));
+    records.sort((a, b) => rank.get(a)! - rank.get(b)!);
     for (const rec of records) {
-      if (!isEligiblePath(rec.path)) {
-        skippedCount++;
+      if (!rec.hasWorktreeFile && !hasCheckedOutIndex) continue;
+      const held = heldBack(rec.path);
+      if (held !== null) {
+        leave(rec.path, held);
         continue;
       }
       const inBase = baseByPath.has(rec.path);
-      if (candidateWorktree.length + nextDeleted.size >= MAX_DIRTY_FILES) {
-        skippedCount++;
+      if (candidateWorktree.length + nextDeleted.size >= MAX_OVERLAY_FILES) {
+        leave(
+          rec.path,
+          `over the limit of ${MAX_OVERLAY_FILES.toLocaleString('en-US')} changed files`,
+        );
         continue;
       }
       if (rec.hasWorktreeFile) {
@@ -1467,9 +1639,18 @@ export function createWorkingTreeOverlay(
           path: rec.path,
           status: inBase ? 'modified' : 'added',
           tracked: inBase,
+          forgotten: inBase && rec.isDeleted && rec.untracked,
         });
-      } else if (rec.isDeleted && hasCheckedOutIndex) {
-        if (!inBase) continue;
+      } else if (rec.isDeleted) {
+        if (!inBase) {
+          leave(
+            rec.path,
+            rec.added
+              ? 'added to git, and then deleted from the folder'
+              : 'deleted, and it was not read before',
+          );
+          continue;
+        }
         const baseFile = baseSnapshot.read(rec.path);
         const diffRes = computeFileDiff(rec.path, 'deleted', baseFile?.text ?? '', null);
         nextDeleted.set(rec.path, {
@@ -1538,19 +1719,58 @@ export function createWorkingTreeOverlay(
       return false;
     };
 
+    const filtered = yield* filteredFiles(
+      candidateWorktree.map((c) => c.path),
+      personal,
+    );
+    if (!filtered) return () => editsUnknown(NO_ANSWER);
+    const asOnDisk = yield* keptAsTheyWere(
+      candidateWorktree.filter((c) => c.tracked && filtered.has(c.path)).map((c) => c.path),
+    );
+
+    /** A file that is as it was committed, and that the next commit takes out of git. */
+    const onlyForgotten = (c: (typeof candidateWorktree)[number], r: CachedFileRecord): boolean => {
+      if (!c.forgotten || r.hidden !== null || r.file.sha256 !== r.baseSha256) return false;
+      leave(c.path, 'removed from git, and the file on disk is unchanged');
+      return true;
+    };
+
     const nextOverrides = new Map<string, ActiveOverride>();
     const seenWorktreePaths = new Set<string>();
+    const lfsBudget = { bytes: MAX_LFS_LOOK_BYTES };
     let totalOverlayBytes = 0;
+    const overLimit = `over the limit of ${sizeText(MAX_TOTAL_OVERLAY_BYTES)} for all edited files`;
 
     for (const c of candidateWorktree) {
       if (collidesWithTrackedOrOther(c)) {
-        skippedCount++;
+        leave(c.path, 'its name differs from another file only in capital letters or accents');
         continue;
       }
 
+      const filter = filtered.get(c.path);
+      if (filter !== undefined && ENCRYPTING_FILTER.test(filter)) {
+        leave(c.path, 'git keeps it encrypted, so what is on disk was not read');
+        continue;
+      }
+      if (filter !== undefined && c.tracked) {
+        const pointer = LFS_POINTER.exec(baseSnapshot.read(c.path)?.text ?? '');
+        if (pointer) {
+          const why = underLfs(c.path, pointer, lfsBudget);
+          if (why !== null) leave(c.path, why);
+          continue;
+        }
+        if (!asOnDisk.has(c.path)) {
+          leave(
+            c.path,
+            'a filter of git changes it before it is stored, and Salidium starts no filter. It may be unchanged',
+          );
+          continue;
+        }
+      }
+
       const verifiedStat = statSafeWorkingTreeFile(realRoot, rootPrefix, c.path, maxBlobBytes);
-      if (!verifiedStat) {
-        skippedCount++;
+      if (typeof verifiedStat === 'string') {
+        leave(c.path, verifiedStat);
         continue;
       }
 
@@ -1570,9 +1790,11 @@ export function createWorkingTreeOverlay(
         cached.status === c.status
       ) {
         if (totalOverlayBytes + cached.byteSize > MAX_TOTAL_OVERLAY_BYTES) {
-          skippedCount++;
+          leave(c.path, overLimit);
           continue;
         }
+        if (onlyForgotten(c, cached)) continue;
+        if (cached.hidden !== null) leave(c.path, cached.hidden);
         totalOverlayBytes += cached.byteSize;
         seenWorktreePaths.add(c.path);
         nextOverrides.set(c.path, {
@@ -1591,36 +1813,36 @@ export function createWorkingTreeOverlay(
       }
 
       if (totalOverlayBytes + verifiedStat.size > MAX_TOTAL_OVERLAY_BYTES) {
-        skippedCount++;
+        leave(c.path, overLimit);
         continue;
       }
 
       const bytes = readVerifiedFileBytes(verifiedStat, maxBlobBytes);
       if (!bytes) {
-        skippedCount++;
+        leave(c.path, 'it could not be opened, or it was being written');
         continue;
       }
       if (bytes.subarray(0, 8000).includes(0)) {
-        skippedCount++;
+        leave(c.path, NOT_TEXT);
         continue;
       }
       let rawText: string;
       try {
         rawText = utf8Decoder.decode(bytes);
       } catch {
-        skippedCount++;
+        leave(c.path, NOT_TEXT);
         continue;
       }
       if (/\r(?!\n)/.test(rawText)) {
-        skippedCount++;
+        leave(c.path, 'it has line ends that cannot be counted');
         continue;
       }
 
       const normalized = rawText.includes('\r') ? rawText.replace(/\r\n/g, '\n') : rawText;
-      const { text: clean, redactions } = redact(normalized, { data: isDataFile(c.path) });
+      const { text: clean, redactions } = redactFile(normalized, { data: isDataFile(c.path) });
       const byteSize = Buffer.byteLength(clean, 'utf8');
       if (totalOverlayBytes + byteSize > MAX_TOTAL_OVERLAY_BYTES) {
-        skippedCount++;
+        leave(c.path, overLimit);
         continue;
       }
       const sha256 = createHash('sha256').update(clean, 'utf8').digest('hex');
@@ -1628,6 +1850,8 @@ export function createWorkingTreeOverlay(
       const snapFile: SnapshotFile = { text: clean, sha256, lines };
       const baseText = c.status === 'modified' ? (baseSnapshot.read(c.path)?.text ?? '') : null;
       const diffRes = computeFileDiff(c.path, c.status, baseText, clean);
+
+      const hiddenCode = redactions.find((r) => r.code !== undefined)?.line;
 
       const record: CachedFileRecord = {
         mtimeMs: verifiedStat.mtimeMs,
@@ -1641,12 +1865,22 @@ export function createWorkingTreeOverlay(
         redactions,
         redacted: redactions.length > 0,
         baseSha256: baseSha,
+        hidden:
+          sha256 !== baseSha
+            ? hiddenCode === undefined
+              ? null
+              : `code on line ${hiddenCode} is hidden here together with a secret`
+            : redactions.length > 0 && !hasBlobId(baseEntry?.blob ?? '', bytes, normalized)
+              ? HIDDEN
+              : null,
         status: c.status,
         addedLines: diffRes.addedLines,
         removedLines: diffRes.removedLines,
         hunks: diffRes.hunks,
         deltas: diffRes.deltas,
       };
+      if (onlyForgotten(c, record)) continue;
+      if (record.hidden !== null) leave(c.path, record.hidden);
       totalOverlayBytes += byteSize;
       perFileCache.set(c.path, record);
       seenWorktreePaths.add(c.path);
@@ -1662,6 +1896,11 @@ export function createWorkingTreeOverlay(
         hunks: diffRes.hunks,
         deltas: diffRes.deltas,
       });
+    }
+
+    for (const l of yield* changedInside(personal)) {
+      if (l.at === null) left.push(l);
+      else leave(l.at, l.reason);
     }
 
     // Prune stale cache entries for files no longer dirty.
@@ -1706,148 +1945,112 @@ export function createWorkingTreeOverlay(
       const ov = nextOverrides.get(e.path);
       sigParts.push(`${e.status}:${e.path}:${ov ? ov.file.sha256 : 'deleted'}`);
     }
-    const nextSignature = `${skippedCount}|${sigParts.join('\0')}`;
+    for (const l of left) sigParts.push(`-:${l.path ?? ''}:${l.reason}`);
+    const nextSignature = sigParts.join('\0');
 
-    overrides = nextOverrides;
-    deleted = nextDeleted;
-    currentEntries = entries;
-    currentTotalAdded = totalAdded;
-    currentTotalRemoved = totalRemoved;
-    currentSkipped = skippedCount;
-
-    if (nextSignature !== stateSignature) {
+    return () => {
+      overrides = nextOverrides;
+      deleted = nextDeleted;
+      currentEntries = entries;
+      currentTotalAdded = totalAdded;
+      currentTotalRemoved = totalRemoved;
+      currentLeft = left;
+      if (nextSignature === stateSignature) return;
       stateSignature = nextSignature;
       revision++;
-    }
+    };
+  }
 
-    return buildSummaryObject();
+  /**
+   * One look at the files. It ends with what to do about the state, so that a look which was
+   * overtaken by a newer one changes nothing.
+   */
+  function* look(): Steps<() => void> {
+    const unknown = (reason: string) => () => editsUnknown(reason);
+    const moved = (): boolean => {
+      const head = readCurrentHeadCommit(gitDir);
+      return head !== null && head !== baseCommit;
+    };
+    if (moved()) return unknown(MOVED);
+
+    const personal = personalSettings(yield* runGit(git, personalQuestion(realRoot, timeoutMs)));
+    const off = yield* step(
+      () => filtersOff(git, realRoot),
+      () => filtersOffAsync(git, realRoot),
+    );
+    if (!personal || !off) return unknown(NO_SETTINGS);
+
+    const status = (untracked: string): Steps<GitResult> =>
+      gitRun(statusArgs(realRoot, personal.args, untracked), {
+        env: { ...gitEnv(realRoot), ...off },
+      });
+    const left: LeftOut[] = [];
+    let withNew = !personal.hidesNewFiles && Date.now() >= skipNewUntil;
+    let answer = yield* status(withNew ? '-uall' : '-uno');
+    if (withNew && answer.code !== 0) {
+      // Looking through every folder for new files is the slow part, and it can be too long to list.
+      // Without it git only compares the files that it knows.
+      withNew = false;
+      answer = yield* status('-uno');
+      if (answer.code === 0) skipNewUntil = Date.now() + NEW_FILES_PAUSE_MS;
+    }
+    if (answer.code !== 0) return unknown(NO_ANSWER);
+    if (!withNew && !personal.hidesNewFiles)
+      left.push({ at: null, path: null, reason: NO_NEW_FILES });
+    const apply = yield* readEdits(answer.out, personal, left);
+    return moved() ? unknown(MOVED) : apply;
+  }
+
+  const isFresh = (): boolean =>
+    lastRefreshedAt > 0 &&
+    safeMtimeNs(indexPath) === lastIndexMtimeNs &&
+    safeMtimeNs(headPath) === lastHeadMtimeNs &&
+    Date.now() - lastRefreshedAt < waitMs;
+
+  /** The times are from before git runs, so that a change while it runs is seen by the next look. */
+  const beginLook = (): (() => boolean) => {
+    const seq = ++refreshSeq;
+    const indexMtime = safeMtimeNs(indexPath);
+    const headMtime = safeMtimeNs(headPath);
+    const begun = Date.now();
+    return () => {
+      if (seq < appliedSeq) return false;
+      appliedSeq = seq;
+      lastIndexMtimeNs = indexMtime;
+      lastHeadMtimeNs = headMtime;
+      lastRefreshedAt = Date.now();
+      lastTookMs = lastRefreshedAt - begun;
+      waitMs = ttlMs;
+      return true;
+    };
   };
 
   const doRefresh = (force = false): WorkingTreeSummary => {
-    const now = Date.now();
-    const curIndexMtime = safeMtimeNs(indexPath);
-    const curHeadMtime = safeMtimeNs(headPath);
-    const gitStateChanged = curIndexMtime !== lastIndexMtimeNs || curHeadMtime !== lastHeadMtimeNs;
-
-    if (!force && lastRefreshedAt > 0 && !gitStateChanged && now - lastRefreshedAt < ttlMs) {
-      return buildSummaryObject();
-    }
-
-    const seq = ++refreshSeq;
-    lastIndexMtimeNs = curIndexMtime;
-    lastHeadMtimeNs = curHeadMtime;
-    lastRefreshedAt = now;
-
-    // Never overlay working-tree edits if HEAD has moved away from `baseCommit`.
-    const curHead = readCurrentHeadCommit(gitDir);
-    if (curHead !== null && curHead !== baseCommit) {
-      appliedSeq = seq;
-      return resetOnStatusError();
-    }
-
-    const statusArgs = buildSafeStatusArgs(realRoot, gitDir);
-    if (!statusArgs) {
-      appliedSeq = seq;
-      return resetOnStatusError();
-    }
-
-    let rawStatus: Buffer;
+    if (!force && isFresh()) return buildSummaryObject();
+    const isNewest = beginLook();
     try {
-      rawStatus = execFileSync(git, statusArgs, {
-        env: gitEnv(realRoot),
-        maxBuffer: GIT_STATUS_MAX_BUFFER,
-        timeout: GIT_STATUS_TIMEOUT_MS,
-        stdio: ['ignore', 'pipe', 'ignore'],
-        windowsHide: true,
-      });
+      const apply = stepsNow(look());
+      if (isNewest()) apply();
     } catch {
-      if (seq >= appliedSeq) {
-        appliedSeq = seq;
-        return resetOnStatusError();
-      }
-      return buildSummaryObject();
+      if (isNewest()) editsUnknown(NO_ANSWER);
     }
-    if (seq < appliedSeq) return buildSummaryObject();
-    appliedSeq = seq;
-    return applyStatusBuffer(rawStatus, curIndexMtime);
+    return buildSummaryObject();
   };
 
   let inFlightRefresh: Promise<WorkingTreeSummary> | null = null;
   const doRefreshAsync = (force = false): Promise<WorkingTreeSummary> => {
-    const now = Date.now();
-    const curIndexMtime = safeMtimeNs(indexPath);
-    const curHeadMtime = safeMtimeNs(headPath);
-    const gitStateChanged = curIndexMtime !== lastIndexMtimeNs || curHeadMtime !== lastHeadMtimeNs;
-
-    if (!force && lastRefreshedAt > 0 && !gitStateChanged && now - lastRefreshedAt < ttlMs) {
-      return Promise.resolve(buildSummaryObject());
-    }
+    if (!force && isFresh()) return Promise.resolve(buildSummaryObject());
     if (!force && inFlightRefresh) return inFlightRefresh;
-
-    const seq = ++refreshSeq;
-    const curHead = readCurrentHeadCommit(gitDir);
-    if (curHead !== null && curHead !== baseCommit) {
-      lastIndexMtimeNs = curIndexMtime;
-      lastHeadMtimeNs = curHeadMtime;
-      lastRefreshedAt = now;
-      appliedSeq = seq;
-      return Promise.resolve(resetOnStatusError());
-    }
-
-    const statusArgs = buildSafeStatusArgs(realRoot, gitDir);
-    if (!statusArgs) {
-      lastIndexMtimeNs = curIndexMtime;
-      lastHeadMtimeNs = curHeadMtime;
-      lastRefreshedAt = now;
-      appliedSeq = seq;
-      return Promise.resolve(resetOnStatusError());
-    }
-
-    const p = new Promise<WorkingTreeSummary>((resolve) => {
+    const isNewest = beginLook();
+    const p = (async () => {
       try {
-        execFile(
-          git,
-          statusArgs,
-          {
-            env: gitEnv(realRoot),
-            encoding: 'buffer',
-            maxBuffer: GIT_STATUS_MAX_BUFFER,
-            timeout: GIT_STATUS_TIMEOUT_MS,
-            windowsHide: true,
-          },
-          (error, stdout) => {
-            if (seq < appliedSeq) {
-              resolve(buildSummaryObject());
-              return;
-            }
-            appliedSeq = seq;
-            const doneNow = Date.now();
-            const doneIndexMtime = safeMtimeNs(indexPath);
-            const doneHeadMtime = safeMtimeNs(headPath);
-            lastIndexMtimeNs = doneIndexMtime;
-            lastHeadMtimeNs = doneHeadMtime;
-            lastRefreshedAt = doneNow;
-            const doneHead = readCurrentHeadCommit(gitDir);
-            if (error || (doneHead !== null && doneHead !== baseCommit)) {
-              resolve(resetOnStatusError());
-              return;
-            }
-            const buf = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout ?? '', 'utf8');
-            resolve(applyStatusBuffer(buf, doneIndexMtime));
-          },
-        );
+        const apply = await stepsLater(look());
+        if (isNewest()) apply();
       } catch {
-        if (seq >= appliedSeq) {
-          appliedSeq = seq;
-          lastIndexMtimeNs = curIndexMtime;
-          lastHeadMtimeNs = curHeadMtime;
-          lastRefreshedAt = now;
-          resolve(resetOnStatusError());
-        } else {
-          resolve(buildSummaryObject());
-        }
+        if (isNewest()) editsUnknown(NO_ANSWER);
       }
-    }).finally(() => {
+      return buildSummaryObject();
+    })().finally(() => {
       if (inFlightRefresh === p) inFlightRefresh = null;
     });
     inFlightRefresh = p;
@@ -1935,6 +2138,7 @@ export function createWorkingTreeOverlay(
         totalFiles: 0,
         totalAdded: 0,
         totalRemoved: 0,
+        notRead: listOf(currentLeft),
       };
     }
 
@@ -2001,6 +2205,9 @@ export function createWorkingTreeOverlay(
       totalFiles: matchedFiles.length,
       totalAdded,
       totalRemoved,
+      notRead: listOf(
+        currentLeft.filter((l) => l.at === null || matchesFilter(l.at, normPrefix, opts.prefixes)),
+      ),
     };
   };
 

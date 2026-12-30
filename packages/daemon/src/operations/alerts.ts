@@ -230,7 +230,7 @@ function conditions(
       kind: 'database-size',
       severity: 'notice',
       title: 'Local storage crossed its warning size',
-      detail: `Salidium is using ${formatBytes(snapshot.store.totalBytes)} on this Mac, past the ${formatBytes(values.alerts.databaseSizeBytes.value)} mark. ${whatCanBeFreed(snapshot.store, home)}`,
+      detail: `Salidium is using ${formatBytes(snapshot.store.totalBytes)} on this computer, past the ${formatBytes(values.alerts.databaseSizeBytes.value)} mark. ${whatCanBeFreed(snapshot.store, home)}`,
       recoveryTitle: 'Local storage is back under its warning size',
       /*
        * No measurement in here. Recovery wording is composed while the condition is still true and

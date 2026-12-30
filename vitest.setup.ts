@@ -25,6 +25,9 @@ const home = join(accounts, 'home');
 fs.mkdirSync(home);
 process.env.HOME = home;
 process.env.USERPROFILE = home;
+// These name the settings of git outside the home folder, as the machines of GitHub do.
+delete process.env.XDG_CONFIG_HOME;
+delete process.env.GIT_CONFIG_GLOBAL;
 afterAll(() => fs.rmSync(accounts, { recursive: true, force: true, maxRetries: 3 }));
 
 /*

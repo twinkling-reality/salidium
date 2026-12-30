@@ -13,8 +13,9 @@ import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { DatabaseSync } from 'node:sqlite';
 import { isTestPath } from '@salidium/views';
-import { computeArchMap } from '../analytics/analytics.ts';
+import { computeWholeArchMap } from '../analytics/analytics.ts';
 import type { RepoDiagnosticsReport } from '../diagnostics/repo-diagnostics.ts';
+import { moduleCycles } from '../links/module-cycles.ts';
 import type { SourceLinks } from '../links/types.ts';
 import type { PreciseIndex } from '../precise/index.ts';
 import type { OpenSnapshot } from '../repo/snapshot.ts';
@@ -213,48 +214,6 @@ function safeJson<T>(raw: string, fallback: T): T {
   }
 }
 
-function detectCyclesCount(edges: ReadonlyArray<{ from: string; to: string }>): number {
-  const adj = new Map<string, string[]>();
-  const nodes = new Set<string>();
-  for (const e of edges) {
-    if (e.from === e.to) continue;
-    nodes.add(e.from);
-    nodes.add(e.to);
-    const list = adj.get(e.from);
-    if (list) list.push(e.to);
-    else adj.set(e.from, [e.to]);
-  }
-  const seen = new Set<string>();
-  const state = new Map<string, 0 | 1 | 2>();
-  const stack: string[] = [];
-  const dfs = (u: string): void => {
-    if (seen.size >= 32) return;
-    state.set(u, 1);
-    stack.push(u);
-    for (const v of adj.get(u) ?? []) {
-      const st = state.get(v) ?? 0;
-      if (st === 1) {
-        const idx = stack.indexOf(v);
-        if (idx >= 0) {
-          const cyc = stack.slice(idx);
-          const minN = [...cyc].sort()[0] ?? '';
-          const rot = cyc.indexOf(minN);
-          const canon = rot > 0 ? [...cyc.slice(rot), ...cyc.slice(0, rot)] : cyc;
-          seen.add(canon.join('->'));
-        }
-      } else if (st === 0) {
-        dfs(v);
-      }
-    }
-    stack.pop();
-    state.set(u, 2);
-  };
-  for (const n of [...nodes].sort()) {
-    if ((state.get(n) ?? 0) === 0) dfs(n);
-  }
-  return seen.size;
-}
-
 /**
  * Deterministically extracts compact structural metrics for longitudinal drift tracking.
  */
@@ -269,8 +228,8 @@ export function computeStructuralMetrics(input: {
   prefixes?: readonly string[];
 }): StructuralSnapshotMetrics {
   const depth = Math.max(1, Math.min(4, input.archDepth ?? 2));
-  const arch = computeArchMap(input.snapshot, '', depth, input.prefixes);
-  const cyclesCount = detectCyclesCount(arch.edges);
+  const arch = computeWholeArchMap(input.snapshot, '', depth, input.prefixes);
+  const cyclesCount = moduleCycles(arch.edges, 32).length;
   const avgCoupling =
     arch.modules.length > 0
       ? Math.round((arch.edges.length / arch.modules.length) * 1000) / 1000
@@ -295,7 +254,10 @@ export function computeStructuralMetrics(input: {
   }
   const contractKeys = [...contractSet].sort().slice(0, 200);
 
-  const unmatchedContracts = input.diagnostics?.summary.byCategory['unmatched-contract'] ?? 0;
+  // The listed ones, as in every snapshot stored so far. The true total would read as a jump.
+  const unmatchedContracts = (input.diagnostics?.findings ?? []).filter(
+    (f) => f.category === 'unmatched-contract',
+  ).length;
   let maxFanIn = 0;
   const topHotspots: Array<{ path: string; score: number }> = [];
   if (input.diagnostics) {

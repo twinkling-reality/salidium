@@ -18,7 +18,7 @@ import {
   excludeReason,
   isDataFile,
   overlaySensitiveEntry,
-  redact,
+  redactFile,
   safeRelPath,
 } from '@salidium/views';
 
@@ -55,7 +55,8 @@ export interface SanitizedVfsOverlay {
   readonly dirty: boolean;
 }
 
-export const MAX_OVERLAY_FILES = 2_000;
+/** Changed files that one answer looks at. The look at the folder and the review use it too. */
+export const MAX_OVERLAY_FILES = 5_000;
 export const MAX_OVERLAY_FILE_BYTES = 1_000_000;
 export const MAX_OVERLAY_TOTAL_BYTES = 32 * 1024 * 1024;
 const MAX_REJECTED_SAMPLE = 32;
@@ -159,7 +160,7 @@ export function sanitizeVfsOverlay(
     }
 
     const normalized = text.replace(/\r\n/g, '\n');
-    const red = redact(normalized, { data: isDataFile(p) });
+    const red = redactFile(normalized, { data: isDataFile(p) });
     const size = Buffer.byteLength(red.text, 'utf8');
     if (size > MAX_OVERLAY_FILE_BYTES || totalBytes + size > MAX_OVERLAY_TOTAL_BYTES) {
       recordReject(p);
@@ -231,8 +232,13 @@ export function overlaidSnapshotReader<T extends SnapshotReader>(
     a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
   );
 
+  const { dropped } = base.manifest as { dropped?: { path: string }[] };
   return {
-    manifest: { files },
+    // What was left out stays left out, unless an edit made it readable.
+    manifest: {
+      files,
+      ...(dropped ? { dropped: dropped.filter((d) => !merged.has(d.path)) } : {}),
+    } as T['manifest'],
     read(path: string): { text: string } | null {
       if (sanitized.deleted.has(path)) return null;
       const ov = sanitized.overrides.get(path);

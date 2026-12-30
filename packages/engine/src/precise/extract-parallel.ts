@@ -29,6 +29,7 @@ import { performance } from 'node:perf_hooks';
 import { createInterface } from 'node:readline';
 import { deserialize, serialize } from 'node:v8';
 import { openSnapshot } from '../repo/snapshot.ts';
+import { endsWithUs } from './ends-with-us.ts';
 import { finalizePreciseFacts } from './extract-finalize.ts';
 import { closeScriptBarrels } from './extract-header.ts';
 import { createExtractState, type ProjectPlan } from './extract-state.ts';
@@ -963,6 +964,7 @@ export async function extractPreciseParallel(
 
   const timer = setTimeout(() => killAllWorkers('timeout'), lim.timeoutMs);
   const pgids: number[] = [];
+  const over = endsWithUs(rootWorkDir, pgids);
 
   try {
     const binLoads = assignments.map((bin) =>
@@ -1698,5 +1700,6 @@ export async function extractPreciseParallel(
       }
     }
     rmSync(rootWorkDir, { recursive: true, force: true });
+    over();
   }
 }

@@ -75,6 +75,7 @@ export type {
 } from './enrich/explainerBackends.ts';
 export { getExplainerStatus } from './enrich/explainerBackends.ts';
 export { resolveOllamaEndpoint } from './enrich/ollamaBackend.ts';
+export { makeStoredIndex } from './explorer/indexAside.ts';
 export { REQUESTED_PAUSE } from './ingest/collectionGaps.ts';
 export type { CollectionPause } from './ingest/collectionState.ts';
 export {
@@ -186,7 +187,7 @@ export {
   redactDiagnosticValue,
 } from './operations/diagnostics.ts';
 export { roomAdvice, shortOfRoom } from './operations/diskRoom.ts';
-export { storeFileSizes } from './operations/files.ts';
+export { codeCopiesSize, storeFileSizes } from './operations/files.ts';
 export {
   calculateHealthEstimates,
   collectionStatusFromHealth,
@@ -244,6 +245,14 @@ export { effectiveCadence } from './sessions/sessionCoordinator.ts';
 export { type AnotherAgent, SessionPages } from './sessions/sessionPage.ts';
 export { storedPage } from './sessions/storedPage.ts';
 export { compactionShortage } from './storage/compactionRoom.ts';
+export {
+  type ErasedCopies,
+  eraseCodeCopies,
+  eraseCopies,
+  insideRepository,
+  stoppedAfterCopies,
+  withCopies,
+} from './storage/eraseCopies.ts';
 export { type ErasedOutside, eraseOutsideStore } from './storage/eraseOutside.ts';
 export {
   claimHistory,

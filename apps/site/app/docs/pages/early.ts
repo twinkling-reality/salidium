@@ -107,10 +107,13 @@ export const EARLY_PAGES: RawPage[] = [
         "The command ends with an error when a rule marked as must is broken, or when the risk is high. You can also write `medium`. Add `--format=sarif` for a file that code scanning tools can read, or `--format=markdown` for a summary.",
       ),
       h("Before each commit"),
+      command("npm install -g salidium"),
       command("npx salidium hook install pre-commit"),
-      p("A commit then stops when a rule marked as must is broken. Add `--fail-on-risk=high` to stop at a high risk too."),
+      p(
+        "A commit then stops when a rule is broken. Salidium looks at what is staged, and not at other changes in your folder. Add `--fail-on-risk=high` to stop at a high risk too, or write `pre-push` to check each push.",
+      ),
       note(
-        "This works only when the `salidium` command is installed with `npm install -g salidium`. Without it, the commit goes through unchecked. `npx salidium hook uninstall pre-commit` takes it out again.",
+        "This helps you while you work and is no lock. When Salidium cannot check a commit, for example because the `salidium` command is missing, it says so and the commit goes through. `npx salidium hook uninstall pre-commit` takes the check out again.",
       ),
     ],
   },

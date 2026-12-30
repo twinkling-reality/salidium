@@ -17,6 +17,8 @@ export interface WorkingTreeOverlayInput {
   mainRoot: string;
   candidatePaths: ReadonlyArray<string>;
   isAllowedPath?: (relPath: string) => boolean;
+  /** Told of every candidate whose text is not in the result: too large, a link, held back, one too many. */
+  onNotRead?: (path: string) => void;
 }
 
 export interface ProjectMapService {

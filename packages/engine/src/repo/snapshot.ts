@@ -39,6 +39,7 @@ import {
   rmSync,
   statSync,
   unlinkSync,
+  utimesSync,
   writeSync,
 } from 'node:fs';
 import { availableParallelism } from 'node:os';
@@ -49,13 +50,16 @@ import {
   collisionKey,
   excludeReason,
   isDataFile,
-  isSensitivePath,
   lineCount,
   type Redaction,
-  redact,
+  redactFile,
+  SNAPSHOT_RULES_VERSION,
 } from '@salidium/views';
 import { ensurePrivateDir } from '../util/private-fs.ts';
-import { checkRepoRootAsync, GIT_BINARY, gitArgs, gitEnv, gitVersion } from './git.ts';
+import { keepWorkerHeapLimits } from '../worker-heap.ts';
+import { checkRepoRootAsync, gitArgs, gitEnv, gitVersion } from './git.ts';
+import { gitProgram } from './gitProgram.ts';
+import { removeTree } from './removeTree.ts';
 import type {
   SnapshotWorkerBatch,
   SnapshotWorkerInputItem,
@@ -64,18 +68,11 @@ import type {
 } from './snapshot-worker.ts';
 
 /**
- * Identifies the rules a snapshot was built under: the snapshot format plus a hash of the three
- * rule files. A snapshot built under other rules is rebuilt, never reused.
+ * Identifies the rules a snapshot was built under: the snapshot format and the version of the rules
+ * for what is left out and hidden. A snapshot built under other rules is rebuilt, never reused.
  */
-const SNAPSHOT_FORMAT = 2;
-export const RULES_VERSION = (() => {
-  const hash = createHash('sha256').update(`format ${SNAPSHOT_FORMAT}\n`);
-  for (const fn of [excludeReason, collisionKey, redact, isDataFile, isSensitivePath]) {
-    hash.update(fn.toString());
-    hash.update('\n');
-  }
-  return hash.digest('hex').slice(0, 16);
-})();
+const SNAPSHOT_FORMAT = 3;
+export const RULES_VERSION = `${SNAPSHOT_FORMAT}/${SNAPSHOT_RULES_VERSION}`;
 
 export interface SnapshotLimits {
   maxBlobBytes: number;
@@ -108,6 +105,16 @@ export interface ManifestFile {
   redactions: Redaction[];
 }
 
+/**
+ * A file of the commit that the copy leaves out. `blob` is git's id of its content, so that two
+ * copies can tell that it changed although neither has read it.
+ */
+export interface DroppedFile {
+  path: string;
+  reason: string;
+  blob?: string;
+}
+
 export interface Manifest {
   schema: 1;
   rulesVersion: string;
@@ -115,7 +122,7 @@ export interface Manifest {
   repoId: string;
   commit: string;
   files: ManifestFile[];
-  dropped: { path: string; reason: string }[];
+  dropped: DroppedFile[];
   limits: SnapshotLimits;
 }
 
@@ -132,21 +139,27 @@ export type SnapshotErrorCode =
   | 'invalid-commit'
   | 'not-a-repository'
   | 'no-commit'
+  | 'no-commit-yet'
   | 'partial-clone'
   | 'too-many-files'
   | 'too-large'
-  | 'git-failed';
+  | 'git-failed'
+  | 'copy-gone';
 
 const MESSAGES: Record<SnapshotErrorCode, string> = {
   'invalid-repo-id': 'the repository id is malformed',
   'invalid-commit': 'the commit must be 7 to 40 lowercase hex characters',
   'not-a-repository': 'the folder is not the top of a git repository, or its .git points elsewhere',
   'no-commit': 'the repository has no such commit',
+  'no-commit-yet':
+    'the repository has no commit on its current branch yet. Make a first commit, then ask again',
   'partial-clone':
     'partial clones are not supported: git would fetch missing objects over the network',
   'too-many-files': 'the repository has more files than a snapshot allows',
   'too-large': 'the repository is larger than a snapshot allows',
   'git-failed': 'git could not read the repository',
+  'copy-gone':
+    'the stored copy of this repository was deleted, or lost a file, while it was read. Ask again to make a new one',
 };
 
 /** A refusal whose message is safe to show: no path, no git output. */
@@ -430,6 +443,28 @@ function streamBlobs<T extends { oid: string; size: number }>(
     };
     pumpStdin();
   });
+}
+
+/** What a copy leaves out, by path, each with git's id of its content. */
+function droppedList(
+  reasons: Iterable<[path: string, reason: string]>,
+  ids: ReadonlyMap<string | null, string>,
+): DroppedFile[] {
+  return Array.from(reasons, ([path, reason]) => {
+    const blob = ids.get(path);
+    return blob === undefined ? { path, reason } : { path, reason, blob };
+  }).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/** The ids of what `before` left out, as they are after `diffs`. */
+function idsAfter(
+  before: Manifest,
+  diffs: readonly { path: string; newOid: string }[],
+): Map<string, string> {
+  const ids = new Map<string, string>();
+  for (const { path, blob } of before.dropped) if (blob !== undefined) ids.set(path, blob);
+  for (const { path, newOid } of diffs) ids.set(path, newOid);
+  return ids;
 }
 
 /** Paths that would land on the same file or folder here; every member is dropped. */
@@ -756,6 +791,7 @@ async function materializeParallelSnapshot(
     maybeFinish();
   };
 
+  keepWorkerHeapLimits();
   for (let wi = 0; wi < workerCount; wi++) {
     const w = new Worker(pathToFileURL(workerPath), {
       execArgv: workerPath.endsWith('.ts') ? ['--conditions=development'] : [],
@@ -844,6 +880,9 @@ async function materializeParallelSnapshot(
       };
       const fail = (code: SnapshotErrorCode): void => failError(new SnapshotError(code));
       const timer = setTimeout(() => fail('git-failed'), limits.timeoutMs);
+      // A worker that fails ends the reading too. Without somebody who waits for it, and that is so when
+      // git failed first and the workers are ended, its error would end the whole process.
+      allDone.catch(failError);
 
       const pushBlob = (item: TreeEntry, slice: Uint8Array): void => {
         curItems.push({
@@ -1019,6 +1058,53 @@ function writeNew(path: string, data: string): void {
   }
 }
 
+/** Whether every listed file is there with its size. A pack is checked by its reader. */
+function filesInPlace(dir: string, manifest: Manifest): boolean {
+  if (existsSync(join(dir, 'blobs.idx')) || existsSync(join(dir, 'blobs.pack'))) {
+    return tryOpenPackedIndex(dir, manifest) !== null;
+  }
+  try {
+    return manifest.files.every((f) => {
+      const st = lstatSync(join(dir, 'files', ...f.path.split('/')));
+      return st.isFile() && st.size === f.size;
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** Copies kept for one repository, and how long one that was used is never deleted. */
+const KEPT_COPIES = 3;
+const IN_USE_MS = 30 * 60_000;
+
+/**
+ * Every commit that was asked about leaves a full copy. The last ones stay, because the next build starts
+ * from them. An older one goes, with what was deleted from the code since, and is built again when needed.
+ */
+function dropOldCopies(repoDir: string, used: string): void {
+  const now = Date.now();
+  try {
+    // The time of the folder says when it was last used, also to another process.
+    utimesSync(used, now / 1000, now / 1000);
+    const others: { dir: string; at: number }[] = [];
+    for (const name of readdirSync(repoDir)) {
+      const dir = join(repoDir, name);
+      // What a build left that was cut off.
+      const cutOff = /^\.tmp-[0-9a-f]{16}$/.test(name);
+      if (dir === used || (!cutOff && !FULL_COMMIT.test(name))) continue;
+      const at = lstatSync(dir).mtimeMs;
+      if (!cutOff) others.push({ dir, at });
+      else if (now - at > IN_USE_MS) rmSync(dir, { recursive: true, force: true });
+    }
+    others.sort((a, b) => b.at - a.at);
+    for (const { dir, at } of others.slice(KEPT_COPIES - 1)) {
+      if (now - at > IN_USE_MS) rmSync(dir, { recursive: true, force: true });
+    }
+  } catch {
+    // It is only space on the disk, and the next build tries again.
+  }
+}
+
 function loadManifest(dir: string): Manifest | null {
   try {
     const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) as Manifest;
@@ -1114,30 +1200,35 @@ function findBaseSnapshots(
     .map(({ commit, dir, filesDir, manifest }) => ({ commit, dir, filesDir, manifest }));
 }
 
+/** What differs from `baseCommit` in a commit, or in what an index file has staged. */
 function parseDiffTree(
   git: string,
   repoRoot: string,
   baseCommit: string,
-  commit: string,
+  after: string | { indexFile: string },
   maxDiffs: number,
   timeoutMs: number,
 ): Promise<DiffEntry[] | null> {
+  const env = gitEnv(repoRoot);
+  if (typeof after !== 'string') env.GIT_INDEX_FILE = after.indexFile;
   return new Promise((resolve) => {
     const child = spawn(
       git,
       gitArgs(repoRoot, [
         '-c',
         'diff.renames=false',
-        'diff-tree',
+        ...(typeof after === 'string'
+          ? ['diff-tree']
+          : ['diff-index', '--cached', '--ita-invisible-in-index']),
         '-r',
         '-z',
         '--no-renames',
         '--full-index',
         '--abbrev=40',
         baseCommit,
-        commit,
+        ...(typeof after === 'string' ? [after] : []),
       ]),
-      { env: gitEnv(repoRoot), stdio: ['ignore', 'pipe', 'ignore'] },
+      { env, stdio: ['ignore', 'pipe', 'ignore'] },
     );
     const out: DiffEntry[] = [];
     let rest = Buffer.alloc(0);
@@ -1353,6 +1444,7 @@ async function tryBuildIncremental(opts: {
     const droppedMap = new Map<string, string>(
       base.manifest.dropped.map((d) => [d.path, d.reason]),
     );
+    const ids = idsAfter(base.manifest, diffs);
     const unlinkSet = new Set<string>();
     const rawCandidates: { path: string; oid: string }[] = [];
 
@@ -1461,7 +1553,7 @@ async function tryBuildIncremental(opts: {
             droppedMap.set(path, 'lone-carriage-return');
             return;
           }
-          const { text: clean, redactions } = redact(text, { data: isDataFile(path) });
+          const { text: clean, redactions } = redactFile(text, { data: isDataFile(path) });
           const parts = path.split('/');
           const full = join(filesDir, ...parts);
           try {
@@ -1491,9 +1583,7 @@ async function tryBuildIncremental(opts: {
         return null;
       }
       const files = [...keptMap.values()].sort((a, b) => gitTreeCompare(a.path, b.path));
-      const dropped = Array.from(droppedMap.entries(), ([path, reason]) => ({ path, reason })).sort(
-        (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
-      );
+      const dropped = droppedList(droppedMap, ids);
       const manifest: Manifest = {
         schema: 1,
         rulesVersion: RULES_VERSION,
@@ -1534,12 +1624,18 @@ async function tryBuildIncremental(opts: {
 }
 
 export async function buildSnapshot(options: BuildOptions): Promise<BuiltSnapshot> {
+  const built = await buildOrReuse(options);
+  dropOldCopies(dirname(built.dir), built.dir);
+  return built;
+}
+
+async function buildOrReuse(options: BuildOptions): Promise<BuiltSnapshot> {
   const limits: SnapshotLimits = { ...DEFAULT_LIMITS, ...options.limits };
   const { repoRoot, snapshotsRoot, repoId } = options;
   if (!REPO_ID.test(repoId)) throw new SnapshotError('invalid-repo-id');
   if (options.commit !== undefined && !COMMIT_ARG.test(options.commit))
     throw new SnapshotError('invalid-commit');
-  const git = options.git ?? GIT_BINARY;
+  const git = options.git ?? gitProgram(repoRoot);
   // The folder must still be the top of its own repository (checked again here, not only at
   // registration): an empty or broken `.git` would hand discovery to a parent repository, and a
   // forged `.git` file would point at an unrelated one.
@@ -1568,14 +1664,20 @@ export async function buildSnapshot(options: BuildOptions): Promise<BuiltSnapsho
   if (repoCheck !== 'ok') throw new SnapshotError('not-a-repository');
   if (promisor.code === 0 && promisor.stdout.length > 0) throw new SnapshotError('partial-clone');
   const commit = parsed.stdout.toString('latin1').trim();
-  if (parsed.code !== 0 || !FULL_COMMIT.test(commit)) throw new SnapshotError('no-commit');
+  if (parsed.code !== 0 || !FULL_COMMIT.test(commit))
+    throw new SnapshotError(options.commit ? 'no-commit' : 'no-commit-yet');
 
   ensurePrivateDir(snapshotsRoot);
   const repoDir = join(snapshotsRoot, repoId);
   ensurePrivateDir(repoDir);
   const finalDir = join(repoDir, commit);
   const existing = loadManifest(finalDir);
-  if (existing && existing.commit === commit && existing.rulesVersion === RULES_VERSION) {
+  if (
+    existing &&
+    existing.commit === commit &&
+    existing.rulesVersion === RULES_VERSION &&
+    filesInPlace(finalDir, existing)
+  ) {
     return {
       commit,
       dir: finalDir,
@@ -1681,7 +1783,7 @@ export async function buildSnapshot(options: BuildOptions): Promise<BuiltSnapsho
           dropped.push({ path, reason: 'lone-carriage-return' });
           return;
         }
-        const { text: clean, redactions } = redact(text, { data: isDataFile(path) });
+        const { text: clean, redactions } = redactFile(text, { data: isDataFile(path) });
         const unchanged = redactions.length === 0 && clean === text;
         const writePayload = unchanged ? bytes : Buffer.from(clean, 'utf8');
         if (storageMode === 'packed') {
@@ -1730,7 +1832,7 @@ export async function buildSnapshot(options: BuildOptions): Promise<BuiltSnapsho
     if (storageMode === 'packed') {
       writePackedSnapshotStore(tempDir, packedSlices ?? []);
     }
-    dropped.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const ids = new Map(listing.map((e) => [e.path, e.oid]));
     const manifest: Manifest = {
       schema: 1,
       rulesVersion: RULES_VERSION,
@@ -1738,12 +1840,15 @@ export async function buildSnapshot(options: BuildOptions): Promise<BuiltSnapsho
       repoId,
       commit,
       files,
-      dropped,
+      dropped: droppedList(
+        dropped.map((d) => [d.path, d.reason]),
+        ids,
+      ),
       limits,
     };
     writeNew(join(tempDir, 'manifest.json'), `${JSON.stringify(manifest, null, 1)}\n`);
-    // A snapshot of this commit built under older rules is replaced.
-    if (existing) rmSync(finalDir, { recursive: true, force: true });
+    // A snapshot of this commit built under older rules, or one that lost files, is replaced.
+    if (existing || !loadManifest(finalDir)) rmSync(finalDir, { recursive: true, force: true });
     try {
       renameSync(tempDir, finalDir);
     } catch (error) {
@@ -1779,7 +1884,10 @@ export interface OpenSnapshot {
   dir: string;
   filesDir: string;
   manifest: Manifest;
-  /** The file at exactly this manifest path, or null. Never joins an unlisted path. */
+  /**
+   * The file at exactly this manifest path, or null. Never joins an unlisted path. Throws when a listed
+   * file is not there any more: no answer may be made from it as if the file were empty.
+   */
   read(path: string): SnapshotFile | null;
 }
 
@@ -1872,7 +1980,9 @@ export function openSnapshot(dir: string): OpenSnapshot {
         } finally {
           closeSync(fd);
         }
-      } catch {
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+          throw new SnapshotError('copy-gone');
         return null;
       }
     };
@@ -1951,17 +2061,30 @@ export function openSnapshot(dir: string): OpenSnapshot {
           verifiedFilesBytes += bytes.length;
         }
         return file;
-      } catch {
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+          throw new SnapshotError('copy-gone');
         return null;
       }
     },
   };
 }
 
-/** Deletes every snapshot of one repository. */
+/** What the files of a repository call and offer, kept from one commit to the next beside its snapshots. */
+export const LINK_BLOB_CACHE_FILENAME = 'links-blobs.slix';
+
+/** Deletes every snapshot of one repository, and what earlier versions stored about it beside others. */
 export function removeSnapshots(snapshotsRoot: string, repoId: string): void {
   if (!REPO_ID.test(repoId)) throw new SnapshotError('invalid-repo-id');
-  rmSync(join(snapshotsRoot, repoId), { recursive: true, force: true });
+  if (!existsSync(snapshotsRoot)) return;
+  removeTree(
+    join(snapshotsRoot, repoId),
+    // Up to 0.10.1 this file held names and addresses of every repository the program had read. It
+    // only saves time, and is made again.
+    ...readdirSync(snapshotsRoot)
+      .filter((other) => REPO_ID.test(other) && other !== repoId)
+      .map((other) => join(snapshotsRoot, other, LINK_BLOB_CACHE_FILENAME)),
+  );
 }
 
 const MAX_DELTA_SNAPSHOT_DIFF = 2_000;
@@ -2277,10 +2400,29 @@ async function isPartialCloneRepo(git: string, root: string, timeoutMs: number):
 export async function buildDeltaSnapshot(
   options: DeltaSnapshotOptions,
 ): Promise<OpenSnapshot | null> {
+  return deltaSnapshot(options);
+}
+
+/**
+ * The same for what is staged in `indexFile`, on top of the snapshot of HEAD: what `git commit` is
+ * about to record. It reads the index and the objects, never the files of the folder, and writes
+ * nothing. `commit` is then a made-up id, which no object of the repository has.
+ */
+export async function buildStagedSnapshot(
+  options: Omit<DeltaSnapshotOptions, 'commit' | 'snapshotsRoot'> & { indexFile: string },
+): Promise<OpenSnapshot | null> {
+  const { indexFile, ...rest } = options;
+  return deltaSnapshot({ ...rest, commit: options.referenceSnapshot.commit }, indexFile);
+}
+
+async function deltaSnapshot(
+  options: DeltaSnapshotOptions,
+  indexFile?: string,
+): Promise<OpenSnapshot | null> {
   const limits: SnapshotLimits = { ...DEFAULT_LIMITS, ...options.limits };
   const { repoRoot, referenceSnapshot } = options;
   if (!COMMIT_ARG.test(options.commit)) throw new SnapshotError('invalid-commit');
-  const git = options.git ?? GIT_BINARY;
+  const git = options.git ?? gitProgram(repoRoot);
 
   let root: string;
   try {
@@ -2353,7 +2495,7 @@ export async function buildDeltaSnapshot(
       git,
       root,
       referenceSnapshot.commit,
-      rev,
+      indexFile === undefined ? rev : { indexFile },
       MAX_DELTA_SNAPSHOT_DIFF,
       limits.timeoutMs,
     ),
@@ -2361,9 +2503,16 @@ export async function buildDeltaSnapshot(
   if (repoCheck !== 'ok') throw new SnapshotError('not-a-repository');
   if (partialClone) throw new SnapshotError('partial-clone');
   let commit: string;
-  if (parsed) {
+  if (indexFile !== undefined) {
+    if (!diffs) return null;
+    if (diffs.length === 0) return referenceSnapshot;
+    commit = createHash('sha1')
+      .update(JSON.stringify([referenceSnapshot.commit, diffs]))
+      .digest('hex');
+  } else if (parsed) {
     commit = parsed.stdout.toString('latin1').trim();
-    if (parsed.code !== 0 || !FULL_COMMIT.test(commit)) throw new SnapshotError('no-commit');
+    if (parsed.code !== 0 || !FULL_COMMIT.test(commit))
+      throw new SnapshotError(options.commit ? 'no-commit' : 'no-commit-yet');
   } else if (diffs !== null) {
     commit = options.commit;
   } else {
@@ -2453,7 +2602,7 @@ export async function buildDeltaSnapshot(
       droppedMap.set(path, 'lone-carriage-return');
       return;
     }
-    const { text: clean, redactions } = redact(text, { data: isDataFile(path) });
+    const { text: clean, redactions } = redactFile(text, { data: isDataFile(path) });
     const unchanged = redactions.length === 0 && clean === text;
     const sha256 = unchanged
       ? createHash('sha256').update(bytes).digest('hex')
@@ -2502,9 +2651,7 @@ export async function buildDeltaSnapshot(
   if (estBytes > Math.floor(limits.maxTotalBytes * 0.9)) return null;
 
   const files = [...keptMap.values()].sort((a, b) => gitTreeCompare(a.path, b.path));
-  const dropped = Array.from(droppedMap.entries(), ([path, reason]) => ({ path, reason })).sort(
-    (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
-  );
+  const dropped = droppedList(droppedMap, idsAfter(referenceSnapshot.manifest, diffs));
   const manifest: Manifest = {
     schema: 1,
     rulesVersion: RULES_VERSION,

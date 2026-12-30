@@ -1,8 +1,8 @@
 /**
- * Sensitive path rules, copied from Salidium's `packages/core/src/redaction/sensitivePaths.ts`
- * (file SHA-256 e48e53371294632fa22903c84ba4579d6909e03633a5f7a4ac6f668055d63bf9, last commit a371d14), lines 3 to 243: the path lists and
- * `isSensitivePath` with its spelling helpers. The MCP and shell-command parts are not copied.
- * Change the rules there first, then re-copy; do not edit them here.
+ * Sensitive path rules, copied from Salidium's `packages/core/src/redaction/sensitivePaths.ts`: the
+ * path lists and `isSensitivePath` with its spelling helpers. Its MCP and shell-command parts are
+ * not copied. This package may not import core, so change the rules there first and then here;
+ * `packages/daemon/src/explorer/sensitiveLists.test.ts` fails when a name is only in one of the two.
  */
 /**
  * Paths whose *contents* must never be persisted or shown, even when a tool read them.
@@ -12,6 +12,7 @@ const SENSITIVE_BASENAMES = new Set([
   '.env',
   '.envrc',
   '.flaskenv',
+  '.dev.vars',
   '.npmrc',
   '.yarnrc',
   '.yarnrc.yml',
@@ -37,6 +38,7 @@ const SENSITIVE_BASENAMES = new Set([
 
 const SENSITIVE_PATTERNS: RegExp[] = [
   /(^|\/)\.env(\.[\w.-]+)?$/,
+  /(^|\/)\.dev\.vars\.[\w.-]+$/,
   /\.(pem|key|p12|pfx|jks|keystore|asc|gpg|ppk|tfvars|tfstate)$/i,
   /(^|\/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/,
   /(^|\/)\.ssh\//,
@@ -44,15 +46,28 @@ const SENSITIVE_PATTERNS: RegExp[] = [
   /(^|\/)\.gnupg\//,
   /(^|\/)\.config\/gcloud\//,
   /(^|\/)\.kube\/config$/,
+  // The address of a remote can hold a token.
+  /(^|\/)\.git\/config$/,
   /(^|\/)\.docker\/config\.json$/,
   /(^|\/)service-account[\w.-]*\.json$/i,
   /(^|\/)\.claude\/settings(\.local)?\.json$/,
   /(^|\/)\.codex\/(auth\.json|config\.toml)$/,
+  // The variables a process was started with.
+  /^\/proc\/[^/]+\/environ$/,
 ];
 
 /** A secret file by name: `app-secrets.yaml`, `secret.json`, `prod.secret.env`. */
 function isSecretFileName(base: string): boolean {
   return base.includes('secret') && /^[\w.-]+$/.test(base) && /\.(ya?ml|json|toml|env)$/.test(base);
+}
+
+/** What code calls its variables, which is no file. */
+const ENV_OF_CODE =
+  /^\.*(?:(?:[\w$]+\.)*process|import\.meta|deno|bun|globalthis|window|self|this|ctx|opts)\.env$/i;
+
+/** `prod.env` and `$STAGE.env`. */
+function isEnvFileName(base: string): boolean {
+  return base.endsWith('.env') && !ENV_OF_CODE.test(base);
 }
 
 /**
@@ -217,6 +232,7 @@ function pathSpellings(path: string, decoding: Decoding): Set<string> | undefine
 function matchesSensitive(norm: string): boolean {
   const base = norm.slice(norm.lastIndexOf('/') + 1);
   if (SENSITIVE_BASENAMES.has(base) || isSecretFileName(base)) return true;
+  if (isEnvFileName(base)) return true;
   return SENSITIVE_PATTERNS.some((p) => p.test(norm));
 }
 

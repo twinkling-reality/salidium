@@ -18,6 +18,7 @@ const TIMED = [
   'packages/engine/src/securityAudit.test.ts',
   'packages/engine/src/wave6Core.test.ts',
   'packages/engine/src/wave7Security.test.ts',
+  'packages/views/src/redactTime.test.ts',
 ];
 const NOT_SOURCE = ['**/node_modules/**', '**/dist/**'];
 

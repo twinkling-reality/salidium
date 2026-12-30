@@ -185,7 +185,7 @@ describe('Wave 7 Engine Security & Persistence', () => {
 
     // 8. SLLK blob cache tamper + symlink rejection
     if (sllkPath) {
-      expect(saveLinkBlobCache(sllkPath, repoId)).toBe(true);
+      expect(saveLinkBlobCache(sllkPath, repoId, snap)).toBe(true);
       expect(lstatSync(sllkPath).mode & 0o777).toBe(0o600);
       const loadedSllk = loadLinkBlobCache(sllkPath, repoId);
       expect(loadedSllk.hit).toBe(true);

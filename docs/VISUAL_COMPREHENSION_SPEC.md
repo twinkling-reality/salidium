@@ -121,7 +121,7 @@ Raw unified git diffs hide architectural risk inside alphabetical file lists. Sa
 
 All three views share the Explorer's repo provenance header, keyboard focus model, Depth-3 `context.pack` drawer, and `CANVAS_VIEW_LIMITS` density boundaries.
 
-### 3.1 `RepoDiagnostics` Triage Panel (6 Verified Families)
+### 3.1 `RepoDiagnostics` Triage Panel (6 Families)
 - Filter bar with category pills and live counts:
   1. `coupling-hub` (high fan-in / fan-out structural hubs enriched with transitive blast radius)
   2. `circular-dependency` (verified strongly connected module cycles with exact cycle path)

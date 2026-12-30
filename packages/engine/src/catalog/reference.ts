@@ -409,6 +409,7 @@ function pickExtensionSeam(
   const seams = symbols.decls.filter(
     (d) =>
       !d.local &&
+      !symbols.isOutdated(d) &&
       (d.kind === 'interface' ||
         d.kind === 'trait' ||
         d.kind === 'protocol' ||

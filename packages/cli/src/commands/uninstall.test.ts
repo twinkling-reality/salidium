@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -14,6 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { providerIntegrations } from '../integrations.ts';
+import { installAgentGuardrailHooks } from './hookInstall.ts';
 import { installMcpClientConfigs } from './mcpInstall.ts';
 import { daemonLeft } from './shared.ts';
 import { type BackgroundParts, runUninstallCommand } from './uninstall.ts';
@@ -267,7 +269,6 @@ describe('salidium uninstall', () => {
   });
 
   it('detects and removes Salidium agent guardrail hooks', async () => {
-    const { installAgentGuardrailHooks } = await import('./hookInstall.ts');
     const context = agents();
     const installed = installAgentGuardrailHooks({
       baseDir: context.userHome,
@@ -280,6 +281,19 @@ describe('salidium uninstall', () => {
     expect(out).toContain('guardrail hooks');
     expect(context.read(SETTINGS)).not.toContain('salidium-pre-tool-check-patch');
     expect(context.read(HOOKS)).not.toContain('salidium-post-tool-verify-attribution');
+  });
+
+  it('says what to do by hand when the guardrail is behind a link', async () => {
+    const context = agents();
+    installAgentGuardrailHooks({ baseDir: context.userHome, targets: ['claude-code'] });
+    renameSync(join(context.userHome, '.claude'), join(context.userHome, 'dotfiles'));
+    symlinkSync('dotfiles', join(context.userHome, '.claude'));
+    const { code, out } = await uninstall(context, { yes: true });
+    expect(code).toBe(1);
+    expect(context.read(SETTINGS)).toContain('salidiumManaged');
+    expect(out).toContain(
+      'Agent guardrail hooks of claude-code: the file or a folder on the way to it is a link, and Salidium does not write through one. Delete the hook marked salidiumManaged by hand',
+    );
   });
 });
 

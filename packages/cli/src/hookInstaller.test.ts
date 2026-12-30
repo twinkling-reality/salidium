@@ -103,6 +103,35 @@ describe('provider hook configuration', () => {
     expect(installCodexHooks(userHome, salidiumHome).changed).toBe(false);
   });
 
+  it('calls a connection complete wherever the hooks of others stand, and only then', () => {
+    type Group = { matcher?: string; hooks: object[] };
+    const userHome = temporaryHome();
+    const salidiumHome = join(userHome, 'salidium-state');
+    const settingsPath = join(userHome, '.claude', 'settings.json');
+    installClaudeCodeHooks(userHome, salidiumHome);
+    const own = readFileSync(settingsPath, 'utf8');
+    const other = { matcher: 'Edit', hooks: [{ type: 'command', command: 'other-tool check' }] };
+    const inspect = (change: (groups: Group[]) => Group[]) => {
+      const settings = JSON.parse(own) as { hooks: { PreToolUse: Group[] } };
+      settings.hooks.PreToolUse = change(settings.hooks.PreToolUse);
+      writeFileSync(settingsPath, JSON.stringify(settings));
+      const { status, missingEvents } = inspectHooks('claude-code', userHome, salidiumHome);
+      return { status, missingEvents };
+    };
+    const complete = { status: 'configured', missingEvents: [] };
+    expect(inspect((groups) => groups)).toEqual(complete);
+    expect(inspect((groups) => [...groups, other])).toEqual(complete);
+    expect(inspect((groups) => [other, ...groups])).toEqual(complete);
+    expect(
+      inspect((groups) => groups.map((g) => ({ ...g, hooks: [...g.hooks, ...other.hooks] }))),
+    ).toEqual(complete);
+    // One that runs less often than it should, twice, or not at all is named with its event.
+    const partial = { status: 'partial', missingEvents: ['PreToolUse'] };
+    expect(inspect((groups) => groups.map((g) => ({ ...g, matcher: 'Bash' })))).toEqual(partial);
+    expect(inspect((groups) => [...groups, ...groups])).toEqual(partial);
+    expect(inspect(() => [other])).toEqual(partial);
+  });
+
   it('refuses to overwrite malformed provider hook structures', () => {
     const userHome = temporaryHome();
     const salidiumHome = join(userHome, '.salidium');

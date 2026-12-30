@@ -79,8 +79,17 @@ export function askEnvironment(
   own: string,
 ): NodeJS.ProcessEnv {
   const all = Object.entries(helperEnvironment(environment, [process.cwd(), folder]));
+  const settings = /^\d+$/.test(environment.GIT_CONFIG_COUNT ?? '')
+    ? Number(environment.GIT_CONFIG_COUNT)
+    : 0;
   return {
     ...Object.fromEntries(all.filter(([name]) => !OF_ANOTHER_RUN.test(name))),
+    // It reads the files of a repository, and among them can be a whole git folder (`HEAD`,
+    // `config`, `objects/`). Git then takes none for a repository by itself, so that nothing its
+    // settings name is started.
+    GIT_CONFIG_COUNT: String(settings + 1),
+    [`GIT_CONFIG_KEY_${settings}`]: 'safe.bareRepository',
+    [`GIT_CONFIG_VALUE_${settings}`]: 'explicit',
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_TELEMETRY: '1',
     DISABLE_ERROR_REPORTING: '1',

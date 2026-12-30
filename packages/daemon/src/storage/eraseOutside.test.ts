@@ -162,7 +162,11 @@ describe('forgetting', () => {
       expect(response.status).toBe(200);
       return StorageDeletionResultSchema.parse(await response.json());
     };
-    const left = [expect.stringMatching(/^hook payloads set aside in spool\/pending \(\w+\)$/)];
+    const left = [
+      expect.stringMatching(
+        /^hook payloads set aside in spool\/pending: .*unattributed \(it is a folder, \w+\)$/,
+      ),
+    ];
     const one = await remove({ kind: 'session', sessionId: 'claude-code:new' });
     expect(one).toMatchObject({ removedSessions: 1, leftBehind: left });
     expect(holders(home)).toEqual(['spool/pending/_1-3.ready.json.unattributed']);

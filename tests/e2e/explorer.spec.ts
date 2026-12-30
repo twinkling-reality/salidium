@@ -782,3 +782,190 @@ test('opened from a session it shows the repository of the session, also when an
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+test('a repository that is added again is opened only after a second press of the button', async ({
+  page,
+}) => {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'salidium-explorer-lock-')));
+  const home = join(folder, 'home');
+  const repo = join(folder, 'ledger');
+  initGitRepo(repo, { 'src/sum.ts': 'export const sum = 1;\n' });
+  const daemon = await startDaemon({
+    home,
+    userHome: folder,
+    port: 0,
+    historyDays: 0,
+    gitEnrichment: false,
+    providers: [],
+    logLevel: 'silent',
+    uiDist: fileURLToPath(new URL('../../packages/ui/dist', import.meta.url)),
+  });
+  try {
+    const url = `http://127.0.0.1:${daemon.port}`;
+    const headers = { Authorization: `Bearer ${daemon.token}`, 'Content-Type': 'application/json' };
+    await fetch(`${url}/api/explorer/repos/register`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ path: repo, trustZone: 'client:ledger', ndaLock: true }),
+    });
+    const entry = async () =>
+      (await (await fetch(`${url}/api/explorer/repos`, { headers })).json()).repos[0];
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openAddress(page, `${url}/#/explore?token=${daemon.token}`);
+    const side = page.getByTestId('explorer-sidebar');
+    const add = side.getByRole('button', { name: 'Add repository' });
+    await side.getByRole('button', { name: '+ Add' }).click();
+    await side.getByLabel('Repository path').fill(repo);
+    await add.click();
+    await expect(side.getByRole('alert')).toContainText('take its NDA lock off');
+
+    // Closing the form is a no: the same input is asked about again.
+    await side.getByRole('button', { name: 'Cancel' }).click();
+    await side.getByRole('button', { name: '+ Add' }).click();
+    await add.click();
+    await expect(side.getByRole('alert')).toContainText('press the button again');
+    expect(await entry()).toMatchObject({ ndaLock: true, trustZone: 'client:ledger' });
+
+    // The comparison of a locked repository keeps the lock.
+    await page.getByTestId('explorer-tab-changes').click();
+    await page.getByTestId('review-sub-compare').click();
+    await expect(page.getByTestId('compare-nda-toggle')).toBeChecked();
+    await expect(page.getByTestId('compare-nda-toggle')).toBeDisabled();
+
+    await add.click();
+    await expect(add).toBeHidden();
+    // Its client was not asked about, and stays.
+    expect(await entry()).toMatchObject({ ndaLock: false, trustZone: 'client:ledger' });
+  } finally {
+    await daemon.stop();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('two clients are separate in both directions, and two that share a zone are named', async ({
+  page,
+}) => {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'salidium-explorer-clients-')));
+  const home = join(folder, 'home');
+  const at = (name: string) => join(folder, 'work', name);
+  for (const name of ['quokka', 'zebra', 'lib', 'acme-web']) {
+    initGitRepo(at(name), {
+      'README.md': `# ${name}\n## ${name} billing\n`,
+      'src/bill.ts': `export function ${name.replace('-', '')}Bill(): number {\n  return 1;\n}\n`,
+    });
+  }
+  const daemon = await startDaemon({
+    home,
+    userHome: folder,
+    port: 0,
+    historyDays: 0,
+    gitEnrichment: false,
+    providers: [],
+    logLevel: 'silent',
+    uiDist: fileURLToPath(new URL('../../packages/ui/dist', import.meta.url)),
+  });
+  try {
+    const url = `http://127.0.0.1:${daemon.port}`;
+    const headers = { Authorization: `Bearer ${daemon.token}`, 'Content-Type': 'application/json' };
+    const ask = async (path: string, body: Record<string, unknown>) =>
+      fetch(`${url}/api/explorer/${path}`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      });
+    await ask('catalog/roots', { path: join(folder, 'work'), trustZone: 'oss-reference' });
+    await ask('catalog/roots', { path: at('acme-web'), trustZone: 'client:acme' });
+    // As 0.10.0 left them: both are "Client".
+    const ids: Record<string, string> = {};
+    for (const name of ['quokka', 'zebra']) {
+      const answer = await ask('repos/register', { path: at(name), trustZone: 'client:default' });
+      ids[name] = (await answer.json()).repo.repoId;
+    }
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openAddress(page, `${url}/#/explore?token=${daemon.token}`);
+    const side = page.getByTestId('explorer-sidebar');
+    const add = side.getByRole('button', { name: 'Add repository' });
+    const zone = side.getByLabel('Trust zone');
+    const client = side.getByLabel('Name of the client');
+    await expect(side.getByRole('note')).toContainText(/(quokka, zebra|zebra, quokka) can see/);
+
+    await side.getByRole('button', { name: '+ Add' }).click();
+    await expect(zone.locator('option')).toHaveText([
+      'Zone: as it is, or personal if new',
+      'Personal',
+      'OSS reference',
+      'Client (isolated)',
+    ]);
+    await expect(client).toBeHidden();
+    // The zone of the command line is shown before anything is chosen, and so is that of the Explorer.
+    await side.getByLabel('Repository path').fill(at('acme-web'));
+    await expect(zone.locator('option').first()).toHaveText('Zone now: client:acme');
+    await zone.selectOption('Client (isolated)');
+    await expect(client).toHaveValue('acme');
+    // When the two places name two clients, neither is shown as if it were in force.
+    const both = await ask('repos/register', { path: at('acme-web'), client: 'other' });
+    const row = `sidebar-repo-${(await both.json()).repo.repoId}`;
+    await page.reload();
+    await expect(page.getByTestId(row)).toContainText('2 clients');
+    await expect(page.getByTestId(row)).toHaveAttribute(
+      'title',
+      'client:acme and client:other, hidden from both',
+    );
+    await side.getByRole('button', { name: '+ Add' }).click();
+    await zone.selectOption('Client (isolated)');
+    await side.getByLabel('Repository path').fill(at('quokka'));
+    await expect(zone.locator('option').first()).toHaveText('Zone now: client:default');
+    await expect(client).toHaveValue('quokka');
+
+    await client.fill('Quokka & Co');
+    await add.click();
+    await expect(side.getByRole('alert')).toContainText('"Quokka & Co" cannot be the name');
+    await client.fill('Quokka Ltd');
+    await add.click();
+    await expect(side.getByRole('alert')).toContainText(
+      'take it from client:default to client:quokka-ltd',
+    );
+    await add.click();
+    await expect(add).toBeHidden();
+    await expect(side.getByRole('note')).toBeHidden();
+
+    for (const [mine, other] of [
+      ['quokka', 'zebra'],
+      ['zebra', 'quokka'],
+    ] as const) {
+      await page.getByTestId(`sidebar-repo-${ids[mine]}`).click();
+      await expect(page.locator('.ex-hero-title')).toHaveText(mine);
+
+      await page.getByTestId('explorer-jump-btn').click();
+      await page.getByTestId('jump-palette-input').fill(`${mine}Bill`);
+      await expect(page.getByTestId('jump-palette-item').first()).toContainText(`${mine}Bill`);
+      await page.getByTestId('jump-palette-input').fill(`${other}Bill`);
+      await expect(page.getByTestId('jump-palette-item')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+
+      await page.getByTestId('explorer-tab-changes').click();
+      await page.getByTestId('review-sub-compare').click();
+      const choices = page.getByTestId('compare-ref-select');
+      await expect(choices).toContainText('lib');
+      await expect(choices).not.toContainText(other);
+      await expect(choices).not.toContainText('acme-web');
+      const refused = await ask('catalog/compare', {
+        repoId: ids[mine],
+        referenceCatalogId: ids[other],
+        trustZone: 'client:quokka-ltd',
+      });
+      expect(refused.status).toBe(403);
+      expect(await refused.text()).not.toContain('bill.ts');
+      await page.getByTestId('explorer-tab-overview').click();
+    }
+    const axe = await new AxeBuilder({ page })
+      .include('[data-testid="explorer-sidebar"]')
+      .analyze();
+    expect(axe.violations).toEqual([]);
+  } finally {
+    await daemon.stop();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
