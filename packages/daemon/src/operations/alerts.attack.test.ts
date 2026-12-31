@@ -94,7 +94,7 @@ it('does not say that Codex hooks are approved again when it can no longer know'
     now: new Date(now),
     sink: {
       publish: (alert: LocalAlert) => {
-        told.push(alert.state === 'recovered' ? alert.recoveryTitle : alert.title);
+        told.push((alert.state === 'recovered' && alert.recoveryTitle) || alert.title);
       },
     },
   });

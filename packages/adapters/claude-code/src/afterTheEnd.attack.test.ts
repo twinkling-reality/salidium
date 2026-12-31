@@ -9,6 +9,7 @@ const ID = `claude-code:${SESSION}`;
 function read(records: object[]) {
   const parser = claudeCodeAdapter.createRecordParser({
     sessionId: ID,
+    providerSessionId: SESSION,
     path: '/t/x.jsonl',
     observedAt: '2026-12-01T00:00:00.000Z',
   });
@@ -40,6 +41,7 @@ const failed = answer('API Error: overloaded', { isApiErrorMessage: true });
 function turnAfter(events: ReturnType<typeof read>) {
   const state = createInitialState({
     sessionId: ID,
+    providerSessionId: SESSION,
     provider: 'claude-code',
     providerSessionId: SESSION,
   });

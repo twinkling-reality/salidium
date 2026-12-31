@@ -13,6 +13,7 @@ function plans(script: string, output: string | undefined): number {
   };
   const parser = codexAdapter.createRecordParser({
     sessionId: 'codex:11111111-1111-4111-8111-111111111111',
+    providerSessionId: '11111111-1111-4111-8111-111111111111',
     path: '/t/x.jsonl',
     observedAt: '2026-12-01T00:00:00.000Z',
   });
