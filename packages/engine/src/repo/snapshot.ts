@@ -2033,7 +2033,7 @@ export function openSnapshot(dir: string): OpenSnapshot {
     manifest,
     read(path: string): SnapshotFile | null {
       const entry = typeof path === 'string' ? byPath.get(path) : undefined;
-      if (!entry) return null;
+      if (!entry || excludeReason(entry.path) === 'invalid-path') return null;
       const full = join(filesDir, ...entry.path.split('/'));
       try {
         const stat = lstatSync(full);

@@ -5,14 +5,37 @@ import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
   closeSync,
+  constants as fsConstants,
   fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
   renameSync,
+  type Stats,
   unlinkSync,
   writeSync,
 } from 'node:fs';
+
+/** Opens a file to read it: a link is not followed, and a pipe in its place does not make it wait. */
+export const READ_NO_LINK =
+  fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+
+/** Whether this user owns it, and nobody else has any of the rights in `mode`. */
+function onlyThisUser(stat: Stats, mode: number): boolean {
+  const uid = process.getuid?.();
+  return (uid === undefined || stat.uid === uid) && (stat.mode & mode) === 0;
+}
+
+/** A regular file of this user that nobody else can read or write. */
+export function isPrivateFile(stat: Stats | undefined): boolean {
+  return stat !== undefined && stat.isFile() && onlyThisUser(stat, 0o077);
+}
+
+/** Whether only this user can put files into a folder. */
+export function isPrivateFolder(dir: string): boolean {
+  const stat = lstatSync(dir, { throwIfNoEntry: false });
+  return stat !== undefined && stat.isDirectory() && onlyThisUser(stat, 0o022);
+}
 
 /**
  * Creates the folder if needed and confirms it is a real folder (not a symlink) owned by this user

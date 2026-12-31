@@ -377,8 +377,6 @@ export interface SymbolIndexCachePayload {
   readonly declsData: Int32Array;
   readonly sitesData: Int32Array;
   readonly refsData: Int32Array;
-  /** Set true ONLY after cryptographic SHA-256 verification of the cache envelope. */
-  readonly trustedHashVerified?: boolean;
 }
 
 // Site columns.
@@ -668,7 +666,6 @@ export class SymbolIndex {
     const ds = payload.declStrings;
     const decls = ix.decls;
     decls.length = declCount;
-    const trusted = payload.trustedHashVerified === true;
     for (let i = 0; i < declCount; i++) {
       const off = i * 10;
       const file = dd[off]!;
@@ -682,21 +679,20 @@ export class SymbolIndex {
       const baseIdx = dd[off + 8]!;
       const implsIdx = dd[off + 9]!;
       if (
-        !trusted &&
-        (file < 0 ||
-          file >= fileCount ||
-          nameIdx < 0 ||
-          nameIdx >= declStrCount ||
-          qualIdx < -1 ||
-          qualIdx >= declStrCount ||
-          kindIdx < 0 ||
-          kindIdx >= declStrCount ||
-          container < -1 ||
-          container >= declCount ||
-          baseIdx < -1 ||
-          baseIdx >= declStrCount ||
-          implsIdx < -1 ||
-          implsIdx >= implCount)
+        file < 0 ||
+        file >= fileCount ||
+        nameIdx < 0 ||
+        nameIdx >= declStrCount ||
+        qualIdx < -1 ||
+        qualIdx >= declStrCount ||
+        kindIdx < 0 ||
+        kindIdx >= declStrCount ||
+        container < -1 ||
+        container >= declCount ||
+        baseIdx < -1 ||
+        baseIdx >= declStrCount ||
+        implsIdx < -1 ||
+        implsIdx >= implCount
       ) {
         return null;
       }
@@ -720,71 +716,61 @@ export class SymbolIndex {
       };
     }
 
-    if (trusted) {
-      ix.names = payload.names;
-    } else {
-      for (let i = 0; i < nameCount; i++) {
-        const n = payload.names[i];
-        if (typeof n !== 'string') return null;
-        ix.names.push(n);
-      }
-    }
+    if (payload.names.some((name) => typeof name !== 'string')) return null;
+    ix.names = payload.names;
     ix.nameIdsBuilt = false;
     ix.declsByNameBuilt = false;
 
     ix.sites.loadRaw(payload.sitesData);
     ix.refsCols.loadRaw(payload.refsData);
 
-    // Fast integer bounds validation for untrusted/direct payloads; hash-verified SLIX skips redundant scans.
-    if (!trusted) {
-      const sd = payload.sitesData;
-      const sLen = sd.length;
-      const qualLen = QUALS.length;
-      const howLen = HOWS.length;
-      for (let off = 0; off < sLen; off += 9) {
-        const fId = sd[off]!;
-        const nameId = sd[off + 2]!;
-        const qual = sd[off + 3]!;
-        const recvId = sd[off + 4]!;
-        const caller = sd[off + 5]!;
-        const target = sd[off + 6]!;
-        const how = sd[off + 7]!;
-        if (
-          fId < 0 ||
-          fId >= fileCount ||
-          nameId < 0 ||
-          nameId >= nameCount ||
-          qual < 0 ||
-          qual >= qualLen ||
-          recvId < -1 ||
-          recvId >= nameCount ||
-          caller < -1 ||
-          caller >= declCount ||
-          target < -1 ||
-          target >= declCount ||
-          how < 0 ||
-          how >= howLen
-        ) {
-          return null;
-        }
+    const sd = payload.sitesData;
+    const sLen = sd.length;
+    const qualLen = QUALS.length;
+    const howLen = HOWS.length;
+    for (let off = 0; off < sLen; off += 9) {
+      const fId = sd[off]!;
+      const nameId = sd[off + 2]!;
+      const qual = sd[off + 3]!;
+      const recvId = sd[off + 4]!;
+      const caller = sd[off + 5]!;
+      const target = sd[off + 6]!;
+      const how = sd[off + 7]!;
+      if (
+        fId < 0 ||
+        fId >= fileCount ||
+        nameId < 0 ||
+        nameId >= nameCount ||
+        qual < 0 ||
+        qual >= qualLen ||
+        recvId < -1 ||
+        recvId >= nameCount ||
+        caller < -1 ||
+        caller >= declCount ||
+        target < -1 ||
+        target >= declCount ||
+        how < 0 ||
+        how >= howLen
+      ) {
+        return null;
       }
+    }
 
-      const rd = payload.refsData;
-      const rLen = rd.length;
-      for (let off = 0; off < rLen; off += 5) {
-        const fId = rd[off]!;
-        const nameId = rd[off + 2]!;
-        const container = rd[off + 3]!;
-        if (
-          fId < 0 ||
-          fId >= fileCount ||
-          nameId < 0 ||
-          nameId >= nameCount ||
-          container < -1 ||
-          container >= declCount
-        ) {
-          return null;
-        }
+    const rd = payload.refsData;
+    const rLen = rd.length;
+    for (let off = 0; off < rLen; off += 5) {
+      const fId = rd[off]!;
+      const nameId = rd[off + 2]!;
+      const container = rd[off + 3]!;
+      if (
+        fId < 0 ||
+        fId >= fileCount ||
+        nameId < 0 ||
+        nameId >= nameCount ||
+        container < -1 ||
+        container >= declCount
+      ) {
+        return null;
       }
     }
 
