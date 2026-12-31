@@ -7,6 +7,7 @@ import { Line } from '../sessions/Row.tsx';
 import { Parts, read } from './Answer.tsx';
 import { FileLines } from './FileLines.tsx';
 import {
+  Ending,
   Fold,
   Gap,
   Go,
@@ -51,7 +52,7 @@ const Results = ({ of }: { of: readonly Mark[][] }) =>
   of.map((one, at) => (
     // biome-ignore lint/suspicious/noArrayIndexKey: a result has no name but its place.
     <Fragment key={at}>
-      {at > 0 && ' · '}
+      {at > 0 && ', '}
       <Line of={one} />
     </Fragment>
   ));
@@ -98,6 +99,8 @@ export function Step({
       ? page.files.list.find((file) => file.path === path)
       : undefined;
   const withheld = printed && say.withheld(printed);
+  /** The title names the one file that it changed. */
+  const isNamed = !command && recorded.files === 1;
   return (
     <Fold
       id={placeOf.step(step.id)}
@@ -109,7 +112,8 @@ export function Step({
             <Soft text={titleOf(step, page)} />
           </span>
           <span className="sp-is">
-            <Results of={marksOf(recorded, working)} />
+            <Results of={marksOf(isNamed ? { ...recorded, files: 0 } : recorded, working)} />
+            {isNamed && <Ending>{say.many(1, 'file')}</Ending>}
           </span>
         </>
       }
@@ -272,7 +276,7 @@ export function Quiet({
           <Time at={first.at}>{say.clock(first.at)}</Time>
           <span className="sp-what" ref={line}>
             {say.many(steps.length, 'step')}:{' '}
-            <Soft text={steps.map((step) => titleOf(step, page)).join(' · ')} />
+            <Soft text={steps.map((step) => titleOf(step, page)).join(', ')} />
           </span>
         </>
       }

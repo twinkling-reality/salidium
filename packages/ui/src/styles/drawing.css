@@ -1,0 +1,321 @@
+/*
+ * What a model made of the record: what it was about, why it happened in violet, and how it was
+ * solved in cyan. Lines lead from box to box in the order in which one follows from the other.
+ */
+.dg {
+  padding-bottom: 8px;
+}
+
+.dg-what {
+  font-size: var(--text-lead);
+  line-height: 26px;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.dg-now {
+  margin-top: 10px;
+  color: var(--ink-2);
+  font-size: var(--text-l);
+  line-height: 22px;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.dg-part {
+  --tone: var(--why);
+  margin-top: 30px;
+}
+
+.dg-part.is-how {
+  --tone: var(--how);
+}
+
+.dg-part h2 {
+  color: var(--tone);
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.dg-part h2 + p {
+  margin: 2px 0 14px;
+  font-size: var(--text-l);
+  line-height: 22px;
+}
+
+.dg-part h2 + :is(.dg-paths, .dg-root, .dg-cells) {
+  margin-top: 8px;
+}
+
+.dg-paths,
+.dg-cells {
+  display: flex;
+  margin-right: -8px;
+  margin-left: -8px;
+}
+
+.dg-path,
+.dg-cells > li,
+.dg-root > * {
+  border-radius: var(--r-ctrl);
+  background: color-mix(in srgb, var(--tone) 11%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 26%, transparent);
+}
+
+.dg-path,
+.dg-cells > li {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0 8px;
+  overflow-wrap: anywhere;
+}
+
+.dg-path {
+  padding: 11px 14px 12px;
+}
+
+.dg-path h3 {
+  margin-bottom: 7px;
+  color: var(--tone);
+  line-height: 18px;
+}
+
+.dg-which {
+  margin-bottom: 2px;
+  color: var(--ink-3);
+  font-size: var(--text-s);
+  line-height: 18px;
+}
+
+/* The steps of one way, with a line through them */
+.dg-stops > li {
+  position: relative;
+  padding-left: 17px;
+  color: var(--ink-2);
+  line-height: 18px;
+}
+
+.dg-stops > li + li {
+  margin-top: 7px;
+}
+
+.dg-stops > li::before {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tone);
+  content: "";
+}
+
+.dg-stops > li:not(:last-child)::after {
+  position: absolute;
+  top: 13px;
+  bottom: -13px;
+  left: 3px;
+  border-left: 1px solid var(--tone);
+  content: "";
+}
+
+/* The way that was left */
+.dg-path.is-left {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--seam-2);
+}
+
+.dg-path.is-left h3 {
+  color: var(--ink-2);
+}
+
+.dg-path.is-left .dg-stops > li::before {
+  background: var(--ink-3);
+}
+
+.dg-path.is-left .dg-stops > li::after {
+  border-color: var(--ink-3);
+}
+
+.dg-cells > li {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 58px;
+  padding: 9px 11px;
+  line-height: 18px;
+  text-align: center;
+  text-wrap: balance;
+}
+
+/* Each one follows from the one before. */
+.dg-cells.is-then > li + li::before {
+  position: absolute;
+  top: 50%;
+  right: 100%;
+  width: 16px;
+  border-top: 1px solid var(--tone);
+  content: "";
+}
+
+.dg-cells.is-then > li + li::after {
+  position: absolute;
+  top: 50%;
+  right: 100%;
+  width: 6px;
+  height: 7px;
+  margin-top: -3px;
+  background: var(--tone);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  content: "";
+}
+
+.dg-flow {
+  position: relative;
+  height: 40px;
+  margin: 0 -8px;
+}
+
+.dg-flow.is-down {
+  display: none;
+}
+
+.dg-flow svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--tone);
+  overflow: visible;
+}
+
+.dg-flow path {
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.dg-flow i {
+  position: absolute;
+  bottom: 0;
+  width: 7px;
+  height: 6px;
+  margin-left: -3.5px;
+  background: var(--tone);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+.dg-root {
+  display: flex;
+  justify-content: center;
+}
+
+.dg-root > * {
+  max-width: 100%;
+  padding: 7px 16px;
+  color: var(--ink);
+  font: 400 var(--text-m) / 20px var(--font-mono);
+  overflow-wrap: anywhere;
+  text-align: center;
+  text-decoration: none;
+}
+
+.dg-root > .sp-name:is(:hover, .is-lit, [aria-expanded="true"]) {
+  background: color-mix(in srgb, var(--tone) 26%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 60%, transparent);
+}
+
+.dg-by {
+  margin-top: 16px;
+  color: var(--ink-3);
+  font-size: var(--text-s);
+  line-height: 18px;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.dg.is-none {
+  padding-bottom: 4px;
+  text-align: center;
+}
+
+.dg.is-none .sp-works {
+  margin-right: 8px;
+  vertical-align: -1px;
+}
+
+/* Too narrow for four boxes beside each other: the drawing runs down. */
+@container (max-width: 440px) {
+  .dg-cells {
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+  }
+
+  .dg-cells.is-then {
+    gap: 16px;
+  }
+
+  .dg-cells > li {
+    flex: none;
+    min-height: 0;
+    margin: 0;
+  }
+
+  .dg-cells.is-then > li + li::before {
+    top: -16px;
+    right: auto;
+    left: 50%;
+    width: 0;
+    height: 16px;
+    border-top: 0;
+    border-left: 1px solid var(--tone);
+  }
+
+  .dg-cells.is-then > li + li::after {
+    top: -6px;
+    right: auto;
+    left: 50%;
+    width: 7px;
+    height: 6px;
+    margin: 0 0 0 -3px;
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+  }
+
+  .dg-flow {
+    display: none;
+  }
+
+  .dg-flow.is-down {
+    display: block;
+    height: 32px;
+    margin: 0;
+  }
+}
+
+/* A phone has no room for two ways beside each other. */
+@container (max-width: 330px) {
+  .dg-paths {
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+  }
+
+  .dg-path {
+    margin: 0;
+  }
+}
+
+@media (forced-colors: active) {
+  .dg-path,
+  .dg-cells > li,
+  .dg-root > * {
+    border: 1px solid;
+  }
+
+  .dg-stops > li::before,
+  .dg-cells.is-then > li + li::after,
+  .dg-flow i {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+}

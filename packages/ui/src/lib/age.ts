@@ -11,6 +11,11 @@ export function ageOf(at: string, now: number): string {
   if (past < HOUR) return `${Math.floor(past / MINUTE)}m`;
   if (past < DAY) return `${Math.floor(past / HOUR)}h`;
   if (past < DAYS * DAY) return `${Math.floor(past / DAY)}d`;
+  return dateOf(at, now);
+}
+
+/** A day in few letters, with its year when that is another one: 12 Mar, Nov 2025. */
+export function dateOf(at: string, now: number): string {
   const isThisYear = new Date(at).getFullYear() === new Date(now).getFullYear();
   return new Intl.DateTimeFormat(
     'en-GB',

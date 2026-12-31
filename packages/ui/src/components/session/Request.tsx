@@ -1,12 +1,12 @@
 import { beginning, near, plain } from '@salidium/core/facts';
 import type { PageTurn, SessionPage, Words } from '@salidium/protocol';
-import { Absent, Fold, Gap, Go, keyed, Left, placeOf, Soft, say, Who } from './parts.tsx';
-import { Passage, Quoted, written } from './Quoted.tsx';
+import { Absent, Fold, Gap, keyed, Left, Soft, say, Unseen, Who } from './parts.tsx';
+import { Quoted, written } from './Quoted.tsx';
 
 const paragraphs = (text: string) => text.trim().split(/\n\s*\n/);
 
 /** Words of the person, whole, in the paragraphs in which they were written. */
-function Asked({ words, load }: { words: Words; load: () => void }) {
+function Paragraphs({ words, load }: { words: Words; load: () => void }) {
   const { text, gap } = words;
   const parts = gap ? [text.slice(0, gap.at), text.slice(gap.at)] : [text];
   const shown = parts.map((part, at) => (
@@ -14,11 +14,9 @@ function Asked({ words, load }: { words: Words; load: () => void }) {
     <div key={at}>
       {at > 0 && gap && <Gap gap={gap} />}
       {paragraphs(part).map((one, line) => (
-        <Passage key={line}>
-          <p className="sp-request" {...written(one)}>
-            <Quoted text={one} />
-          </p>
-        </Passage>
+        <p className="sp-request" key={line} {...written(one)}>
+          <Quoted text={one} />
+        </p>
       ))}
     </div>
     // biome-ignore-end lint/suspicious/noArrayIndexKey: as above.
@@ -30,6 +28,12 @@ function Asked({ words, load }: { words: Words; load: () => void }) {
     </>
   );
 }
+
+const Asked = (words: { words: Words; load: () => void }) => (
+  <div className="sp-asked">
+    <Paragraphs {...words} />
+  </div>
+);
 
 /**
  * What the person asked for, and what they added while the agent was at work. A very long request
@@ -47,31 +51,19 @@ export function Request({
 }) {
   const { asked, added } = turn;
   const start = asked && beginning(asked.text);
-  const last = turn.n === page.requests;
-  const [when, nth] = [say.asked(page, turn), say.nth(page, turn)];
+  const who = [say.asked(page, turn), say.nth(page, turn)].filter(Boolean).join(', ');
   return (
     <>
-      {(when || nth) && (
+      {/* Its box shows whose words these are. Those who hear the page do not see it. */}
+      {who && (
         <Who title>
-          {when}
-          {nth && (
-            <>
-              {when && ' · '}
-              {last ? (
-                <Go to={placeOf.earlier} down>
-                  {nth}
-                </Go>
-              ) : (
-                nth
-              )}
-            </>
-          )}
+          <Unseen>{who}</Unseen>
         </Who>
       )}
-      {!asked && <p className="sp-request">{say.noRequest(asked)}</p>}
+      {!asked && <p className="sp-note">{say.noRequest(asked)}</p>}
       {asked && start && (
         <Fold
-          className="sp-long"
+          className="sp-asked sp-long"
           summary={
             <>
               <span className="sp-request" {...written(start)}>
@@ -81,7 +73,7 @@ export function Request({
             </>
           }
         >
-          <Asked words={asked} load={load} />
+          <Paragraphs words={asked} load={load} />
         </Fold>
       )}
       {asked && !start && <Asked words={asked} load={load} />}

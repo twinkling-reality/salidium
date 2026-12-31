@@ -2,7 +2,8 @@ import { cut, LABELS } from '@salidium/core/facts';
 import type { Facts as Recordings, SessionPage } from '@salidium/protocol';
 import { Fragment, type ReactNode } from 'react';
 import { Absent, Go, keyed, placeOf, Recorded, Soft, Some, say, Unseen } from './parts.tsx';
-import { Runs, Step, Theirs } from './Runs.tsx';
+import { Runs, Theirs } from './Runs.tsx';
+import { ToStep as Step } from './ToStep.tsx';
 
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 const NUMBER = /([\d.]+)/;

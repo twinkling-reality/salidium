@@ -7,6 +7,7 @@ import { useResolvedPolarity } from '../AppearanceSettings.tsx';
 import { BrandMark } from '../Brand.tsx';
 import { openExplorer } from '../explorer/place.ts';
 import { Icon } from '../Icon.tsx';
+import { NAMES } from '../names.ts';
 import { say, useAround } from './parts.tsx';
 import type { Failed } from './useSessionPage.ts';
 
@@ -31,7 +32,7 @@ export function Behind({ failed }: { failed?: Failed['kind'] }) {
       {behind}
       {failed === 'format' && (
         <button type="button" className="sp-press" onClick={() => window.location.reload()}>
-          {LABELS.reload}
+          {NAMES.reload}
         </button>
       )}
     </div>

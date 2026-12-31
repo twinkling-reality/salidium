@@ -282,7 +282,7 @@ function Dependents({
 }
 
 const Changed = ({ files }: { files: FileLink[] }) => (
-  <Recorded className="sp-record">
+  <Recorded className="sp-ledger">
     {files.map((file) => (
       <ChangedFile key={file.path} file={file} />
     ))}

@@ -9,10 +9,12 @@ import type {
 } from '@salidium/protocol';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
+import { many } from '../../lib/checkKind.ts';
 import { useAppStore } from '../../store/appStore.ts';
+import { Icon } from '../Icon.tsx';
 import { Told } from './Answer.tsx';
 import type { Requests } from './Earlier.tsx';
-import { Fold, goTo, notDone, placeOf, Recorded, Soft, say, Time, useAround } from './parts.tsx';
+import { goTo, notDone, placeOf, Recorded, Soft, say, Time, Unseen, useAround } from './parts.tsx';
 import { written } from './Quoted.tsx';
 import { Helper, isGone, isOpen, marksOf, Quiet, Step } from './Step.tsx';
 
@@ -199,7 +201,7 @@ function Items({
   sought?: WayHelper;
 }) {
   return (
-    <Recorded className="sp-record">
+    <Recorded className="sp-ledger">
       {items.map((item) => {
         if (Array.isArray(item))
           return <Quiet key={`${item[0]?.id} on`} page={page} steps={item} working={working} />;
@@ -448,18 +450,24 @@ export function Way({
     );
   }
   return (
-    <section id={placeOf.way}>
-      <Fold
-        className="sp-way"
-        onOpen={() => setOpened((n) => n + 1)}
-        summary={
-          <>
-            <h2>{LABELS.way}</h2> <span className="sp-note">{what}</span>
-          </>
-        }
+    <section id={placeOf.way} aria-label={LABELS.way}>
+      <details
+        className="sp-ln-of is-wide sp-way"
+        onToggle={(event) => event.currentTarget.open && setOpened((n) => n + 1)}
       >
-        {body}
-      </Fold>
+        <summary className="sp-ln is-text">
+          <span className="sp-ln-time" /> <h2 className="sp-ln-name">{lineOf(page, what)}</h2>
+          <Icon name="close" />
+        </summary>
+        <div className="sp-inside sp-steps">
+          <Unseen>{`${what}. `}</Unseen>
+          {body}
+        </div>
+      </details>
     </section>
   );
 }
+
+/** The line behind which the way opens. Without a step the agent only spoke, or others worked. */
+const lineOf = ({ way }: SessionPage, what: string) =>
+  way.steps ? many(way.steps, 'step') : what.charAt(0).toUpperCase() + what.slice(1);

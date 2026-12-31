@@ -1,8 +1,8 @@
 import { near, type Piece, pieces } from '@salidium/core/facts';
 import type { ChangedFile, SessionPage } from '@salidium/protocol';
-import { createContext, Fragment, type ReactNode, useContext, useRef, useState } from 'react';
-import { FileLines } from './FileLines.tsx';
-import { Go, Path, placeOf, Recorded, Soft, say, useEscape } from './parts.tsx';
+import { createContext, type ReactNode, useContext } from 'react';
+import { turn, useOpened } from './moves.ts';
+import { lead, placeOf, Soft } from './parts.tsx';
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const folderOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1);
@@ -56,65 +56,36 @@ const filesAt = ({ names }: Quotes, name: string) =>
 const QuotesContext = createContext<Quotes | undefined>(undefined);
 export const Quoting = QuotesContext.Provider;
 
-interface Opened {
-  name?: string;
-  press(name: string, on: HTMLElement): void;
+/** Whether a name is that of a changed file, or of a folder with some of them. */
+export function useNamed(name: string): boolean {
+  const quotes = useContext(QuotesContext);
+  return quotes !== undefined && filesAt(quotes, name) !== undefined;
 }
-const OpenedContext = createContext<Opened | undefined>(undefined);
 
 /**
- * A passage of quoted words. The lines of a changed file that it names open right under it. A name for
- * several files opens their names, and each leads to its lines.
+ * The name of a changed file inside of words. A press opens its lines in the record beside the words
+ * and another one closes them. The name of a folder leads to its first file. `data-of`: what lights
+ * up with it, there and here.
  */
-export function Passage({ children }: { children: ReactNode }) {
+export function Name({ name }: { name: string }) {
   const quotes = useContext(QuotesContext);
-  const [name, setName] = useState<string>();
-  const pressed = useRef<HTMLElement>(null);
-  const files = quotes && name !== undefined ? filesAt(quotes, name) : undefined;
-  useEscape(files !== undefined, () => {
-    setName(undefined);
-    pressed.current?.focus({ preventScroll: true });
-  });
-  const press = (next: string, on: HTMLElement) => {
-    pressed.current = on;
-    setName(name === next ? undefined : next);
-  };
-  return (
-    <OpenedContext value={{ name, press }}>
-      {children}
-      {quotes && files && (
-        <Recorded className="sp-piece" of={files.length === 1 ? files[0]?.path : name}>
-          {files.map((file) => (
-            <Fragment key={file.path}>
-              <p className="sp-piece-head">
-                {files.length === 1 ? (
-                  <Path path={file.path} />
-                ) : (
-                  <Go to={placeOf.file(file.path)}>
-                    <Path path={file.path} />
-                  </Go>
-                )}{' '}
-                <span className="sp-count">{say.lines(file)}</span>
-              </p>
-              {files.length === 1 && <FileLines session={quotes.page.id} file={file} />}
-            </Fragment>
-          ))}
-        </Recorded>
-      )}
-    </OpenedContext>
-  );
-}
-
-/** The name of a changed file inside quoted words. */
-function Name({ name }: { name: string }) {
-  const opened = useContext(OpenedContext);
-  if (!opened) return <Soft text={name} />;
+  const places = (quotes && filesAt(quotes, name))?.map(({ path }) => placeOf.file(path)) ?? [];
+  const [first = '', ...others] = places;
+  const isOpen = useOpened((s) => s.places.has(first));
+  if (!first) return <Soft text={name} />;
+  const isOne = others.length === 0;
   return (
     <button
       type="button"
       className="sp-name"
-      aria-expanded={opened.name === name}
-      onClick={(event) => opened.press(name, event.currentTarget)}
+      aria-expanded={isOne ? isOpen : undefined}
+      data-of={places.join(' ')}
+      onClick={({ currentTarget: pressed, detail }) => {
+        const open = isOne && isOpen ? document.getElementById(first) : null;
+        if (open instanceof HTMLDetailsElement) turn(open, false, pressed);
+        // A press of the keyboard has no place. It goes along, and Esc brings it back.
+        else lead(first, { pressed, stay: detail > 0 });
+      }}
     >
       <Soft text={name} />
     </button>

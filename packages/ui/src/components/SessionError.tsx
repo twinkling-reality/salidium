@@ -1,6 +1,7 @@
 import { LABELS } from '@salidium/core/facts';
 import { CLI } from '../lib/cli.ts';
 import { type LiveError, useAppStore } from '../store/appStore.ts';
+import { NAMES } from './names.ts';
 import { asSentence, Presses } from './panelParts.tsx';
 import { say } from './session/parts.tsx';
 
@@ -22,7 +23,7 @@ export function SessionError({
 }) {
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
   return (
-    <div className="sp-top" role="alert">
+    <div className="sp-says" role="alert">
       <p className="sp-request">{TITLES[error.kind]}</p>
       <p>
         {error.kind === 'not-found'
@@ -33,7 +34,7 @@ export function SessionError({
       </p>
       <Presses>
         <button type="button" className="sp-btn" onClick={onRetry}>
-          Try again
+          {NAMES.tryAgain}
         </button>
         {error.kind === 'not-found' && (
           <button type="button" className="sp-btn" onClick={onBack}>

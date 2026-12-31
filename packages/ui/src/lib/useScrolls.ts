@@ -15,6 +15,7 @@ export function useScrolls<E extends HTMLElement>(
         current.scrollHeight > current.clientHeight || current.scrollWidth > current.clientWidth,
       );
     look();
+    if (typeof ResizeObserver === 'undefined') return;
     // In a closed fold it has no size yet.
     const watch = new ResizeObserver(look);
     watch.observe(current);

@@ -18,8 +18,12 @@ export function Top({ fold }: { fold?: () => void }) {
         Salidium
       </a>
       {paired && (
-        <span className="companion-realm-badge" data-testid="companion-realm-badge">
-          {LABELS.readOnly}
+        <span
+          className="companion-realm-badge"
+          data-testid="companion-realm-badge"
+          title={LABELS.readOnly}
+        >
+          {NAMES.readOnly}
         </span>
       )}
       <button

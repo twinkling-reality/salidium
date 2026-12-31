@@ -2,6 +2,7 @@ import { LABELS, type NotDone } from '@salidium/core/facts';
 import type { PageTurn, SessionPage } from '@salidium/protocol';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PageClient } from '../../api/pageClient.ts';
+import { NAMES } from '../names.ts';
 import { Parts, read } from './Answer.tsx';
 import { CopyPress, notDone, say, useAround } from './parts.tsx';
 import { Quoting, quotesOf, written } from './Quoted.tsx';
@@ -44,7 +45,7 @@ function Heard({ page, turn }: { page: SessionPage; turn: PageTurn }) {
           <Parts of={answer} />
         </div>
       </Quoting>
-      <CopyPress text={text}>{LABELS.copyAnswer}</CopyPress>
+      <CopyPress text={text}>{NAMES.copyAnswer}</CopyPress>
     </>
   );
 }
@@ -106,7 +107,7 @@ export function Ask({
     isOwn && stop
   ) : ask.can === 'start' ? (
     <button type="button" className="sp-btn" onClick={start}>
-      {LABELS.ask}
+      {NAMES.askAnother}
     </button>
   ) : (
     <CopyPress
@@ -114,7 +115,7 @@ export function Ask({
         ask.file ? say.prompt(page) : async () => say.prompt(page, await wholeTurns(client, page))
       }
     >
-      {LABELS.copyQuestion}
+      {NAMES.copyQuestion}
     </CopyPress>
   );
   if (mode === 'compact') {

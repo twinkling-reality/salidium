@@ -1,6 +1,6 @@
 import { LABELS, near, opening, plain } from '@salidium/core/facts';
 import type { PageTurn, SessionPage, ShortRun } from '@salidium/protocol';
-import { Fragment, type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
 import { Line } from '../sessions/Row.tsx';
 import { Parts, read, Told } from './Answer.tsx';
 import {
@@ -28,25 +28,28 @@ export interface Requests {
   load(): void;
 }
 
+const NONE: readonly PageTurn[] = [];
+
 /** The requests of the page and the older ones that came on a press, without a hole between them. */
-export function useRequests(page: SessionPage): Requests {
+export function useRequests(page: SessionPage | undefined): Requests {
   const { client, tell } = useAround();
   const [loaded, setLoaded] = useState<readonly PageTurn[]>([]);
   const seen = useRef(new Map<string, PageTurn>());
+  const own = page?.turns ?? NONE;
   const turns = useMemo(() => {
-    for (const turn of [...loaded, ...page.turns]) seen.current.set(turn.id, turn);
+    for (const turn of [...loaded, ...own]) seen.current.set(turn.id, turn);
     // From its first request on, the page says which ones there are.
-    const from = page.turns[0]?.n ?? 0;
+    const from = own[0]?.n ?? 0;
     for (const [id, { n }] of seen.current)
-      if (n >= from && !page.turns.some((turn) => turn.id === id)) seen.current.delete(id);
+      if (n >= from && !own.some((turn) => turn.id === id)) seen.current.delete(id);
     const all = [...seen.current.values()].sort((a, b) => a.n - b.n);
     const hole = all.findLastIndex((turn, at) => at > 0 && all[at - 1]?.n !== turn.n - 1);
     return all.slice(Math.max(0, hole));
-  }, [loaded, page.turns]);
+  }, [loaded, own]);
   const [first] = turns;
-  const { id } = page;
+  const id = page?.id;
   const load = useCallback(() => {
-    if (!first) return;
+    if (!first || !id) return;
     client.more(id, 'turns', first.id).then(
       ({ turns: more = [] }) => setLoaded((old) => [...more, ...old]),
       (error) => {
@@ -106,10 +109,10 @@ function Done({ page, turn }: { page: SessionPage; turn: PageTurn }) {
     <Recorded className="sp-done">
       <p>
         {list.map(([key, what], at) => (
-          <Fragment key={key}>
-            {at > 0 && '\u00a0· '}
+          <span key={key}>
+            {at > 0 && <span className="sr-only">, </span>}
             {what}
-          </Fragment>
+          </span>
         ))}
       </p>
     </Recorded>
@@ -193,43 +196,69 @@ function EarlierRequest({ page, turn: recorded }: { page: SessionPage; turn: Pag
 
 const WHOLE = 3;
 
-/** The earlier requests: the newest three stand there, the others are a line each. */
-export function Earlier({ page, requests }: { page: SessionPage; requests: Requests }) {
+/** The newest three earlier requests stand there, the others are a line each. */
+function Past({ page, requests }: { page: SessionPage; requests: Requests }) {
   const past = requests.turns.filter((turn) => turn.n < page.requests);
-  if (!past.length && !requests.older) return null;
   const behind = past.length > WHOLE + 1 || requests.older ? past.slice(0, -WHOLE) : [];
+  return (
+    <OneLower>
+      {behind.length + requests.older > 0 && (
+        <Fold className="sp-older" summary={say.older(behind.length + requests.older)}>
+          {requests.older > 0 && (
+            <button type="button" className="sp-press" onClick={requests.load}>
+              {say.older(requests.older)}
+            </button>
+          )}
+          {behind.map((turn) => (
+            <Fold
+              key={turn.id}
+              className="sp-older"
+              summary={
+                turn.asked ? (
+                  <Soft text={near(plain(opening(turn.asked.text)), page)} />
+                ) : (
+                  say.noRequest(turn.asked)
+                )
+              }
+            >
+              <EarlierRequest page={page} turn={turn} />
+            </Fold>
+          ))}
+        </Fold>
+      )}
+      {past.slice(behind.length).map((turn) => (
+        <EarlierRequest key={turn.id} page={page} turn={turn} />
+      ))}
+    </OneLower>
+  );
+}
+
+const countOf = ({ turns, older }: Requests, { requests }: SessionPage) =>
+  turns.filter((turn) => turn.n < requests).length + older;
+
+/** The earlier requests under their own title. */
+export function Earlier({ page, requests }: { page: SessionPage; requests: Requests }) {
+  if (!countOf(requests, page)) return null;
   return (
     <section id={placeOf.earlier}>
       <h2>{LABELS.earlier}</h2>
-      <OneLower>
-        {behind.length + requests.older > 0 && (
-          <Fold className="sp-older" summary={say.older(behind.length + requests.older)}>
-            {requests.older > 0 && (
-              <button type="button" className="sp-press" onClick={requests.load}>
-                {say.older(requests.older)}
-              </button>
-            )}
-            {behind.map((turn) => (
-              <Fold
-                key={turn.id}
-                className="sp-older"
-                summary={
-                  turn.asked ? (
-                    <Soft text={near(plain(opening(turn.asked.text)), page)} />
-                  ) : (
-                    say.noRequest(turn.asked)
-                  )
-                }
-              >
-                <EarlierRequest page={page} turn={turn} />
-              </Fold>
-            ))}
-          </Fold>
-        )}
-        {past.slice(behind.length).map((turn) => (
-          <EarlierRequest key={turn.id} page={page} turn={turn} />
-        ))}
-      </OneLower>
+      <Past page={page} requests={requests} />
+    </section>
+  );
+}
+
+/** The same behind one press, over the last request. */
+export function EarlierFold({ page, requests }: { page: SessionPage; requests: Requests }) {
+  const n = countOf(requests, page);
+  if (!n) return null;
+  return (
+    <section id={placeOf.earlier} className="sp-before" aria-label={LABELS.earlier}>
+      <details>
+        <summary>
+          <h2>{`${n} Earlier`}</h2>
+        </summary>
+        <Past page={page} requests={requests} />
+      </details>
     </section>
   );
 }

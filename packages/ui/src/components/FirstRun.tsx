@@ -3,6 +3,7 @@ import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { BrandMark } from './Brand.tsx';
 import { DOCS } from './Controls.tsx';
+import { NAMES } from './names.ts';
 import { Behind } from './session/Bar.tsx';
 import { NoticeLine } from './session/NoticeLine.tsx';
 import { CopyPress, say } from './session/parts.tsx';
@@ -23,14 +24,14 @@ export function FirstRun() {
       <main className="sp-main sp-pane session-content" tabIndex={-1}>
         <div className="sp-begin">
           <BrandMark size={30} decorative />
-          <h1>{LABELS.noSessions}</h1>
+          <h1>{NAMES.noSessions}</h1>
           {reading && <p className="sp-note">{reading}</p>}
           <p>{say.begin()}</p>
           {!paired && (
             <>
               <p>{say.connect()}</p>
               <CopyPress text={buildSetupAgentPrompt('setup-first-run')} className="sp-act">
-                {LABELS.copySetup}
+                {NAMES.copySetup}
               </CopyPress>
             </>
           )}

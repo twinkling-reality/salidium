@@ -1,0 +1,663 @@
+/*
+ * What was recorded, on the glass beside the words: what it comes to on top, then each thing at its
+ * time. A line opens where it stands. For code and printed text the record gets wider.
+ */
+.sp-record,
+.sp-alone {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 320px;
+  min-height: 0;
+}
+
+@media (min-width: 900px) {
+  .sp-shell:has(.sp-ln-of.is-wide[open]:not(details:not([open]) *)) > .sp-record {
+    width: min(568px, 100% - 400px);
+  }
+}
+
+.sp-record-top,
+.sp-alone {
+  justify-content: flex-end;
+  padding-right: 12px;
+}
+
+.sp-alone {
+  flex-direction: row;
+}
+
+.sp-track {
+  flex: 1;
+  min-height: 0;
+  padding: 27px 22px 18px 24px;
+  overflow: hidden auto;
+  overflow-anchor: none;
+  scroll-padding: 12px;
+}
+
+/* It speaks as loud as the title of the words, and keeps its lines when the record gets wider. */
+.sp-finding {
+  max-width: 276px;
+  margin-bottom: 16px;
+  font-size: var(--text-xl);
+  font-weight: 500;
+  letter-spacing: -0.018em;
+  line-height: 28px;
+  text-wrap: balance;
+}
+
+.sp-track p.sp-limit {
+  max-width: 276px;
+  margin: -6px 0 16px;
+}
+
+.sp-finding > .sp-limit {
+  display: block;
+  margin-top: 8px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-wrap: wrap;
+}
+
+/* One thing that was recorded */
+.sp-ln {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: 32px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border-radius: var(--r-ctrl);
+  color: var(--ink-2);
+  list-style: none;
+  cursor: default;
+  transition:
+    background-color var(--fast),
+    color var(--fast);
+}
+
+.sp-ln::-webkit-details-marker {
+  display: none;
+}
+
+summary.sp-ln:hover,
+.sp-ln.is-lit,
+[open] > .sp-ln {
+  background: var(--wash-2);
+  color: var(--ink);
+}
+
+.sp-ln-time {
+  color: var(--ink-3);
+  font-size: var(--text-s);
+}
+
+.sp-ln-name {
+  overflow: hidden;
+  font-weight: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sp-ln-size {
+  padding-left: 10px;
+  color: var(--ink-3);
+  font-size: var(--text-s);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sp-ln-size > .sp-works {
+  display: block;
+}
+
+:is(summary.sp-ln:hover, .sp-ln.is-lit, [open] > .sp-ln) :is(.sp-ln-time, .sp-ln-size) {
+  color: var(--ink-2);
+}
+
+/* What came after the last check, and what is not over */
+.sp-ln.is-late {
+  color: var(--ink);
+}
+
+/* A whole sentence keeps all its words. */
+.sp-ln:is(.is-text, .is-check, .is-late) .sp-ln-name {
+  padding: 6px 0;
+  line-height: 20px;
+  text-overflow: clip;
+  text-wrap: pretty;
+  white-space: normal;
+}
+
+.sp-ln:is(.is-text, .is-check, .is-late) .sp-ln-time {
+  align-self: start;
+  line-height: 32px;
+}
+
+/* A check draws a line across. What stands below it came later. */
+.sp-ln.is-check {
+  grid-template-columns: 42px minmax(0, max-content) minmax(34px, 1fr);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.sp-ln.is-check .sp-ln-time {
+  font-weight: 400;
+}
+
+.sp-ln.is-check::after {
+  align-self: start;
+  height: 0;
+  margin-top: 16px;
+  margin-left: 10px;
+  border-top: 1px solid var(--seam-2);
+  content: "";
+}
+
+.sp-ln.is-bad::after {
+  border-color: var(--bad);
+  opacity: 0.6;
+}
+
+:is(summary.sp-ln:hover, .sp-ln.is-lit, [open] > .sp-ln) .sp-bad {
+  color: var(--bad-on);
+}
+
+/* What is open closes in its own line. */
+.sp-ln > .ico {
+  display: none;
+  width: 14px;
+  height: 14px;
+  margin-left: 12px;
+  color: var(--ink-2);
+}
+
+[open] > .sp-ln > .ico {
+  display: block;
+}
+
+[open] > .sp-ln {
+  grid-template-columns: 42px minmax(0, 1fr) auto auto;
+}
+
+[open] > .sp-ln.is-check {
+  grid-template-columns: 42px minmax(0, max-content) minmax(34px, 1fr) auto;
+}
+
+.sp-ln.is-check > .ico {
+  order: 1;
+}
+
+.sp-ln.is-now .sp-ln-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sp-day {
+  color: var(--ink-3);
+  font-size: var(--text-s);
+  font-weight: 500;
+  line-height: 32px;
+}
+
+/* Below a line, where nothing has to be pressed to see it: what failed, and what limits the result */
+.sp-ln-below {
+  margin: 0 0 8px 42px;
+  color: var(--ink-2);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.sp-ln-below > * + *,
+.sp-fails > li + li {
+  margin-top: 6px;
+}
+
+.sp-fails p {
+  color: var(--ink-3);
+  font: 400 var(--text-s) / 18px var(--font-mono);
+}
+
+.sp-ln-below .sp-others > summary {
+  margin-top: 6px;
+}
+
+/* What a line holds */
+.sp-inside {
+  margin: 0 -8px;
+  overflow: hidden;
+}
+
+.sp-inside > .sp-ln-of > .sp-ln,
+.sp-inside > .sp-ln-with > :is(.sp-ln, .sp-ln-of > .sp-ln) {
+  margin: 0;
+}
+
+.sp-inside > .sp-ln-of > .sp-inside {
+  margin: 0;
+}
+
+.sp-inside > .sp-note {
+  padding: 4px 8px 6px 50px;
+}
+
+.sp-box {
+  margin: 4px 0 12px;
+  padding-bottom: 10px;
+  border-radius: var(--r-inner);
+  background: var(--sheet);
+  box-shadow: var(--rim);
+  overflow: hidden;
+}
+
+.sp-box > :is(p, dl, ul, .sp-soft, .sp-swap, .sp-others) {
+  margin: 0 14px;
+}
+
+.sp-box > .sp-soft {
+  margin-top: 10px;
+}
+
+.sp-box > :is(p, .sp-swap) {
+  padding-top: 10px;
+  color: var(--ink-2);
+}
+
+.sp-box > .sp-note + .sp-note {
+  padding-top: 6px;
+}
+
+.sp-box > .sp-box-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0;
+  padding: 10px 14px 6px;
+  color: var(--ink-3);
+  font-size: var(--text-s);
+  line-height: 18px;
+}
+
+.sp-box-head code {
+  font-size: inherit;
+  overflow-wrap: anywhere;
+}
+
+.sp-box-head > :last-child:not(:first-child) {
+  flex: none;
+  max-width: 50%;
+}
+
+.sp-box-head + :is(p, .sp-note) {
+  padding-top: 0;
+}
+
+.sp-box :is(.sp-diff, .sp-out-text) + *,
+.sp-box p + :is(.sp-diff, .sp-out-text) {
+  margin-top: 8px;
+}
+
+.sp-box > .sp-press {
+  margin: 8px 0 0 10px;
+}
+
+.sp-box-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 0 10px;
+}
+
+.sp-box-acts:not(:has(button)) {
+  display: none;
+}
+
+.sp-out-text {
+  max-height: 420px;
+  padding: 0 14px;
+  color: var(--ink-2);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+/* What the agent asks for stands there whole. */
+.sp-box.is-asked {
+  margin: 2px -8px 12px;
+  padding: 11px 0 12px;
+}
+
+.sp-box.is-asked .sp-out-text {
+  padding: 0 16px;
+  color: var(--ink);
+}
+
+.sp-box .sp-names {
+  padding-top: 6px;
+  color: var(--ink-2);
+}
+
+.sp-box .sp-names li {
+  font-size: var(--text-s);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+/* Another session: its title leads there */
+.sp-soft {
+  display: block;
+  width: fit-content;
+  max-width: calc(100% - 28px);
+  padding: 0 10px;
+  border-radius: var(--r-ctrl);
+  background: var(--wash-2);
+  line-height: 28px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background-color var(--fast);
+}
+
+.sp-soft:hover {
+  background: var(--seam-2);
+}
+
+.sp-swap dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 12px;
+  margin-top: 6px;
+}
+
+.sp-swap dt {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+.sp-swap dd {
+  overflow-wrap: anywhere;
+}
+
+/* The changed lines of a file */
+.sp-diff {
+  max-height: 420px;
+  overflow: auto;
+}
+
+.sp-diff > div + div {
+  margin-top: 12px;
+}
+
+.sp-lines > span {
+  display: grid;
+  grid-template-columns: 38px 16px minmax(0, 1fr);
+  padding-right: 14px;
+  color: var(--ink-2);
+}
+
+.sp-lines > span::before {
+  padding-right: 8px;
+  color: var(--ink-3);
+  text-align: right;
+  content: attr(data-at);
+}
+
+.sp-lines i {
+  user-select: none;
+}
+
+.sp-lines code {
+  font-size: inherit;
+  overflow-wrap: anywhere;
+}
+
+.sp-lines .is-new {
+  background: var(--add-bg);
+  color: var(--ink);
+}
+
+.sp-lines .is-new i {
+  color: var(--add);
+}
+
+.sp-lines .is-old {
+  background: var(--del-bg);
+}
+
+.sp-lines .is-old i {
+  color: var(--del);
+}
+
+.sp-lines mark {
+  border-radius: 3px;
+  background: var(--wash-2);
+  box-shadow: none;
+}
+
+/* The one next step, and what is seldom asked for */
+.sp-track .sp-act {
+  margin: 12px 0 0 42px;
+}
+
+.sp-rest {
+  margin-top: 20px;
+}
+
+.sp-rest .sp-ln {
+  color: var(--ink-3);
+}
+
+.sp-rest .sp-ln:is(:hover, [open] > *) {
+  color: var(--ink);
+}
+
+/* Behind the three dots */
+.sp-pop {
+  position: absolute;
+  top: 48px;
+  right: 12px;
+  z-index: 30;
+  width: 264px;
+  max-height: calc(100vh - 72px);
+  padding: 12px 14px;
+  border-radius: var(--r-inner);
+  background: var(--over);
+  box-shadow: var(--rim), var(--float);
+  overflow: hidden auto;
+  animation: sp-rise var(--mid) var(--ease-out);
+}
+
+.sp-pop[hidden] {
+  display: none;
+}
+
+@keyframes sp-rise {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.sp-pop dl {
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr);
+  row-gap: 6px;
+  line-height: 18px;
+}
+
+.sp-pop dt {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+.sp-pop dd {
+  overflow-wrap: anywhere;
+}
+
+.sp-pop-acts {
+  padding-top: 7px;
+}
+
+* + .sp-pop-acts {
+  margin-top: 9px;
+  border-top: 1px solid var(--seam);
+}
+
+.sp-pop-acts:empty {
+  display: none;
+}
+
+.sp-pop-acts button {
+  display: block;
+  width: calc(100% + 16px);
+  height: 28px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border-radius: var(--r-small);
+  transition: background-color var(--fast);
+}
+
+.sp-pop-acts button:hover {
+  background: var(--wash-2);
+}
+
+.sp-pop-acts .is-bad {
+  color: var(--bad);
+}
+
+.sp-pop-acts .is-bad:hover {
+  color: var(--bad-on);
+}
+
+/* Not enough room for the list, the words and code: the list steps aside while code is open. */
+@media (max-width: 1239px) {
+  .sp-shell:has(.sp-ln-of.is-wide[open]:not(details:not([open]) *)) > .sp-beside {
+    display: none;
+  }
+
+  .sp-shell:has(.sp-ln-of.is-wide[open]:not(details:not([open]) *)) > .sp-pane {
+    margin-left: 8px;
+  }
+}
+
+/* The record is one line on the glass over the words. */
+@media (max-width: 899px) {
+  .sp-shell > :is(.sp-record, .sp-alone) {
+    width: auto;
+    max-height: 56%;
+  }
+
+  .sp-record-top,
+  .sp-alone {
+    gap: 4px;
+    justify-content: flex-start;
+    padding: env(safe-area-inset-top, 0px) 8px 0;
+  }
+
+  :root[data-window] :is(.sp-record-top, .sp-alone) {
+    padding-left: 78px;
+  }
+
+  .sp-details {
+    margin-left: auto;
+  }
+
+  .sp-finding-press {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: none;
+    height: 36px;
+    margin: 0;
+    padding: 0 10px;
+    border-radius: var(--r-ctrl);
+    font-size: var(--text-l);
+    letter-spacing: 0;
+    line-height: 21px;
+    transition: background-color var(--fast);
+  }
+
+  .sp-finding-press:hover {
+    background: var(--wash);
+  }
+
+  .sp-finding-press > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sp-finding-press > .ico {
+    flex: none;
+    color: var(--ink-3);
+  }
+
+  .sp-track {
+    padding: 0 18px 14px 20px;
+  }
+
+  .sp-track p.sp-limit {
+    max-width: none;
+    margin: 4px 0 8px;
+  }
+
+  .sp-ln {
+    min-height: 36px;
+  }
+
+  .sp-ln:is(.is-text, .is-check, .is-late) .sp-ln-name {
+    padding: 8px 0;
+  }
+
+  .sp-ln:is(.is-text, .is-check, .is-late) .sp-ln-time {
+    line-height: 36px;
+  }
+
+  .sp-ln.is-check::after {
+    margin-top: 18px;
+  }
+
+  .sp-track .sp-act,
+  .sp-soft,
+  .sp-pop-acts button {
+    height: 36px;
+    line-height: 36px;
+  }
+}
+
+/* On a phone the finding takes two short lines before anything of it is cut. */
+@media (max-width: 560px) {
+  .sp-finding-press {
+    font-size: var(--text-m);
+    line-height: 18px;
+  }
+
+  .sp-finding-press > span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+}
+
+@media (forced-colors: active) {
+  .sp-box,
+  .sp-pop,
+  .sp-soft {
+    border: 1px solid;
+  }
+
+  .sp-ln.is-lit,
+  [open] > .sp-ln {
+    outline: 1px solid;
+  }
+
+  .sp-lines :is(.is-new, .is-old) {
+    border-left: 3px solid;
+  }
+}

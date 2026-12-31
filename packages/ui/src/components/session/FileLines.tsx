@@ -1,6 +1,8 @@
-import { change, LABELS, replaced } from '@salidium/core/facts';
+import { change, replaced } from '@salidium/core/facts';
 import type { ChangedFile, Hunk } from '@salidium/protocol';
 import { useState } from 'react';
+import { useScrolls } from '../../lib/useScrolls.ts';
+import { NAMES } from '../names.ts';
 import { keyed, notDone, Raw, say, useAround } from './parts.tsx';
 
 const SIGNS: Record<string, [name: string, sign: string]> = {
@@ -27,6 +29,14 @@ export function Lines({
     marks.set(one.at, [begin, one.old.length - end]);
     marks.set(one.to, [begin, one.now.length - end]);
   }
+  // An old line has the number that it had, every other one the number that it has.
+  let [old, now] = [hunk.oldStart, hunk.newStart];
+  const places = hunk.lines.map(([sign]) => {
+    const at = sign === '-' ? old : now;
+    if (sign !== '+') old += 1;
+    if (sign !== '-') now += 1;
+    return at;
+  });
   const shown = hunk.lines.slice(from, to);
   const filled = shown.filter((line) => line.trim().length > 1);
   const indent = filled.length
@@ -44,17 +54,19 @@ export function Lines({
         const marked = b > a && b - a < text.trim().length * 0.6;
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: a line has no name but its place.
-          <span className={`is-${name}`} key={at}>
+          <span className={`is-${name}`} key={at} data-at={places[from + at]}>
             <i>{sign}</i>
-            {marked ? (
-              <>
-                {text.slice(0, a)}
-                <mark>{text.slice(a, b)}</mark>
-                {text.slice(b)}
-              </>
-            ) : (
-              text || ' '
-            )}
+            <code>
+              {marked ? (
+                <>
+                  {text.slice(0, a)}
+                  <mark>{text.slice(a, b)}</mark>
+                  {text.slice(b)}
+                </>
+              ) : (
+                text || ' '
+              )}
+            </code>
           </span>
         );
       })}
@@ -81,6 +93,7 @@ export function FileLines({
   const last = `${file.at} ${file.changes}`;
   const all = whole?.of === last ? whole.hunks : undefined;
   const hunks = all ?? file.hunks ?? [];
+  const [box, scrolls] = useScrolls<HTMLDivElement>(`${last} ${all?.length}`);
   return (
     <>
       {[say.lastOf(file), say.withheld(file) ?? say.noLines(file), say.yours(file)].map(
@@ -91,12 +104,20 @@ export function FileLines({
             </p>
           ),
       )}
-      {keyed(hunks, (one) => String(one.newStart)).map(([key, hunk]) => (
-        <div key={key}>
-          {hunks.length > 1 && <p className="sp-note">{say.atLine(hunk)}</p>}
-          <Lines hunk={hunk} />
+      {hunks.length > 0 && (
+        <div
+          className="sp-diff"
+          ref={box}
+          {...(scrolls && { tabIndex: 0, role: 'group', 'aria-label': file.path })}
+        >
+          {keyed(hunks, (one) => String(one.newStart)).map(([key, hunk]) => (
+            <div key={key}>
+              {hunks.length > 1 && <p className="sr-only">{say.atLine(hunk)}</p>}
+              <Lines hunk={hunk} />
+            </div>
+          ))}
         </div>
-      ))}
+      )}
       {file.left && !all && (
         <button
           type="button"
@@ -109,7 +130,7 @@ export function FileLines({
             );
           }}
         >
-          {LABELS.allLines}
+          {NAMES.allLines}
         </button>
       )}
       {!inStep && <Raw id={file.raw} />}

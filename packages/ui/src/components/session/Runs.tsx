@@ -11,13 +11,10 @@ import {
 } from '@salidium/core/facts';
 import type { After, OtherChange, OtherSum, Run, SessionPage } from '@salidium/protocol';
 import { Fragment, type ReactNode } from 'react';
-import { useAppStore } from '../../store/appStore.ts';
 import {
   CopyPress,
-  Ending,
   Fold,
   Go,
-  goTo,
   keyed,
   Marks,
   Printed,
@@ -29,40 +26,10 @@ import {
   Time,
   useAround,
 } from './parts.tsx';
-import { openStep } from './Way.tsx';
+import { ToStep as Step } from './ToStep.tsx';
 
 const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
-
-/** A recorded thing that leads to its step, or to its raw record when no step is known. */
-export function Step({
-  page,
-  step,
-  raw,
-  children,
-}: {
-  page: SessionPage;
-  step?: string;
-  raw?: string;
-  children: ReactNode;
-}) {
-  const openRaw = useAppStore((s) => s.openRaw);
-  if (!step && !raw) return children;
-  return (
-    <button
-      type="button"
-      className="sp-go"
-      onClick={() => {
-        if (step) openStep(step);
-        else if (raw) openRaw(page.id, raw);
-        else goTo(placeOf.way);
-      }}
-    >
-      {children}
-      <Ending>{step ? LABELS.toStep : LABELS.toRaw}</Ending>
-    </button>
-  );
-}
 
 /** `quiet`: what limits it stands once below it and others. */
 function RunFacts({ page, run, quiet }: { page: SessionPage; run: Run; quiet: boolean }) {
