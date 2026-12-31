@@ -1,18 +1,3 @@
-export function relativeTime(iso: string | undefined, now = Date.now()): string {
-  if (!iso) return '';
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return '';
-  const s = Math.max(0, Math.round((now - t) / 1000));
-  if (s < 5) return 'just now';
-  if (s < 60) return `${s}s ago`;
-  const m = Math.round(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.round(m / 60);
-  if (h < 48) return `${h}h ago`;
-  const d = Math.round(h / 24);
-  return `${d}d ago`;
-}
-
 /**
  * Home-relative every path *inside* a line of shell, not just one at its head.
  *
@@ -35,26 +20,4 @@ export function basename(path: string): string {
 
 function normalizePath(path: string): string {
   return path.replaceAll('\\', '/');
-}
-
-/**
- * Cleans raw session titles or prompts that begin with client XML/HTML wrapper tags
- * (for example Claude Desktop's `<pasted_content id="4c51">` or `<system-reminder>`).
- * Returns a readable human title or a quiet repository-based fallback when nothing
- * human-readable remains.
- */
-export function cleanSessionTitle(
-  raw: string | undefined,
-  fallbackCwd?: string,
-  fallbackId?: string,
-): string {
-  const cleaned = (raw ?? '')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (cleaned.length > 0) return cleaned;
-  const repo = fallbackCwd ? basename(fallbackCwd) : '';
-  if (repo) return `${repo} session`;
-  if (fallbackId) return `Session ${fallbackId.slice(0, 8)}`;
-  return 'Untitled session';
 }

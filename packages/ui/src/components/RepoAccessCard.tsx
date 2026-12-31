@@ -1,6 +1,7 @@
 import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
 import { CLI } from '../lib/cli.ts';
 import { useAppStore } from '../store/appStore.ts';
+import { NAMES } from './names.ts';
 import { asSentence, Command, Press } from './panelParts.tsx';
 import { CopyPress, Fold } from './session/parts.tsx';
 import type { Allowing } from './WhereItSits.tsx';
@@ -47,20 +48,24 @@ export function RepoAccessCard({
       </ul>
       {allow && (
         <Press off={isAllowing} act={() => allow(root)}>
-          {isAllowing ? 'Allowing…' : 'Allow this repository'}
+          {isAllowing ? 'Allowing…' : 'Allow Repository'}
         </Press>
       )}
-      {allowing?.error && <p role="alert">Not allowed. {asSentence(allowing.error)}</p>}
-      <Fold className="sp-others" summary="Allow it in a terminal">
+      {allowing?.error && (
+        <div className="sp-set-says">
+          <p role="alert">Not allowed. {asSentence(allowing.error)}</p>
+        </div>
+      )}
+      <Fold className="sp-others" summary="Use A Terminal">
         <Command text={command} />
+        <p className="sp-label">Take It Back</p>
+        <Command text={`${CLI} map revoke ${shellWord(root)}`} />
         <CopyPress
           className="sp-press"
           text={buildSetupAgentPrompt('repo-map-allow', { command, repoPath: root })}
         >
-          Copy as a request for an agent
+          {NAMES.copyForAgent}
         </CopyPress>
-        <p className="sp-label">To take it back:</p>
-        <Command text={`${CLI} map revoke ${shellWord(root)}`} />
       </Fold>
     </>
   );

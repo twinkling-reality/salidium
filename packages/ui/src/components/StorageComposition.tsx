@@ -1,6 +1,5 @@
 import { formatBytes } from '@salidium/core';
 import type {
-  StorageCompactResult,
   StorageComposition,
   StorageCompositionPart,
   StorageDeletionPreview,
@@ -9,37 +8,24 @@ import type {
 import { StorageCompositionSchema } from '@salidium/protocol';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, isUnanswered, reported } from '../api/client.ts';
-import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
-import { CLI } from '../lib/cli.ts';
+import { many } from '../lib/checkKind.ts';
+import { shortHome } from '../lib/format.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { Loading } from './Loading.tsx';
-import { asSentence, between, Press, Presses, Question } from './panelParts.tsx';
-import { CopyPress, Path, say, Unseen } from './session/parts.tsx';
+import { asSentence, between, Press, Question, Row, Section } from './panelParts.tsx';
+import { Path, say, Unseen } from './session/parts.tsx';
 
 const STORAGE_PATH = '/api/operations/storage';
 
 type PartKey = StorageCompositionPart['key'];
 type Store = { totalBytes: number | null; walBytes: number | null };
 
-const PARTS: ReadonlyArray<{ key: PartKey; name: string; note?: ReactNode }> = [
-  { key: 'sessions', name: 'Recorded sessions' },
-  {
-    key: 'checkpoints',
-    name: 'Saved states',
-    note: 'With them a session opens quickly. They are made again when they are needed.',
-  },
-  { key: 'provenance', name: 'Where each entry came from' },
-  { key: 'structure', name: 'Indexes and metadata', note: 'Of the SQLite database.' },
-  {
-    key: 'reusable',
-    name: 'Freed space',
-    note: (
-      <>
-        Still inside the database file. Compact, or <code>{CLI} storage compact</code>, gives it
-        back to the disk.
-      </>
-    ),
-  },
+/** What the space goes to. Freed space stands apart, since something can be done about it. */
+const PARTS: ReadonlyArray<{ key: PartKey; name: string }> = [
+  { key: 'sessions', name: 'Recorded Sessions' },
+  { key: 'checkpoints', name: 'Saved States' },
+  { key: 'provenance', name: 'Entry Sources' },
+  { key: 'structure', name: 'Database Indexes' },
 ];
 
 /** Said before every deletion: Salidium removes only what it holds itself. */
@@ -78,9 +64,6 @@ function authorization(token: string | undefined): HeadersInit {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-/** How long a scan took. */
-const took = (ms: number) => (ms < 1000 ? `${ms}\u00a0ms` : `${(ms / 1000).toFixed(1)}\u00a0s`);
-
 function failureMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -97,92 +80,14 @@ export function writeLogNote(store: Store | undefined, measuredBytes: number): s
   return `The size on disk is larger because the write log of the database, ${formatBytes(store.walBytes)} now, repeats recent changes.`;
 }
 
-/** What takes the space: one line whose parts are the whole, and the same in words. */
-function Parts({ composition, store }: { composition: StorageComposition; store?: Store }) {
-  const measured = new Map(composition.parts.map((part) => [part.key, part.bytes]));
-  const parts = PARTS.map((part) => ({ ...part, bytes: measured.get(part.key) ?? 0 }));
-  const named = parts.reduce((sum, part) => sum + part.bytes, 0);
-  const total = composition.fileBytes && composition.fileBytes > 0 ? composition.fileBytes : named;
-  const logNote = writeLogNote(store, total);
-  const share = (bytes: number) => (total > 0 ? (bytes / total) * 100 : 0);
-  const percent = (bytes: number) => {
-    const value = share(bytes);
-    return value > 0 && value < 1 ? 'under 1%' : `${Math.round(value)}%`;
-  };
-  return (
-    <>
-      <p className="sp-big">
-        {formatBytes(total)}
-        {composition.sessions !== null && (
-          <small> in {say.many(composition.sessions, 'session')}</small>
-        )}
-      </p>
-      {total > 0 && (
-        <div className="sp-shares" aria-hidden="true">
-          {parts
-            .filter((part) => part.bytes > 0)
-            .map((part) => (
-              <i key={part.key} data-part={part.key} style={{ width: `${share(part.bytes)}%` }} />
-            ))}
-        </div>
-      )}
-      <ul className="sp-parts">
-        {parts.map((part) => (
-          <li key={part.key}>
-            <i data-part={part.key} aria-hidden="true" />
-            <span>{part.name}</span>
-            <span>
-              {formatBytes(part.bytes)} <small>{percent(part.bytes)}</small>
-            </span>
-            {part.note && <p className="sp-note">{part.note}</p>}
-          </li>
-        ))}
-      </ul>
-      {logNote && <p className="sp-note">{logNote}</p>}
-    </>
-  );
-}
+/** A part of the whole, as a line that is as long as its share. */
+const Share = ({ bytes, of }: { bytes: number; of: number }) => (
+  <span className="sp-shares" aria-hidden="true">
+    <i style={{ width: `${of > 0 ? (bytes / of) * 100 : 0}%` }} />
+  </span>
+);
 
-function Projects({
-  composition: { projects, projectsOmitted },
-  isBusy,
-  remove,
-}: {
-  composition: StorageComposition;
-  isBusy: boolean;
-  remove(project: string): void;
-}) {
-  if (projects.length === 0) return null;
-  return (
-    <>
-      <h4>Largest projects</h4>
-      <ol className="sp-each">
-        {projects.map(({ path, bytes, sessions }) => (
-          <li key={path}>
-            <span>
-              {path ? <Path path={path} /> : 'No folder recorded'}
-              <small className="sp-whole">
-                {formatBytes(bytes)}, {say.many(sessions, 'session')}
-              </small>
-            </span>
-            {path && (
-              <Press className="sp-press" off={isBusy} act={() => remove(path)}>
-                Delete<Unseen>{` the sessions of ${path}`}</Unseen>
-              </Press>
-            )}
-          </li>
-        ))}
-      </ol>
-      {projectsOmitted > 0 && (
-        <p className="sp-note">
-          and {projectsOmitted.toLocaleString()} more{' '}
-          {projectsOmitted === 1 ? 'project' : 'projects'}
-        </p>
-      )}
-    </>
-  );
-}
-
+/** What the sessions take, and what can be deleted. It is measured only when somebody asks for that. */
 export function StorageCompositionView({ now, store }: { now: number; store?: Store }) {
   const api = useAppStore((state) => state.api);
   const unauthorized = useAppStore((state) => state.unauthorized);
@@ -192,7 +97,7 @@ export function StorageCompositionView({ now, store }: { now: number; store?: St
   const ingestFocus = useAppStore((state) => state.ingestFocus);
   const clearIngestFocus = useAppStore((state) => state.clearIngestFocus);
   const sessionsLoaded = useAppStore((state) => state.sessionsLoaded);
-  const sectionRef = useRef<HTMLElement>(null);
+  const said = useRef<HTMLDivElement>(null);
   const [composition, setComposition] = useState<StorageComposition>();
   const [requestError, setRequestError] = useState<string>();
   const [offered, setOffered] = useState(true);
@@ -203,7 +108,6 @@ export function StorageCompositionView({ now, store }: { now: number; store?: St
   const [preview, setPreview] = useState<StorageDeletionPreview>();
   const [previewLoading, setPreviewLoading] = useState(false);
   const [confirmCompact, setConfirmCompact] = useState(false);
-  const [compactResult, setCompactResult] = useState<StorageCompactResult>();
   const [statusNotice, setStatusNotice] = useState<string>();
   const generation = useRef(0);
 
@@ -271,15 +175,10 @@ export function StorageCompositionView({ now, store }: { now: number; store?: St
     return () => clearInterval(timer);
   }, [api, running, read]);
 
+  // Whoever came by the address of this page came for the numbers.
   useEffect(() => {
     if (ingestFocus !== 'storage' || !composition || !sessionsLoaded) return;
-    sectionRef.current?.scrollIntoView?.({
-      block: 'start',
-      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-    });
-    if (composition.state === 'absent' && !starting) {
-      void start();
-    }
+    if (composition.state === 'absent' && !starting) void start();
     clearIngestFocus();
   }, [ingestFocus, composition, sessionsLoaded, starting, start, clearIngestFocus]);
 
@@ -287,7 +186,6 @@ export function StorageCompositionView({ now, store }: { now: number; store?: St
     async (scope: StorageDeletionScope) => {
       if (!api) return;
       setConfirmCompact(false);
-      setCompactResult(undefined);
       setStatusNotice(undefined);
       setRequestError(undefined);
       setPendingScope(scope);
@@ -319,14 +217,14 @@ export function StorageCompositionView({ now, store }: { now: number; store?: St
       keep();
       setStatusNotice(
         [
-          `Deleted ${result.removedSessions.toLocaleString()} ${result.removedSessions === 1 ? 'session' : 'sessions'} (${formatBytes(result.removedBytes)}).`,
+          `Deleted ${say.many(result.removedSessions, 'session')} (${formatBytes(result.removedBytes)}).`,
           ...(result.notes ?? []),
         ].join(' '),
       );
       void start();
-      // The button that asked may have gone with what it deleted.
+      // The press that asked may have gone with what it deleted.
       requestAnimationFrame(() => {
-        if (document.activeElement === document.body) sectionRef.current?.focus();
+        if (document.activeElement === document.body) said.current?.focus();
       });
     } catch (error) {
       if (error instanceof ApiError && error.status === 409 && error.preview) {
@@ -354,9 +252,9 @@ export function StorageCompositionView({ now, store }: { now: number; store?: St
     setRequestError(undefined);
     setStatusNotice(undefined);
     try {
-      const result = await compactStorage();
+      const { beforeBytes, afterBytes } = await compactStorage();
       setConfirmCompact(false);
-      setCompactResult(result);
+      setStatusNotice(`Compacted from ${formatBytes(beforeBytes)} to ${formatBytes(afterBytes)}.`);
       void start();
     } catch (error) {
       setRequestError(failureMessage(error));
@@ -367,100 +265,70 @@ export function StorageCompositionView({ now, store }: { now: number; store?: St
 
   const state = composition?.state ?? 'absent';
   const isBusy = starting || running || previewLoading || operationsPending !== undefined;
-  const size = store?.totalBytes ? formatBytes(store.totalBytes) : undefined;
-  return (
-    <section aria-label="Storage breakdown" tabIndex={-1} ref={sectionRef}>
-      <h3>Storage breakdown</h3>
-      {state === 'absent' && (
-        <p className="sp-note">
-          Not scanned. A scan of the local database shows how much space the sessions take, and how
-          much a deletion has freed.
-        </p>
-      )}
-      {running && (
-        <>
-          <Loading label="Scanning local database" />
-          <p className="sp-note">
-            A large database takes a few seconds. Collection keeps running in the background.
-          </p>
-        </>
-      )}
-      {state === 'failed' && (
-        <p role="alert">
-          Storage scan did not finish.{' '}
-          {asSentence(composition?.failure ?? 'No error details were returned')}
-        </p>
-      )}
-      {state === 'ready' && composition && (
-        <>
-          <Parts composition={composition} store={store} />
-          <Projects
-            composition={composition}
-            isBusy={isBusy}
-            remove={(project) => void requestDelete({ kind: 'project', project })}
+  const measured = state === 'ready' ? composition : undefined;
+  const bytesOf = (key: PartKey) => measured?.parts.find((part) => part.key === key)?.bytes ?? 0;
+  const parts = PARTS.map((part) => ({ ...part, bytes: bytesOf(part.key) }));
+  const freed = bytesOf('reusable');
+  const total = measured?.fileBytes || parts.reduce((sum, { bytes }) => sum + bytes, freed);
+  const logNote = measured && writeLogNote(store, total);
+  /** The question whether to delete this, below the row that asked for it. */
+  const askedAbout = (project?: string): ReactNode => {
+    if (!pendingScope) return null;
+    if (project !== (pendingScope.kind === 'project' ? pendingScope.project : undefined))
+      return null;
+    if (!preview) return previewLoading && <Loading label="Counting sessions" />;
+    return (
+      <Question
+        onClose={() => {
+          // It cannot be taken back any more, so Esc must not look as if it did.
+          if (operationsPending !== 'storage-delete') keep();
+        }}
+        text={
+          <DeletionWords
+            {...(project === undefined ? {} : { project: shortHome(project) })}
+            preview={preview}
           />
-          <p className="sp-note">
-            Scanned{' '}
-            {composition.computedAt ? `at ${say.listed(composition.computedAt, now)}` : 'earlier'}
-            {composition.elapsedMs !== null && `, in ${took(composition.elapsedMs)}`}.
-          </p>
-        </>
-      )}
-      {previewLoading && <Loading label="Counting matching sessions" />}
-      {pendingScope && preview && (
-        <Question
-          onClose={() => {
-            // It cannot be taken back any more, so Esc must not look as if it did.
-            if (operationsPending !== 'storage-delete') keep();
-          }}
-          text={
-            <DeletionWords
-              {...(pendingScope.kind === 'project' ? { project: pendingScope.project } : {})}
-              preview={preview}
-            />
-          }
-        >
-          <Press off={isBusy || preview.sessions === 0} act={() => void confirmDelete()}>
-            Delete {say.many(preview.sessions, 'session')}
-          </Press>
-          <Press off={isBusy} act={keep}>
-            Keep sessions
-          </Press>
-        </Question>
-      )}
-      {confirmCompact && (
-        <Question
-          onClose={() => {
-            if (operationsPending !== 'storage-compact') setConfirmCompact(false);
-          }}
-          text="Compacting gives the space of deleted sessions back to the disk. Salidium does not answer until it is done, and then reads what your agents did meanwhile."
-        >
-          <Press off={isBusy} act={() => void runCompact()}>
-            {operationsPending === 'storage-compact' ? 'Compacting…' : 'Compact now'}
-          </Press>
-          <Press off={isBusy} act={() => setConfirmCompact(false)}>
-            Cancel
-          </Press>
-        </Question>
-      )}
-      {statusNotice && <p role="status">{statusNotice}</p>}
-      {compactResult && (
-        <p role="status">
-          Compacted from {formatBytes(compactResult.beforeBytes)} to{' '}
-          {formatBytes(compactResult.afterBytes)}.
-        </p>
-      )}
-      {requestError && <p role="alert">Storage action failed. {asSentence(requestError)}</p>}
-      <Presses>
-        <Press off={isBusy} act={() => void start()}>
-          {state === 'ready'
-            ? 'Rescan storage'
-            : state === 'failed'
-              ? 'Try again'
-              : running
-                ? 'Scanning…'
-                : 'Analyze storage'}
+        }
+      >
+        <Press off={isBusy} act={keep}>
+          Keep Sessions
         </Press>
+        <Press
+          className="sp-btn is-bad"
+          off={isBusy || preview.sessions === 0}
+          act={() => void confirmDelete()}
+        >
+          Delete {many(preview.sessions, 'Session')}
+        </Press>
+      </Question>
+    );
+  };
+  return (
+    <section aria-label="Storage Breakdown">
+      <Row name="Breakdown" note={logNote}>
+        {running || starting ? (
+          <Loading label="Scanning storage" />
+        ) : (
+          measured?.computedAt && <span>Scanned {say.listed(measured.computedAt, now)}</span>
+        )}
+        <Press off={isBusy} act={() => void start()}>
+          {state === 'ready' ? 'Scan Again' : state === 'failed' ? 'Try Again' : 'Scan Storage'}
+        </Press>
+      </Row>
+      {measured && (
+        <ul className="sp-each">
+          {parts.map(({ key, name, bytes }) => (
+            <li key={key}>
+              <Row name={name}>
+                <span>{formatBytes(bytes)}</span>
+                <Share bytes={bytes} of={total} />
+              </Row>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Row name="Freed Space">
+        {measured && <span>{formatBytes(freed)}</span>}
         <Press
           off={isBusy}
           act={() => {
@@ -468,17 +336,80 @@ export function StorageCompositionView({ now, store }: { now: number; store?: St
             setConfirmCompact(true);
           }}
         >
-          Compact
+          Free Up Space
         </Press>
-        <Press off={isBusy} act={() => void requestDelete({ kind: 'all' })}>
-          Clear history…
-        </Press>
-        <CopyPress
-          text={buildSetupAgentPrompt('storage-cleanup', size ? { storageSize: size } : {})}
+        {measured && <Share bytes={freed} of={total} />}
+      </Row>
+      {confirmCompact && (
+        <Question
+          onClose={() => {
+            if (operationsPending !== 'storage-compact') setConfirmCompact(false);
+          }}
+          text="Compacting gives the space of deleted sessions back to the disk. Salidium does not answer until it is done, and then reads what your agents did meanwhile."
         >
-          Copy a cleanup request for an agent
-        </CopyPress>
-      </Presses>
+          <Press off={isBusy} act={() => setConfirmCompact(false)}>
+            Cancel
+          </Press>
+          <Press off={isBusy} act={() => void runCompact()}>
+            {operationsPending === 'storage-compact' ? 'Compacting…' : 'Compact Now'}
+          </Press>
+        </Question>
+      )}
+      <Row name="All Sessions">
+        {typeof measured?.sessions === 'number' && (
+          <span>{measured.sessions.toLocaleString()}</span>
+        )}
+        <Press
+          className="sp-btn is-bad"
+          off={isBusy}
+          act={() => void requestDelete({ kind: 'all' })}
+        >
+          Clear History
+        </Press>
+      </Row>
+      {askedAbout()}
+      <div className="sp-set-says" ref={said} tabIndex={-1}>
+        <p role="status">{statusNotice}</p>
+        {state === 'failed' && (
+          <p role="alert">
+            Storage scan did not finish.{' '}
+            {asSentence(composition?.failure ?? 'No error details were returned')}
+          </p>
+        )}
+        {requestError && <p role="alert">Storage action failed. {asSentence(requestError)}</p>}
+      </div>
+      {measured && measured.projects.length > 0 && (
+        <Section title="Largest Projects">
+          <ol className="sp-each">
+            {measured.projects.map(({ path, bytes, sessions }) => (
+              <li key={path}>
+                <Row
+                  name={
+                    <>
+                      {path ? <Path path={shortHome(path)} /> : 'No Folder Recorded'}
+                      <span>{say.many(sessions, 'session')}</span>
+                    </>
+                  }
+                >
+                  <span>{formatBytes(bytes)}</span>
+                  {path && (
+                    <Press
+                      off={isBusy}
+                      act={() => void requestDelete({ kind: 'project', project: path })}
+                    >
+                      Delete<Unseen>{` the sessions of ${path}`}</Unseen>
+                    </Press>
+                  )}
+                </Row>
+                {path && askedAbout(path)}
+              </li>
+            ))}
+          </ol>
+          {measured.projectsOmitted > 0 && (
+            <p className="sp-note">and {many(measured.projectsOmitted, 'more project')}</p>
+          )}
+        </Section>
+      )}
     </section>
   );
 }

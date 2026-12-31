@@ -589,7 +589,7 @@ ol > li > .sp-point {
   line-height: 28px;
 }
 
-.sp-shell kbd {
+:is(.sp-shell, .sp-panel) kbd {
   display: inline-grid;
   place-items: center;
   min-width: 20px;
@@ -645,7 +645,7 @@ ol > li > .sp-point {
   .sp-code,
   .sp-notice,
   :is(.sp-pane, .sp-record, .sp-panel) .sp-others > summary,
-  .sp-shell kbd {
+  :is(.sp-shell, .sp-panel) kbd {
     border: 1px solid;
   }
 

@@ -118,3 +118,10 @@ pre,
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+
+/* A smaller text makes a phone or a tablet enlarge the page when somebody writes in a field. */
+@media (pointer: coarse) {
+  :is(input, select, textarea) {
+    font-size: 16px !important;
+  }
+}

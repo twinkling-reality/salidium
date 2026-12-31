@@ -139,7 +139,7 @@ private final class GlassPage: NSView, WKScriptMessageHandler {
       const look = () => tell({ look: root.dataset.theme || '' });
       new MutationObserver(look).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
       look();
-      const acts = 'a, button, input, select, textarea, summary, label, [role="dialog"], [role="menu"]';
+      const acts = 'a, button, input, select, textarea, summary, label, [role="menu"]';
       window.addEventListener('mousedown', (event) => {
         if (event.button !== 0 || event.clientY >= 52 || event.target.closest(acts)) return;
         event.preventDefault();

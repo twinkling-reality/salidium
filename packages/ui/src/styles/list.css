@@ -242,6 +242,10 @@
   text-align: center;
 }
 
+.sp-begin :is(h1, p) {
+  text-wrap: balance;
+}
+
 .sp-begin h1 {
   margin-top: 4px;
   font-size: var(--text-title);
@@ -249,7 +253,7 @@
   line-height: 34px;
 }
 
-.sp-begin .sp-act {
+.sp-begin > .sp-act {
   margin-top: 6px;
 }
 
@@ -275,10 +279,8 @@
     flex: 1;
   }
 
-  /* A smaller text makes a phone enlarge the page when somebody writes. */
   .sp-find input {
     height: 40px;
-    font-size: 16px;
   }
 
   .sp-find .ico {

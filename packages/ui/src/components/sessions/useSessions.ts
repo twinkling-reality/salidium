@@ -449,9 +449,3 @@ export function useGroups(now: number): Group[] {
   }
   return known?.groups ?? [];
 }
-
-/** The sessions in the order in which the list shows them. Those that were put away come last. */
-export function useSessions(): SessionSummary[] {
-  const now = (known?.from[3] as number | undefined) ?? Date.now();
-  return useGroups(now).flatMap(({ list }) => list.map(({ session }) => session));
-}

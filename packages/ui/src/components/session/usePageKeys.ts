@@ -1,17 +1,16 @@
-import { LABELS } from '@salidium/core/facts';
 import { useEffect, useRef } from 'react';
 import { modalIsOpen, singleKeyMayAct } from '../../lib/shortcuts.ts';
 import { closeFold } from './moves.ts';
 import { closeLast } from './parts.tsx';
 
-/** The keys of the page, as they stand at its end. */
-export const KEYS: ReadonlyArray<[keys: string, what: string]> = [
-  ['j k', LABELS.keyMove],
-  ['l', LABELS.keyList],
-  ['e', LABELS.keyAway],
-  ['a', LABELS.keyOpenAll],
-  ['/', LABELS.keyFind],
-  ['Esc', LABELS.keyClose],
+/** The keys that act by themselves, as Settings list them. */
+export const KEYS: ReadonlyArray<readonly [key: string, what: string]> = [
+  ['j', 'Next Session'],
+  ['k', 'Previous Session'],
+  ['l', 'Session List'],
+  ['/', 'Search'],
+  ['a', 'Expand All'],
+  ['e', 'Archive'],
 ];
 
 /** Esc closes what is open, the nearest first, and never leaves the page. */

@@ -46,10 +46,6 @@ export function quotesOf(page: SessionPage, bare = false): Quotes {
   return { page, names, find, links: !bare };
 }
 
-/** Whether a text names one of the changed files. */
-export const namesOne = (quotes: Quotes, text: string): boolean =>
-  near(text, quotes.page).search(quotes.find) >= 0;
-
 const filesAt = ({ names }: Quotes, name: string) =>
   names.get(name) ?? names.get(name.replace(/\*[\w.*]*$/, ''));
 

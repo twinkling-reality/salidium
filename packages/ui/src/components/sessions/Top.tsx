@@ -31,7 +31,7 @@ export function Top({ fold }: { fold?: () => void }) {
         className="sp-icon"
         aria-label={NAMES.settings}
         title={NAMES.settings}
-        onClick={() => toggleSettings()}
+        onClick={() => toggleSettings('appearance')}
       >
         <Icon name="settings" />
       </button>

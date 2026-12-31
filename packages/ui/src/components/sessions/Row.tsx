@@ -1,14 +1,13 @@
-import { inOneLine, type Mark, near } from '@salidium/core/facts';
-import type { Found, SessionRow, SessionSummary } from '@salidium/protocol';
+import { inOneLine, LABELS, type Mark, near } from '@salidium/core/facts';
+import type { SessionRow, SessionSummary } from '@salidium/protocol';
 import { Fragment, memo } from 'react';
 import { ageOf } from '../../lib/age.ts';
-import { kindOf } from '../../lib/checkKind.ts';
+import { kindOf, many } from '../../lib/checkKind.ts';
 import { NAMES } from '../names.ts';
-import { Soft, say, Time, useAround } from '../session/parts.tsx';
+import { Soft, say, Time, Unseen, useAround } from '../session/parts.tsx';
 import { written } from '../session/Quoted.tsx';
-import { lastOf, type Placed, projectOf } from './useSessions.ts';
-
-export type Hit = Found['hits'][number];
+import { type Hit, projectIn } from './sections.ts';
+import { lastOf, type Placed } from './useSessions.ts';
 
 function placeIn(text: string, word: string): [from: number, to: number] {
   const low = text.toLowerCase();
@@ -63,26 +62,18 @@ export function Line({ of }: { of: readonly Mark[] }) {
   ));
 }
 
-export const NEEDS_GROUPS: ReadonlySet<Placed['group']> = new Set([
-  'waiting',
-  'holds',
-  'unanswered',
-  'red',
-  'behindRun',
-]);
-
-const many = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
-
 /** Why a session needs the person, by the group it stands in. The question of an agent is quoted. */
 export function needOf(
   row: SessionRow,
   group: Placed['group'],
-): { text: string; bad?: true } | undefined {
+): { text: string; bad?: true; isAsked?: true } | undefined {
   if (group === 'waiting')
     return { text: row.waits?.for === 'permission' ? 'Asks for permission' : 'Waits for you' };
   if (group === 'holds') {
     const question = row.questions?.list[0];
-    return { text: question ? `“${inOneLine(question)}”` : 'Asks a question' };
+    return question
+      ? { text: `“${inOneLine(question)}”`, isAsked: true }
+      : { text: 'Asks a question' };
   }
   if (group === 'unanswered')
     return { text: row.end?.how === 'error' ? 'Ended with an error' : 'Stopped without an answer' };
@@ -98,15 +89,6 @@ export function needOf(
   }
   return undefined;
 }
-
-export const projectIn = ({
-  session,
-  hit,
-}: {
-  session?: SessionSummary;
-  hit?: Hit;
-}): ReturnType<typeof projectOf> =>
-  session ? projectOf(session) : { name: hit?.project ?? '', root: hit?.root ?? '' };
 
 /**
  * One session: its title and its age, or a ring while the agent works. Where it needs the person,
@@ -156,6 +138,8 @@ export const Row = memo(function Row({
         )}
         {need && (
           <span className={`sp-row-why ${need.bad ? 'is-bad' : ''}`.trim()} {...written(need.text)}>
+            {/* The ear cannot see where the title ends, nor whose words these are. */}
+            <Unseen>{need.isAsked ? 'Asks: ' : `${LABELS.recorded}: `}</Unseen>
             {need.text}
           </span>
         )}

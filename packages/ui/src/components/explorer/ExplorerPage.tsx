@@ -6,7 +6,7 @@ import { useAppStore } from '../../store/appStore.ts';
 import { BrandMark } from '../Brand.tsx';
 import { Icon } from '../Icon.tsx';
 import { NAMES } from '../names.ts';
-import { Behind } from '../session/Bar.tsx';
+import { Behind } from '../session/Behind.tsx';
 import { NoticeLine } from '../session/NoticeLine.tsx';
 import { closeLast, Unseen } from '../session/parts.tsx';
 import { AddProject } from './AddProject.tsx';

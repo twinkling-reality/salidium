@@ -1,5 +1,14 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useRef } from 'react';
+import {
+  createContext,
+  type KeyboardEvent,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useRef,
+} from 'react';
 import { useReturnFocus, useTakeFocus } from '../lib/useReturnFocus.ts';
+import { Icon } from './Icon.tsx';
+import { NAMES } from './names.ts';
 import { CopyPress, Recorded, Soft, say, Unseen, useEscape } from './session/parts.tsx';
 
 /** A part of a panel, below its title. */
@@ -12,28 +21,40 @@ export function Section({ title, children }: { title: string; children: ReactNod
   );
 }
 
-/** Names with what belongs to them. */
-export const Pairs = ({ children }: { children: ReactNode }) => (
-  <dl className="sp-pairs">{children}</dl>
-);
-
-export function Pair({
+/** One thing in Settings: its name, and at the right end what it is and what can be done about it. */
+export function Row({
   name,
   note,
   children,
 }: {
-  name: string;
+  name: ReactNode;
+  /** Only what has to be known before it is used, such as why it cannot be. */
   note?: ReactNode;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   return (
-    <div>
-      <dt>{name}</dt>
-      <dd>
-        {children}
-        {note && <p className="sp-note">{note}</p>}
-      </dd>
+    <div className="sp-set">
+      <span className="sp-set-name">{name}</span>
+      <div className="sp-set-acts">{children}</div>
+      {note && <p className="sp-note">{note}</p>}
     </div>
+  );
+}
+
+/** What stands behind a row of Settings, and the list of the rows itself. */
+export type Place = 'list' | 'keys' | 'usage' | 'recording' | 'agents' | 'storage' | 'alerts';
+const GoContext = createContext<(to: Place) => void>(() => {});
+export const GoIn = GoContext.Provider;
+
+/** The value of a row that has more behind it. The press says what that comes to, and opens it. */
+export function Into({ name, to, children }: { name: string; to: Place; children: ReactNode }) {
+  const go = useContext(GoContext);
+  return (
+    <button type="button" className="sp-btn sp-into" data-into={to} onClick={() => go(to)}>
+      <Unseen>{`${name}: `}</Unseen>
+      {children}
+      <Icon name="down" />
+    </button>
   );
 }
 
@@ -119,7 +140,7 @@ export function Question({
     <div
       ref={box}
       role="alertdialog"
-      aria-label="Confirm"
+      aria-label={NAMES.confirm}
       aria-describedby="sp-confirm-text"
       tabIndex={-1}
       className="sp-confirm"
@@ -145,6 +166,7 @@ export function Choice<T extends string>({
   options,
   disabled,
   arrows,
+  first,
   testId,
   choose,
 }: {
@@ -159,6 +181,8 @@ export function Choice<T extends string>({
    * to scroll must not store anything by it, and Up and Down scroll everywhere.
    */
   arrows?: boolean;
+  /** It has the keyboard when the panel opens. */
+  first?: boolean;
   testId?: string;
   choose(value: NoInfer<T>): void;
 }) {
@@ -187,6 +211,7 @@ export function Choice<T extends string>({
           key={one.value}
           type="button"
           aria-pressed={one.value === value}
+          data-first={(first && one.value === value) || undefined}
           data-testid={testId && `${testId}-${one.value}`}
           onClick={() => choose(one.value)}
         >
@@ -197,7 +222,35 @@ export function Choice<T extends string>({
   );
 }
 
-/** On or off, with the mark that More has. */
+const OFF_ON = [
+  { value: 'off', label: NAMES.off },
+  { value: 'on', label: NAMES.on },
+] as const;
+
+/** Off or on. */
+export const OnOff = ({
+  name,
+  on,
+  disabled,
+  set,
+}: {
+  name: string;
+  on: boolean;
+  disabled?: boolean;
+  set(on: boolean): void;
+}) => (
+  <Choice
+    name={name}
+    value={on ? 'on' : 'off'}
+    options={OFF_ON}
+    disabled={disabled}
+    choose={(value) => {
+      if ((value === 'on') !== on) set(value === 'on');
+    }}
+  />
+);
+
+/** On or off in one press, as the old look of the Explorer was switched. */
 export function Switch({
   label,
   note,
@@ -234,7 +287,42 @@ export function Switch({
   );
 }
 
-/** One of several from a list that opens. */
+/** One of several, from the list that the system opens. */
+export function Select({
+  name,
+  value,
+  disabled,
+  first,
+  children,
+  choose,
+}: {
+  /** Absent where a label stands around it. */
+  name?: string;
+  value: string | number;
+  disabled?: boolean;
+  /** It has the keyboard when the panel opens. */
+  first?: boolean;
+  children: ReactNode;
+  /** `at`: which of all the options it is. */
+  choose(value: string, at: number): void;
+}) {
+  return (
+    <span className="sp-select">
+      <select
+        aria-label={name}
+        value={value}
+        disabled={disabled}
+        data-first={first}
+        onChange={({ target }) => choose(target.value, target.selectedIndex)}
+      >
+        {children}
+      </select>
+      <Icon name="down" />
+    </span>
+  );
+}
+
+/** A row with one of several values. */
 export function Pick<T extends string | number>({
   label,
   note,
@@ -242,6 +330,7 @@ export function Pick<T extends string | number>({
   options,
   other,
   disabled,
+  acts,
   choose,
 }: {
   label: string;
@@ -251,21 +340,21 @@ export function Pick<T extends string | number>({
   /** The words of a value that is none of these. */
   other?(value: T): string;
   disabled?: boolean;
+  /** What else can be done about it. */
+  acts?: ReactNode;
   choose(value: NoInfer<T>): void;
 }) {
   const isOther = other !== undefined && !options.some(([one]) => one === value);
   const all = isOther ? [[value, other(value)] as const, ...options] : options;
   return (
-    <label className="sp-pick">
-      <span>
-        {label}
-        {note && <small> {note}</small>}
-      </span>
-      <select
+    <Row name={label} note={note}>
+      {acts}
+      <Select
+        name={label}
         value={value}
         disabled={disabled}
-        onChange={(event) => {
-          const chosen = all[event.target.selectedIndex];
+        choose={(_, at) => {
+          const chosen = all[at];
           if (chosen) choose(chosen[0]);
         }}
       >
@@ -274,8 +363,8 @@ export function Pick<T extends string | number>({
             {words}
           </option>
         ))}
-      </select>
-    </label>
+      </Select>
+    </Row>
   );
 }
 
@@ -287,7 +376,7 @@ export function Command({ text }: { text: string }) {
         <Soft text={text} />
       </code>
       <CopyPress className="sp-press" text={text}>
-        Copy<Unseen>{' the command'}</Unseen>
+        {NAMES.copyCommand}
       </CopyPress>
     </Recorded>
   );

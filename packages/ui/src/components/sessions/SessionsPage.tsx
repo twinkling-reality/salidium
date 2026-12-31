@@ -8,13 +8,13 @@ import '../../styles/list.css';
 import { BrandMark } from '../Brand.tsx';
 import { FirstRun } from '../FirstRun.tsx';
 import { Loading } from '../Loading.tsx';
-import { Behind } from '../session/Bar.tsx';
+import { Behind } from '../session/Behind.tsx';
 import { NoticeLine } from '../session/NoticeLine.tsx';
 import { closeLast, say } from '../session/parts.tsx';
 import { Find, useFound, useSearch } from './Find.tsx';
 import { usePutAway } from './PutAway.tsx';
-import { NEEDS_GROUPS } from './Row.tsx';
 import { Rows } from './Rows.tsx';
+import { NEEDS_GROUPS } from './sections.ts';
 import { Top } from './Top.tsx';
 import { type Group, rowIn, scrolled, useGroups, useList } from './useSessions.ts';
 

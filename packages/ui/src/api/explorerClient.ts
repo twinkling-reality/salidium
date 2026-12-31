@@ -1102,9 +1102,3 @@ export class ExplorerClient {
     };
   }
 }
-
-export function formatLocShort(loc: Loc): string {
-  return loc.startLine === loc.endLine
-    ? `${loc.path}:${loc.startLine}`
-    : `${loc.path}:${loc.startLine}-${loc.endLine}`;
-}

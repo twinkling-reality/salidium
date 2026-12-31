@@ -140,6 +140,7 @@
   min-height: 0;
   overflow: hidden auto;
   scroll-padding-top: 24px;
+  scrollbar-gutter: stable both-edges;
   outline: 0;
 }
 
@@ -247,6 +248,29 @@
   to {
     transform: rotate(1turn);
   }
+}
+
+/* What is still coming, with words beside the ring */
+.loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-2);
+}
+
+.loading.is-block {
+  display: flex;
+  margin: 16px 0;
+}
+
+/* A paired device can read and change nothing. */
+.companion-realm-badge {
+  padding: 2px 8px;
+  border: 1px dashed var(--seam-2);
+  border-radius: var(--r-small);
+  color: var(--ink-2);
+  font-size: var(--text-s);
+  white-space: nowrap;
 }
 
 @media (max-width: 899px) {

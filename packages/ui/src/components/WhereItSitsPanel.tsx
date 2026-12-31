@@ -1,8 +1,8 @@
-import { LABELS } from '@salidium/core/facts';
 import type { ExecutionLinks } from '@salidium/project-map';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../store/appStore.ts';
 import { Loading } from './Loading.tsx';
+import { NAMES } from './names.ts';
 import { Panel, PanelPresence } from './Panel.tsx';
 import { type Allowing, refetchDelay, WhereItSits } from './WhereItSits.tsx';
 
@@ -78,22 +78,13 @@ export function WhereItSitsPanel({
   }, [open, api, sessionId, attempt, refetches]);
 
   const panel = open ? (
-    <Panel
-      title={LABELS.map}
-      testId="project-map"
-      views={
-        <p className="sp-note">
-          Where the changed files belong, what they import and what imports them.
-        </p>
-      }
-      onClose={closePanel}
-    >
-      {state.kind === 'loading' && <Loading label="Loading the project map" size="md" block />}
+    <Panel title={NAMES.projectMap} wide testId="project-map" onClose={closePanel}>
+      {state.kind === 'loading' && <Loading label="Loading the project map" block />}
       {state.kind === 'error' && (
         <section role="alert">
           <p>The project map was not loaded.</p>
           <button type="button" className="sp-btn" onClick={again}>
-            Try again
+            {NAMES.tryAgain}
           </button>
         </section>
       )}

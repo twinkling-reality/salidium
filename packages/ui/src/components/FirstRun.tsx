@@ -4,7 +4,7 @@ import { useAppStore } from '../store/appStore.ts';
 import { BrandMark } from './Brand.tsx';
 import { DOCS } from './Controls.tsx';
 import { NAMES } from './names.ts';
-import { Behind } from './session/Bar.tsx';
+import { Behind } from './session/Behind.tsx';
 import { NoticeLine } from './session/NoticeLine.tsx';
 import { CopyPress, say } from './session/parts.tsx';
 import { Top } from './sessions/Top.tsx';

@@ -17,7 +17,7 @@ import { WhereItSitsPanel } from '../WhereItSitsPanel.tsx';
 import { Aloud } from './Aloud.tsx';
 import { Parts, read, Titles, Told } from './Answer.tsx';
 import { Ask } from './Ask.tsx';
-import { Behind } from './Bar.tsx';
+import { Behind } from './Behind.tsx';
 import { Details } from './Details.tsx';
 import { Drawing } from './Drawing.tsx';
 import { EarlierFold, type Requests, useRequests } from './Earlier.tsx';
@@ -36,6 +36,7 @@ import {
   say,
   Unseen,
   useAround,
+  useEscape,
   Who,
 } from './parts.tsx';
 import { Quoted, Quoting, quotesOf, written } from './Quoted.tsx';
@@ -163,6 +164,10 @@ function End({ page, turn }: { page: Page; turn: PageTurn }) {
   );
 }
 
+/** Whether another agent looks at it, or did. */
+const wasAsked = (page: Page) =>
+  Boolean(page.turns.at(-1)?.heard || page.ask.state || say.stillLooking(page));
+
 /** What is read: the drawing, then what was asked and what the agent answered. */
 function Words({
   page,
@@ -177,7 +182,6 @@ function Words({
 }) {
   const [turn, load] = useLastTurn(page);
   if (!turn) return null;
-  const isAsked = Boolean(turn.heard || page.ask.state || say.stillLooking(page));
   return (
     <>
       <Drawing page={page} />
@@ -185,7 +189,7 @@ function Words({
       <Request page={page} turn={turn} load={load} key={turn.id} />
       <Answer turn={turn} load={load} />
       <End page={page} turn={turn} />
-      <div id={placeOf.ask} hidden={!isAsked && !isAsking}>
+      <div id={placeOf.ask} hidden={!wasAsked(page) && !isAsking}>
         <Ask page={page} again={again} />
       </div>
       <ExplainedWords page={page} />
@@ -215,7 +219,7 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
   const mapOpen = useAppStore((s) => s.panel === 'where');
   const closePanel = useAppStore((s) => s.closePanel);
   const isNarrow = useNarrow();
-  const neighboursOf = useNeighbours(id);
+  const neighboursOf = useNeighbours(id, now);
   const { next } = neighboursOf(id);
   const head = headOf(page, summary);
   const title = head?.name ?? 'Session';
@@ -243,8 +247,8 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
     };
   }, [tabTitle]);
 
-  const goToSession = (one: SessionSummary | undefined) => {
-    window.location.hash = to(one?.id);
+  const goToSession = (one: string | undefined) => {
+    window.location.hash = to(one);
   };
   const failed = (what: NotDone) => (err: unknown) => tell({ text: notDone(what, err) });
   const putAway = async () => {
@@ -267,6 +271,10 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
     const place = document.getElementById(placeOf.ask);
     place?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
   };
+  useEscape(isAsking && page !== undefined && !wasAsked(page), () => {
+    setIsAsking(false);
+    shell.current?.querySelector<HTMLElement>('.sp-details > button')?.focus();
+  });
   const openAll = useOpenAll(shell, page?.turns.at(-1)?.id);
   usePageKeys({
     openAll,
