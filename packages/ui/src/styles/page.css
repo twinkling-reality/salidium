@@ -530,6 +530,7 @@ ol > li > .sp-point {
 /* What the agent waits for, or how it ended */
 .sp-end {
   margin-top: 20px;
+  scroll-margin: 28px;
 }
 
 .sp-end > * + * {
@@ -635,6 +636,11 @@ ol > li > .sp-point {
 
   .sp-more {
     line-height: 36px;
+  }
+
+  /* It is higher here, and still takes no room from the words under it. */
+  .sp-fresh {
+    margin-bottom: -48px;
   }
 }
 

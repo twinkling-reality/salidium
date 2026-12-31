@@ -7,7 +7,7 @@ import { many } from '../../lib/checkKind.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { Icon } from '../Icon.tsx';
 import { NAMES } from '../names.ts';
-import { noteOpened, useRecordFold } from '../session/moves.ts';
+import { noteOpened, useRecordFold, useRecordWanted } from '../session/moves.ts';
 import { addressOf, Unseen } from '../session/parts.tsx';
 import { CodeBox, CodeLine, Few, FileLine, Group, Row, Size, withRoom } from './parts.tsx';
 import { useFolderIds } from './place.ts';
@@ -507,11 +507,10 @@ export function ProjectRecord({
   const { code, walk, isWalkComing, part, shown } = project;
   const title = titleOver(project);
   const leave = wayBack(project);
-  const wanted = useRecordFold((s) => s.open);
+  const wanted = useRecordWanted();
   const isAlone = code.asked !== undefined && !code.asked.at;
   const open = !narrow || (wanted ?? false);
   const which = isAlone ? code.asked?.title : (walk?.title ?? part?.id ?? shown?.title);
-  useEffect(() => () => useRecordFold.setState({ open: undefined }), []);
   // What was chosen is to be seen. On a narrow window it comes out for that.
   useEffect(() => {
     if (which !== undefined) useRecordFold.setState({ open: true });

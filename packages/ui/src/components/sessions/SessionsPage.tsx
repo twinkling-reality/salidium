@@ -174,7 +174,9 @@ function List({
 }
 
 /** What stands beside the list while no session is open. */
-function Start({ groups }: { groups: readonly Group[] }) {
+function Start({ groups }: { groups?: readonly Group[] }) {
+  // Before they are known the sheet is there already, so that nothing jumps when they come.
+  if (!groups) return <div className="sp-pane sp-start" />;
   const n = groups
     .filter(({ name }) => NEEDS_GROUPS.has(name))
     .reduce((sum, { list }) => sum + list.length, 0);
@@ -220,7 +222,7 @@ export function SessionsPage({ now }: { now: number }) {
         </main>
       </div>
       <NoticeLine />
-      {isLoaded && <Start groups={groups} />}
+      <Start groups={isLoaded ? groups : undefined} />
     </div>
   );
 }

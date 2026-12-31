@@ -138,7 +138,7 @@ function End({ page, turn }: { page: Page; turn: PageTurn }) {
   const { end } = turn;
   if (!waits && !end) return null;
   return (
-    <div className="sp-end">
+    <div className="sp-end" id={waits && placeOf.asked}>
       {waits?.words && (
         <p {...written(waits.words)}>
           <mark data-of="asked">

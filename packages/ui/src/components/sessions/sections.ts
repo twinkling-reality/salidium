@@ -53,10 +53,32 @@ export const projectIn = ({
 
 /** What rests for longer than this is quiet, unless it needs the person. */
 const QUIET_AFTER = 48 * 60 * 60_000;
+/** The newest of the others are never quiet, or nothing would stand here after a few days off. */
+const NEWEST = 8;
+
+/**
+ * The projects with one at work come first, in the order in which they stood. The others follow by
+ * their newest session. That can also be one that stands elsewhere, so that no project moves when
+ * its newest session is archived.
+ */
+function inOrder(projects: ReadonlyMap<string, Shown[]>, all: readonly Shown[]) {
+  const last = new Map<string, string>();
+  for (const one of all) {
+    const { root } = projectIn(one);
+    if (timeOf(one) > (last.get(root) ?? '')) last.set(root, timeOf(one));
+  }
+  const works = (list: readonly Shown[]) => list.some(({ group }) => group === 'atWork');
+  return [...projects].sort(
+    ([a, one], [b, other]) =>
+      Number(works(other)) - Number(works(one)) ||
+      (works(one) ? 0 : (last.get(b) ?? '').localeCompare(last.get(a) ?? '')),
+  );
+}
 
 /**
  * What needs the person comes first, from all projects. Then each project with its sessions of the
- * last two days, those at work before the others. What is older, empty or archived is folded.
+ * last two days and the newest before them, those at work before the others. What is older, empty or
+ * archived is folded.
  *
  * The rows keep the order in which `useGroups` has them, because a session at work gets new entries
  * all the time, and two of them would change places again and again.
@@ -75,25 +97,28 @@ export function sectionsOf(groups: readonly Group[], now: number, found?: Found)
     all.push(...[...hits.values()].map((hit): Shown => ({ id: hit.id, hit })));
   }
   const needs: Shown[] = [];
-  const [quiet, blank, away] = [[], [], []] as [Shown[], Shown[], Shown[]];
-  const projects = new Map<string, Shown[]>();
+  const [others, blank, away] = [[], [], []] as [Shown[], Shown[], Shown[]];
   for (const one of all) {
     const group = one.displayGroup ?? 'day';
-    const rests = now - Date.parse(timeOf(one)) > QUIET_AFTER;
     if (group === 'away') away.push(one);
     else if (group === 'blank') blank.push(one);
     else if (NEEDS_GROUPS.has(group)) needs.push(one);
-    // What was found stands under its project, however old it is.
-    else if (rests && group !== 'atWork' && !found) quiet.push(one);
-    else {
-      const { root } = projectIn(one);
-      projects.set(root, [...(projects.get(root) ?? []), one]);
-    }
+    else others.push(one);
+  }
+  const rests = (one: Shown) =>
+    one.displayGroup !== 'atWork' && now - Date.parse(timeOf(one)) > QUIET_AFTER;
+  // What was found stands under its project, however old it is.
+  const quiet = new Set(found ? [] : [...others].sort(byNewest).slice(NEWEST).filter(rests));
+  const projects = new Map<string, Shown[]>();
+  for (const one of others) {
+    if (quiet.has(one)) continue;
+    const { root } = projectIn(one);
+    projects.set(root, [...(projects.get(root) ?? []), one]);
   }
   const names = namesOf(new Set(projects.keys()));
   return [
     { key: 'needs', title: NAMES.needsYou, list: needs.sort(byNewest) },
-    ...[...projects].map(([root, list]): Section => {
+    ...inOrder(projects, all).map(([root, list]): Section => {
       const isCode = list.some(({ session }) => session?.repoRoot || session?.worktree);
       const { name } = projectIn(list[0] as Shown);
       return {
@@ -103,7 +128,7 @@ export function sectionsOf(groups: readonly Group[], now: number, found?: Found)
         list,
       };
     }),
-    { key: 'quiet', title: NAMES.quiet, folded: true, list: quiet.sort(byNewest) },
+    { key: 'quiet', title: NAMES.quiet, folded: true, list: [...quiet] },
     { key: 'blank', title: NAMES.empty, folded: true, list: blank },
     { key: 'away', title: NAMES.archived, folded: true, list: away },
   ].filter(({ list }) => list.length > 0) as Section[];

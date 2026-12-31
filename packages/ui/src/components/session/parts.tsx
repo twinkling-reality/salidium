@@ -17,7 +17,15 @@ import { copyText } from '../../lib/copy.ts';
 import { useScrolls } from '../../lib/useScrolls.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { NAMES } from '../names.ts';
-import { isFold, showLine, steady, turn, useRecordFold, wentInto } from './moves.ts';
+import {
+  bringIntoSight,
+  isFold,
+  showLine,
+  steady,
+  turn,
+  useRecordFold,
+  wentInto,
+} from './moves.ts';
 
 /** All sentences of Salidium, with the times of this computer. No component writes one. */
 export const say = wordsIn(undefined, Date.now());
@@ -108,6 +116,7 @@ export const placeOf = {
   changed: 'changed',
   way: 'way',
   ask: 'ask',
+  asked: 'asked',
   notice: 'notice',
 };
 
@@ -127,6 +136,7 @@ export function goTo(place: string, from?: { pressed: Element; stay: boolean }):
       for (let at = target.parentElement; at; at = at.parentElement) if (isFold(at)) at.open = true;
     }, from?.pressed);
   if (fold) showLine(fold);
+  else if (place === placeOf.asked) bringIntoSight(target);
   else target.scrollIntoView({ block: 'start' });
   if (from?.stay) return true;
   const stop = fold ? fold.querySelector('summary') : target;

@@ -258,6 +258,10 @@
   color: var(--ink-2);
 }
 
+.sp-list > .loading {
+  padding: 8px 10px;
+}
+
 .loading.is-block {
   display: flex;
   margin: 16px 0;

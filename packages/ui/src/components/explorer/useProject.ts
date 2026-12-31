@@ -86,7 +86,10 @@ export function useProject(token: string) {
   const [partId, setPartId] = useState<string | null>(null);
   const [opened, setOpened] = useState<GraphExpandDto | null>(null);
   const [tour, setTour] = useState<TourResponseDto | null>(null);
-  const [trace, setTrace] = useState<(GraphTraceDto & { of: string }) | null>(null);
+  /** `from`: the part from which the way was followed. It comes back when that is closed. */
+  const [trace, setTrace] = useState<(GraphTraceDto & { of: string; from: string | null }) | null>(
+    null,
+  );
   const [step, setStep] = useState(0);
   const [shown, setShown] = useState<ShownSession | null>(null);
 
@@ -363,13 +366,13 @@ export function useProject(token: string) {
         leave();
         setView(null);
         if (prefs.learnMode !== 'diagram') prefer({ learnMode: 'diagram' });
-        setTrace({ ...answer.trace, of: name });
+        setTrace({ ...answer.trace, of: name, from: partId });
         setSaid(`Traced ${name}`);
       } catch (cause) {
         fail('The way of the calls could not be found.', cause);
       }
     },
-    [client, repoId, others, leave, fail, prefer, prefs.learnMode],
+    [client, repoId, partId, others, leave, fail, prefer, prefs.learnMode],
   );
 
   const walk = useMemo(() => {
@@ -391,9 +394,13 @@ export function useProject(token: string) {
     };
   }, [trace, tour, prefs.learnMode, part]);
   const endWalk = useCallback(() => {
+    if (trace?.from) {
+      void choose(trace.from);
+      return;
+    }
     leave();
     if (prefs.learnMode === 'guided') prefer({ learnMode: 'diagram' });
-  }, [leave, prefer, prefs.learnMode]);
+  }, [trace, choose, leave, prefer, prefs.learnMode]);
 
   useEffect(() => {
     if (!repoId) return;

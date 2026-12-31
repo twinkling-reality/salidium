@@ -22,7 +22,7 @@ import { Icon } from '../Icon.tsx';
 import { NAMES } from '../names.ts';
 import type { Requests } from './Earlier.tsx';
 import { Line } from './Line.tsx';
-import { isFold, noteOpened, turn, useRecordFold } from './moves.ts';
+import { isFold, noteOpened, turn, useRecordFold, useRecordWanted } from './moves.ts';
 import {
   Absent,
   CopyPress,
@@ -243,8 +243,17 @@ function Asks({ page }: { page: SessionPage }) {
   const { waits, state } = page;
   if (!waits || waits.for === 'person') return null;
   const isOver = state === 'ended';
-  if (!waits.command)
-    return <Line at={waits.since} className="is-late" name={isOver ? 'Asked you' : 'Asks you'} />;
+  if (!waits.command) {
+    const name = isOver ? 'Asked you' : 'Asks you';
+    return (
+      <Line
+        at={waits.since}
+        className="is-late"
+        name={waits.words ? <Go to={placeOf.asked}>{name}</Go> : name}
+        of="asked"
+      />
+    );
+  }
   return (
     <div className="sp-ln-with">
       <Line at={waits.since} className="is-late" name={isOver ? 'Asked to run' : 'Asks to run'} />
@@ -719,9 +728,9 @@ export function Record({
   const finding = findingOf(page, (at) => say.moment(at, shown), say.paused(page, shown));
   const absent = absentOf(page, files);
   const works = state === 'works' && !page.paused;
-  const wanted = useRecordFold((s) => s.open);
-  const open = !narrow || (wanted ?? page.waits !== undefined);
-  useEffect(() => () => useRecordFold.setState({ open: undefined }), []);
+  const wanted = useRecordWanted();
+  // A command that waits for a yes is seen without a press.
+  const open = !narrow || (wanted ?? page.waits?.command !== undefined);
   // A new page can bring a line that is open, or take one away.
   useEffect(noteOpened);
 

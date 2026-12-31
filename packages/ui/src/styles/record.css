@@ -628,6 +628,18 @@ summary.sp-ln:hover,
     height: 36px;
     line-height: 36px;
   }
+
+  /* High enough for a finger, while the lines around it stay where they are. */
+  .sp-track .sp-go {
+    display: inline-block;
+    margin: -9px 0;
+    padding: 9px 0;
+    text-align: start;
+  }
+
+  .sp-track .sp-names .sp-go {
+    margin: 0;
+  }
 }
 
 /* On a phone the finding takes two short lines before anything of it is cut. */

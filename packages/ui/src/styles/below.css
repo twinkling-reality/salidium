@@ -191,6 +191,13 @@
   overflow-wrap: anywhere;
 }
 
+/* A path or a flag stays in one piece, unless it is longer than the line. */
+.sp-what .sp-whole {
+  display: inline-block;
+  max-width: 100%;
+  white-space: normal;
+}
+
 .sp-is {
   max-width: 220px;
   padding-left: 12px;
@@ -206,6 +213,11 @@
 .sp-quiet:not([open]) > summary > .sp-what {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sp-quiet:not([open]) > summary .sp-whole {
+  display: inline;
   white-space: nowrap;
 }
 

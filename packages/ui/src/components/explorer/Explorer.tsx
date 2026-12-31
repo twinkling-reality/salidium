@@ -1,5 +1,6 @@
 import { LABELS } from '@salidium/core/facts';
 import { lazy, type ReactNode, Suspense } from 'react';
+import { NAMES } from '../names.ts';
 import { Unseen } from '../session/parts.tsx';
 import { SessionsBeside } from '../sessions/SessionsPage.tsx';
 
@@ -26,7 +27,7 @@ const NotLoaded = () => (
       <h1 className="sp-request">The Explorer was not loaded</h1>
       <p>Salidium may have been updated since this page was opened.</p>
       <button type="button" className="sp-act" onClick={() => window.location.reload()}>
-        {LABELS.reload}
+        {NAMES.reload}
       </button>
       <a className="sp-out" href="#/">
         {LABELS.sessions}

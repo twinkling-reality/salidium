@@ -1,8 +1,8 @@
-import { LABELS } from '@salidium/core/facts';
 import { useAppStore } from '../../store/appStore.ts';
 import { Icon } from '../Icon.tsx';
 import { NAMES } from '../names.ts';
 import { useAround } from '../session/parts.tsx';
+import { ReadOnly } from '../Unfold.tsx';
 
 /**
  * What stands over the rows on every page: the name of the program where the Mac window has its
@@ -17,15 +17,7 @@ export function Top({ fold }: { fold?: () => void }) {
       <a className="sp-logo" href={to()}>
         Salidium
       </a>
-      {paired && (
-        <span
-          className="companion-realm-badge"
-          data-testid="companion-realm-badge"
-          title={LABELS.readOnly}
-        >
-          {NAMES.readOnly}
-        </span>
-      )}
+      {paired && <ReadOnly />}
       <button
         type="button"
         className="sp-icon"

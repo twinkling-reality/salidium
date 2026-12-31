@@ -1,13 +1,14 @@
 import { type RefObject, useCallback, useEffect, useRef } from 'react';
-import { isFold, steady } from './moves.ts';
+import { flushSync } from 'react-dom';
+import { foldRecord, isFold, isRecordOut, recordLine, steady, useRecordFold } from './moves.ts';
 
 /** The words and the record. The list beside them has folds of its own. */
 const PARTS = ':is(.sp-main, .sp-record)';
 
 /**
  * Opens everything on the page, also what a part brings only once it is open, or closes all of it
- * when nothing is closed. What comes later opens too, until something is closed or another request
- * stands there.
+ * when nothing is closed. The record of a narrow window is a part like the others. What comes later
+ * opens too, until something is closed or another request stands there.
  */
 export function useOpenAll(shell: RefObject<HTMLElement | null>, turn: string | undefined) {
   const watch = useRef<MutationObserver>(undefined);
@@ -30,7 +31,9 @@ export function useOpenAll(shell: RefObject<HTMLElement | null>, turn: string | 
     if (!page) return;
     end();
     const folds = Array.from(page.querySelectorAll<HTMLDetailsElement>(`${PARTS} details`));
-    const open = folds.some((one) => !one.open);
+    const isIn = recordLine() !== undefined && !isRecordOut();
+    const open = isIn || folds.some((one) => !one.open);
+    if (isIn) flushSync(() => useRecordFold.setState({ open }));
     steady(() => {
       for (const one of folds) one.open = open;
     });
@@ -49,5 +52,6 @@ export function useOpenAll(shell: RefObject<HTMLElement | null>, turn: string | 
     // The keyboard goes to the line behind which it would be hidden now.
     const outer = folds.find((one) => one.contains(document.activeElement));
     outer?.querySelector('summary')?.focus({ preventScroll: true });
+    if (isRecordOut()) foldRecord();
   }, [shell, end]);
 }

@@ -5,8 +5,8 @@ import { useGroups } from '../sessions/useSessions.ts';
 
 /**
  * The sessions before and after one, in the order in which they stand in the list, or among what
- * the search found. What was put away is left out. When the session of this page, `current`, is
- * deleted, the page remembers where it stood.
+ * the search found. What is archived or empty is left out. When the session of this page, `current`,
+ * is deleted, the page remembers where it stood.
  */
 export function useNeighbours(current: string, now: number) {
   const groups = useGroups(now);
@@ -15,7 +15,9 @@ export function useNeighbours(current: string, now: number) {
     () => sectionsOf(groups, now, found).flatMap(({ list }) => list),
     [groups, now, found],
   );
-  const stays = new Set(all.flatMap(({ id, group }) => (group === 'away' ? [] : id)));
+  const stays = new Set(
+    all.flatMap(({ id, group }) => (group === 'away' || group === 'blank' ? [] : id)),
+  );
   const order = useRef<string[]>([]);
   if (all.some(({ id }) => id === current)) order.current = all.map(({ id }) => id);
   return (id: string): { next?: string; previous?: string } => {

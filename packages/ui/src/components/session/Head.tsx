@@ -6,6 +6,7 @@ import { BrandMark } from '../Brand.tsx';
 import { openExplorer } from '../explorer/place.ts';
 import { Icon } from '../Icon.tsx';
 import { NAMES } from '../names.ts';
+import { ReadOnlyHere } from '../Unfold.tsx';
 import { placeOf, Soft, say, Time } from './parts.tsx';
 
 const dayOf = (at: string) => new Date(at).toDateString();
@@ -71,6 +72,7 @@ export function Head({
           )}
           <span>{programName(page.program)}</span>
           {from && <Span from={from} to={page.to ?? page.last ?? from} works={works} now={now} />}
+          <ReadOnlyHere />
         </p>
       )}
     </header>

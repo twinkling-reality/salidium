@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SETTINGS_KEY } from '../lib/shortcuts.ts';
+import { useMedia } from '../lib/useMedia.ts';
 import { type SettingsTab, type Theme, useAppStore } from '../store/appStore.ts';
 import { DOCS } from './Controls.tsx';
 import {
@@ -101,6 +102,8 @@ function List({ tab, paired, now }: { tab: SettingsTab; paired: boolean; now: nu
   const theme = useAppStore((s) => s.theme);
   const setTheme = useAppStore((s) => s.setTheme);
   const hasKeys = useAppStore((s) => s.singleKeyShortcuts);
+  // A phone that is held in the hand has no keys to speak of.
+  const isHeld = useMedia('(max-width: 899px) and (hover: none)');
   const provider = useOpenPage((s) => s.page?.program);
   const workModel = useOpenPage((s) => s.page?.model);
   // Whoever came for the explanations begins there.
@@ -118,11 +121,13 @@ function List({ tab, paired, now }: { tab: SettingsTab; paired: boolean; now: nu
           choose={setTheme}
         />
       </Row>
-      <Row name={TITLES.keys}>
-        <Into name={TITLES.keys} to="keys">
-          {hasKeys ? NAMES.on : NAMES.off}
-        </Into>
-      </Row>
+      {!isHeld && (
+        <Row name={TITLES.keys}>
+          <Into name={TITLES.keys} to="keys">
+            {hasKeys ? NAMES.on : NAMES.off}
+          </Into>
+        </Row>
+      )}
       {!paired && (
         <>
           <ExplanationSettings first={isForModels} provider={provider} workModel={workModel} />

@@ -1,3 +1,5 @@
+import { useLayoutEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { create } from 'zustand';
 
 /** The lines of the record that open to code or to printed text. One of them is open at a time. */
@@ -7,8 +9,26 @@ const WORDS = 'h1, h2, h3, h4, p, li, pre, tr, .sp-name';
 
 /** The files whose lines are open in the record. Their names in the words say so. */
 export const useOpened = create<{ places: ReadonlySet<string> }>(() => ({ places: new Set() }));
-/** On a narrow window the record is one line. A press that leads into it brings the rest out. */
-export const useRecordFold = create<{ open?: boolean }>(() => ({}));
+/**
+ * On a narrow window the record is one line. A press that leads into it brings the rest out. `of`:
+ * the page for which that was said.
+ */
+export const useRecordFold = create<{ open?: boolean; of?: object }>(() => ({}));
+
+/**
+ * Whether the reader wants the record out or in, as long as this page stands. A page that rests
+ * behind the gate keeps it, and another one begins anew.
+ */
+export function useRecordWanted(): boolean | undefined {
+  const [page] = useState(() => ({}));
+  const { open, of } = useRecordFold();
+  useLayoutEffect(() => {
+    if (useRecordFold.getState().of !== page) useRecordFold.setState({ of: page, open: undefined });
+  }, [page]);
+  return of === page ? open : undefined;
+}
+/** The line that is left of the record on a narrow window. */
+const RECORD_LINE = '.sp-finding-press';
 
 /** The two that scroll beside each other, by the titles that stand in them. */
 const sheetOf = () => document.getElementById('session')?.closest<HTMLElement>('.sp-session');
@@ -16,6 +36,10 @@ const recordOf = () => document.getElementById('recorded')?.closest<HTMLElement>
 
 export const isFold = (one?: Element | null): one is HTMLDetailsElement =>
   one?.tagName === 'DETAILS';
+
+/** The press that brings out the record, on a narrow window. On a wide one there is none. */
+export const recordLine = () => recordOf()?.querySelector<HTMLElement>(RECORD_LINE) ?? undefined;
+export const isRecordOut = () => recordLine()?.getAttribute('aria-expanded') === 'true';
 
 export function noteOpened(): void {
   const open = recordOf()?.querySelectorAll('details[open][id]') ?? [];
@@ -147,16 +171,29 @@ export function wentInto(fold: Element, from: Element): void {
   origin = { fold, from };
 }
 
+/** Puts the record of a narrow window back into its line. The keyboard that was in it goes there. */
+export function foldRecord(): void {
+  const line = recordLine();
+  const wasInside = recordOf()?.querySelector('.sp-track')?.contains(document.activeElement);
+  flushSync(() => useRecordFold.setState({ open: false }));
+  if (wasInside) line?.focus({ preventScroll: true });
+}
+
 /**
- * Closes the fold in which the keyboard is, or else the open line of the record. False: nothing is
- * open. Closed with the keyboard in it, it gives the keyboard back to where that came from.
+ * Closes the fold in which the keyboard is, or else the open line of the record, or else the record
+ * of a narrow window. False: nothing is open. Closed with the keyboard in it, it gives the keyboard
+ * back to where that came from.
  */
 export function closeFold(): boolean {
   const at = document.activeElement;
   const fold =
     at?.closest<HTMLDetailsElement>(':is(.sp-main, .sp-record) details[open]') ??
     recordOf()?.querySelector<HTMLDetailsElement>(`${LINES}[open]`);
-  if (!fold) return false;
+  if (!fold) {
+    const isOut = isRecordOut();
+    if (isOut) foldRecord();
+    return isOut;
+  }
   const isInside = fold.contains(at);
   const from = origin?.fold === fold && origin.from.isConnected ? origin.from : undefined;
   origin = undefined;
