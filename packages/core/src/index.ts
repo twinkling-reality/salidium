@@ -1,5 +1,5 @@
 /**
- * @salidium/core — pure derivation of semantic state from canonical events.
+ * @salidium/core: pure derivation of semantic state from canonical events.
  * No I/O, no DOM, no Node APIs: runs identically in the daemon, the browser, and tests.
  */
 

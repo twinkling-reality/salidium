@@ -1,5 +1,5 @@
 /*
- * The app shell. Everything above it — the scale, the palette, the corner family — lives in
+ * The app shell. Everything above it (the scale, the palette, the corner family) lives in
  * `scale.css`, which the public site imports too. The rules below own the viewport and are true
  * only of the app: a marketing page that adopted them would lose the ability to scroll.
  */

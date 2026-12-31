@@ -14,7 +14,7 @@ import { MAX_INGEST_PAYLOAD_BYTES } from '../ingest/limits.ts';
  * The hook channel and the provider's own record use distinct event ids so the store keeps both,
  * and a Codex command that outlived its call gets a late result when the polls come back. The
  * command a call ran was remembered only until its first completion, so whichever result landed
- * second was redacted with nothing to ask about, and a `printenv` was stored whole — then written
+ * second was redacted with nothing to ask about, and a `printenv` was stored whole, then written
  * over the suppressed marker in the reduced state by the upgrade path, and served to the UI.
  */
 const tmp = mkdtempSync(join(tmpdir(), 'salidium-suppress-'));

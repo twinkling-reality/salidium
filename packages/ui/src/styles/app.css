@@ -78,7 +78,7 @@
 
 /*
  * The workspace row: a mark, the product name, and the control that folds the whole panel away.
- * It identifies the surface rather than the document — the session's own title belongs to the
+ * It identifies the surface rather than the document: the session's own title belongs to the
  * page, and putting them in different places is what keeps the two readable at once.
  */
 .side-head {
@@ -327,7 +327,7 @@
  * Screen-reader-only text, pinned rather than absolutely positioned.
  *
  * `position: absolute` with no positioned ancestor makes the page itself the containing block, so
- * these escaped `.app`'s `overflow: hidden` and sat at their static position — three thousand
+ * these escaped `.app`'s `overflow: hidden` and sat at their static position: three thousand
  * pixels down, inside a pane that scrolls independently. Each one is a pixel, but they extended
  * the *document* to 4335 px against an 900 px viewport, which gave the window a scrollbar into an
  * empty void below the app. Fixed positioning takes them out of flow and out of scroll height

@@ -6,7 +6,7 @@
  *
  * 1. `markdownShape` reads the *structure*, which is evidence about what the text is. A heading is
  *    a document's furniture, not a sentence anyone asserted; a fenced block is evidence; a line
- *    that is entirely bold is a header — which is how Codex reasoning records are wrapped. Those
+ *    that is entirely bold is a header, which is how Codex reasoning records are wrapped. Those
  *    records are not claims, and the
  *    reason they are not is structural rather than a per-provider exception.
  * 2. `plainText` then flattens what is left, because once the structure has been read the markers
@@ -29,7 +29,7 @@ const TOOL_ARTIFACT = /^(?:[\w-]+\{"|[[{]"|<\/?[a-z][\w-]*[\s>/])/i;
 const BARE_REFERENCE = /^(?:[a-z]+:\/\/\S+|[~./]?[\w./@-]+\.[a-z0-9]{1,6}(?::\d+)?|[$>][^\n]*)$/i;
 
 export interface MarkdownShape {
-  /** `# Heading` — furniture. Names a section; asserts nothing about the work. */
+  /** `# Heading`: furniture. Names a section; asserts nothing about the work. */
   heading: boolean;
   /** The whole segment is `**…**`. A rendered header, which is what a reasoning record is. */
   wholeBold: boolean;
@@ -75,7 +75,7 @@ const MAY_HOLD_MARKS = /[`~[<\\*_#>\n]|^\s*(?:[-+]|\d{1,3}[.)])/;
  *
  * Deliberately conservative: it removes markers whose only job is formatting and keeps everything
  * else exactly as written, because a claim is relayed verbatim and a "flatten" that paraphrases
- * would break that. Link text is kept and the URL dropped — a reader gets the words, and the
+ * would break that. Link text is kept and the URL dropped: a reader gets the words, and the
  * record behind the claim still has the address.
  */
 export function plainText(md: string): string {
@@ -104,11 +104,11 @@ export function plainText(md: string): string {
       // Inline code: keep what is inside, drop the ticks. Longest run first so ``a `b` c`` works.
       .replace(/``([^`]|`(?!`))+``/g, (m) => m.slice(2, -2))
       .replace(/`([^`\n]+)`/g, '$1')
-      // A backtick still standing after that pass has no partner in this text — its span opened or
+      // A backtick still standing after that pass has no partner in this text: its span opened or
       // closed somewhere the segmenter cut. It can only be a marker, never content, so it goes;
       // the same is not true of `*`, which is arithmetic and appears in real URLs.
       .replace(/`/g, '')
-      // Emphasis, only where it is paired and not hugging whitespace — so `2 * 3 * 4` and
+      // Emphasis, only where it is paired and not hugging whitespace, so `2 * 3 * 4` and
       // snake_case_identifiers survive, which is why this is not a blanket strip of `*` and `_`.
       .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '$1')
       .replace(/\*\*\*(?=\S)([\s\S]*?\S)\*\*\*/g, '$1')

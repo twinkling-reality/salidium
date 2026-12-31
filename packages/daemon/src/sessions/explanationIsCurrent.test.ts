@@ -3,7 +3,7 @@ import { explanationIsCurrent } from './sessionCoordinator.ts';
 
 /**
  * This predicate decides whether opening a session spends a `claude -p` call. An off-by-one here
- * is invisible on screen — you get an explanation either way — so it is pinned rather than left to
+ * is invisible on screen (you get an explanation either way), so it is pinned rather than left to
  * be noticed in a token bill.
  */
 describe('explanationIsCurrent', () => {

@@ -1166,7 +1166,7 @@ export function composeCanvasBrief(
   }
 
   // ============================================================================
-  // MOVE 3: Satellite (Epistemic Verification — Strictly Deterministic)
+  // MOVE 3: Satellite (Epistemic Verification, Strictly Deterministic)
   // ============================================================================
   const unverifiedFiles = files.filter(isUnchecked);
   const countedCount = checkableFiles(files).length;
@@ -1380,7 +1380,7 @@ export function composeCanvasBrief(
   }
 
   // ============================================================================
-  // MOVE 4: Satellite (Next Focus / Open Risk — Strictly Deterministic)
+  // MOVE 4: Satellite (Next Focus / Open Risk, Strictly Deterministic)
   // ============================================================================
   const focusSegs: CanvasBriefSegment[] = [];
   let focusEpistemic: Epistemic = 'observed';

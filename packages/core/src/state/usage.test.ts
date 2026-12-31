@@ -87,7 +87,7 @@ describe('reducer: agent.usage', () => {
   it('keeps one lane apart from another when their records interleave', () => {
     // Subagent transcripts are separate tailed sources feeding one session, so their records land
     // interleaved in sequence order. A single cursor would see the message id flip away and back
-    // and stop replacing, which re-inflates the totals — here, to 300 instead of 200.
+    // and stop replacing, which re-inflates the totals: here, to 300 instead of 200.
     const state = run([
       usage('r1', 'msg_a', [0, 50, 0, 0]),
       usage('s1', 'msg_b', [0, 70, 0, 0], 'sub-1'),

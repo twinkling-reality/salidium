@@ -123,14 +123,14 @@ export function App() {
 /**
  * The gate: all that is seen of the application until a token arrives.
  *
- * It is a page rather than a dialog. It was a card — charcoal, rounded, drop-shadowed — sitting
+ * It is a page rather than a dialog. It was a card (charcoal, rounded, drop-shadowed) sitting
  * 12vh down an otherwise empty window: measured at 1280x800, 200 px of card with 504 px of nothing
  * beneath it. A card is how a thing says it is laid over something else, and there is nothing
  * behind this one. It now follows the rule the stylesheet opens with, which the session page
  * already follows: separated by space and hairlines, not boxed.
  *
  * And it does the thing it is asking for. Before, it named a command and left you to read it,
- * switch app, retype it and come back — a dead end reached every single time the daemon restarts,
+ * switch app, retype it and come back, a dead end reached every single time the daemon restarts,
  * which is every time the token rotates. Now the command is one click to take, and if you already
  * have the token, the second path keeps you in the tab you are in.
  */
@@ -161,7 +161,7 @@ function Gate({
   }, [promptCopied]);
 
   /**
-   * Loopback is a secure context and the permission is granted, so this normally just works — but
+   * Loopback is a secure context and the permission is granted, so this normally just works, but
    * `writeText` rejects with `NotAllowedError` whenever the document does not hold focus, which is
    * a state a real window gets into too. A button that silently does nothing is worse than the
    * screen this replaced, so the refusal selects the command instead and says so: the text is real

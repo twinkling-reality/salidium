@@ -20,7 +20,7 @@ export interface Fact {
   value: string;
   /** A measured value: a command, a path, a sha, an exit code, a count. */
   mono?: boolean;
-  /** Worth its own copy control — something a reader takes out of here and uses somewhere else. */
+  /** Worth its own copy control: something a reader takes out of here and uses somewhere else. */
   copy?: boolean;
   /** Set in a block under its label rather than on the line beside it: output, prose, a prompt. */
   block?: boolean;
@@ -46,7 +46,7 @@ export interface RecordFacts {
  * in the JSON between identifiers. All of it stays one press away.
  *
  * Nothing here judges: every value is copied out of the record or formatted from it. Where the
- * record says "unknown", so does this — `exitText` will not turn an absent exit code into a pass.
+ * record says "unknown", so does this: `exitText` will not turn an absent exit code into a pass.
  */
 export function recordFacts(e: StoredEvent): RecordFacts {
   const { provider, version, channel } = e.source;
@@ -215,7 +215,7 @@ function facts(e: StoredEvent): Fact[] {
         },
       ];
     /*
-     * Tokens are observed — the provider reported these four numbers — so they are printed flat,
+     * Tokens are observed (the provider reported these four numbers), so they are printed flat,
      * as fact. No currency figure belongs on this record at any detail: a dollar amount is
      * Salidium's own arithmetic over a price table this drawer cannot name, and on a subscription
      * no dollar is charged for the call at all. The unit is in each label rather than beside each

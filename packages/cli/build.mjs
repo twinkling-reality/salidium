@@ -78,7 +78,7 @@ const result = await build({
 });
 
 /*
- * The entry keeps its own shebang, so esbuild emits it wherever that module lands in the bundle —
+ * The entry keeps its own shebang, so esbuild emits it wherever that module lands in the bundle,
  * which is not line 1, and a `#!` anywhere else is a syntax error. Strip every one, then put a
  * single one back at the top. Done here rather than by deleting the shebang from `main.ts`,
  * because `dist/main.js` is still directly runnable in the workspace and should stay that way.

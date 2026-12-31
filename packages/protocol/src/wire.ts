@@ -369,7 +369,7 @@ export const SessionSummarySchema = z.object({
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;
 
 /**
- * GET /api/sessions/search?q=&limit= — a window over the session list, and what it is a window of.
+ * GET /api/sessions/search?q=&limit=: a window over the session list, and what it is a window of.
  *
  * The list is capped: nobody wants 740 rows in the DOM, and a query has to reach the whole store
  * anyway, so matching happens in the daemon. That makes the cap something the panel has to be able
@@ -581,7 +581,7 @@ export const ExplainerModelSchema = z
  * something anyone observed, and on a subscription no dollar is charged at all. Anywhere money is
  * printed it has to be able to say both of those things, and a settings popover cannot.
  *
- * `messages` counts distinct API responses, not transcript records — one response is stamped onto
+ * `messages` counts distinct API responses, not transcript records: one response is stamped onto
  * every record it was split across, so counting records can materially overstate the work.
  */
 export const ExplainerUsageSchema = z.object({

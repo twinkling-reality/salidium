@@ -173,7 +173,7 @@ export const OTHER_WAY_MS = 5_000;
  * The stop actually in force, given the daemon's environment.
  *
  * The environment wins, and only ever downwards. `SALIDIUM_EXPLAINER=off` is the operator's kill
- * switch — set in a launch agent, a test harness, a CI job — and a page in a browser must not be
+ * switch (set in a launch agent, a test harness, a CI job), and a page in a browser must not be
  * able to switch on something the shell that started the daemon turned off, token or no token.
  * The other way round it says nothing: `auto`, `claude` and `codex` name *which* backend, not how
  * often, so they leave the stored stop alone rather than forcing the explainer on.
@@ -196,7 +196,7 @@ export function effectiveCadence(
  *
  * The explanation is itself an event, so ingesting it moves `latestSeq` one past the sequence it
  * was written from. Comparing the two for equality made every explanation look stale the instant
- * it landed, so every open regenerated one — a `claude -p` call, at the user's expense, each time
+ * it landed, so every open regenerated one: a `claude -p` call, at the user's expense, each time
  * a session was looked at, and a different explanation on screen each time. The allowance is
  * exactly the explanation's own event; anything the agent did while the call was running leaves a
  * wider gap and correctly counts as new work to explain.
@@ -727,7 +727,7 @@ export class SessionCoordinator {
    * Codex command that outlived its call gets a late `…:result:final` when the polls come back.
    * Whichever of them landed second was redacted with no command in hand, so
    * `isCredentialDumpCommand` was asked about nothing, and a `printenv` or `cat .env` was stored
-   * whole — then written over the suppressed marker in the reduced state by the upgrade path, and
+   * whole, then written over the suppressed marker in the reduced state by the upgrade path, and
    * served to the UI. Regex redaction is the backstop and the app already says why it is not
    * enough on its own.
    *
@@ -784,7 +784,7 @@ export class SessionCoordinator {
   }
 
   /**
-   * A turn, or the session, just ended — the two moments a stop can fire on.
+   * A turn, or the session, just ended: the two moments a stop can fire on.
    *
    * `turn` fires at both, which is the behaviour that shipped. `session` fires only when the
    * session is over, and a session is over when its end record arrives or when it has been silent

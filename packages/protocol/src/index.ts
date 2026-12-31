@@ -1,5 +1,5 @@
 /**
- * @salidium/protocol — schemas and types shared by every Salidium package.
+ * @salidium/protocol: schemas and types shared by every Salidium package.
  * Contains no I/O and no logic beyond schema definitions and id composition.
  */
 export const PROTOCOL_VERSION = '2';

@@ -35,7 +35,7 @@ const FAIL = ' Tests  1 failed | 2 passed (3)';
 describe('verified summary', () => {
   /**
    * The defect this replaced was not subtle and had nothing to do with unknowns: both renderers
-   * reversed `runs` — which the projection already hands out newest-first — and then took the
+   * reversed `runs`, which the projection already hands out newest-first, and then took the
    * first of each method, so the summary named the *oldest* run of every method. That can print a
    * green pass after the newest run failed or a failure the agent later fixed.
    */

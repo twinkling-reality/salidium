@@ -32,7 +32,7 @@ const H = '─';
  * as the several characters it occupies and none of the columns it draws in.
  *
  * The newline goes with the rest, and that is the point rather than an oversight: several of these
- * lines are pushed whole instead of through `wrap` — a plan item is one — so a newline inside one
+ * lines are pushed whole instead of through `wrap` (a plan item is one), so a newline inside one
  * becomes a line of its own in the output, free of any prefix or box, and able to read as anything
  * at all, including a passing check. `wrap` splits its paragraphs before cleaning them, so real
  * multi-line text still wraps. They become spaces rather than nothing, so a word is not joined to

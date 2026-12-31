@@ -62,7 +62,7 @@ export const ACTIVE_CALL_MAX_AGE_MS = 10 * 60_000;
 
 /**
  * The one-line answer to "can I trust what happened here?", derived by the named rules in
- * `verdict()`. `because` states the evidence and its caveat in plain words — the caveat is the
+ * `verdict()`. `because` states the evidence and its caveat in plain words: the caveat is the
  * content, not decoration, because an inferred pass is not the same fact as an observed one.
  */
 export interface VerdictView {
@@ -221,7 +221,7 @@ export interface ReviewRow {
  * a run that cleared a cache before
  * each of twenty test runs printed twenty rows reading "Recursive force delete", which is one fact
  * told twenty times and reads as twenty problems. It is the same collapse the session flow already
- * applies to runs of identical work — say the kind once, say how many, and keep the occurrences
+ * applies to runs of identical work: say the kind once, say how many, and keep the occurrences
  * one gesture away.
  *
  * `occurrences` is how many times the rule fired; `items` is those occurrences with identical text
@@ -291,8 +291,8 @@ interface ActivityRow {
  * The dense report: the pieces a spatial layout needs, pre-separated so the client never has to
  * re-parse prose it was handed.
  *
- * `chain` and `approaches` used to live here — the agent's ordered discoveries and its stated
- * steps — and no renderer has read either since the three-column account was deleted from the web
+ * `chain` and `approaches` used to live here: the agent's ordered discoveries and its stated
+ * steps, and no renderer has read either since the three-column account was deleted from the web
  * and from `salidium show`. They are gone rather than carried: a projection nothing draws is a
  * region waiting to be filled, and filling regions is the fault this whole change is about.
  * The claims themselves are unaffected; they reach the reader through the change log, which is
@@ -301,7 +301,7 @@ interface ActivityRow {
 export interface ReportView {
   /**
    * The agent's latest statement, quoted and attributed. It asserts only that the agent said this
-   * — no heading, no kind — which is why it may show a claim the classifier could not place.
+   * (no heading, no kind), which is why it may show a claim the classifier could not place.
    */
   whatNow?: Line;
   /** File the agent is working in right now, if it is editing. */
@@ -1288,11 +1288,11 @@ function claimLine(c: Claim): Line {
 /**
  * The agent's own account of what it is doing. Derived facts belong in `verdict` and the
  * counters; this is narration, always attributed and quoted by the client. Empty means the
- * agent has said nothing yet — the client omits the row rather than printing a placeholder.
+ * agent has said nothing yet: the client omits the row rather than printing a placeholder.
  *
  * This is the one place a claim below the threshold is still shown, and it is allowed because of
  * what it asserts: "the agent said this", under no heading and with no kind. That is true of any
- * claim. It is also why the line carries no facet — the same sentence appearing here and under a
+ * claim. It is also why the line carries no facet: the same sentence appearing here and under a
  * heading one screen away, each with its own `record` link to the same event, is what made How
  * print What's sentence verbatim.
  */
@@ -1337,7 +1337,7 @@ function whatLines(
     /*
      * The turn is over, so the statement is the agent's report on it. A `summary` claim is that
      * report by definition; failing one, the message's opening line is what a reader would read
-     * first. Taking the *last* claim of any kind was neither — on a final message that ends by
+     * first. Taking the *last* claim of any kind was neither: on a final message that ends by
      * naming what is left, it printed the leftover as the account of what happened.
      */
     const c = state.claims

@@ -214,7 +214,7 @@ describe('CodexRolloutParser', () => {
  * Codex multi-agent mode. The synthetic records below preserve the provider's observed shape.
  *
  * These were dropped by a `default` branch whose comment said `agent_message` was "covered by
- * event_msg records" — true of the root agent narrating to the user, and not true of these, which
+ * event_msg records", true of the root agent narrating to the user, and not true of these, which
  * always carry an `author` and are one agent reporting to another. `FINAL_ANSWER` write-ups must
  * reach the delegated-agent lane rather than being dropped.
  */

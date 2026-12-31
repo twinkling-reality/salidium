@@ -76,7 +76,7 @@ interface Candidate {
 /**
  * A token ends where token characters stop.
  *
- * This was a list of the characters a secret was expected to be followed by — a quote, a bracket,
+ * This was a list of the characters a secret was expected to be followed by: a quote, a bracket,
  * whitespace, an escaped newline, end of input. A URL query string is none of those: a JWT in one
  * is followed by `&`, and the rule that exists to catch exactly that never fired. Enumerating the
  * terminators means every delimiter nobody thought of is a hole.
@@ -689,7 +689,7 @@ const LONG_PLACE = /^(?:\.{1,2}|\/[^/]+)\/|^https?:\/\//i;
 /** Where code reads a value (`process.env.TOKEN`), and the name of a file (`key.json`). */
 const PLACE_IN_CODE =
   /^(?:(?:(?:process|import\.meta)\.env|os\.environ|config|settings|env|self|this|options|args|props|ctx|req)(?:\.(?:[A-Z_]{1,40}|[a-z]{1,14}(?:[A-Z][a-z]{1,14}){0,3}))+|[a-z]{1,15}(?:[-_.][a-z]{1,15}){0,3}\.(?:json|ya?ml|toml|env|pem|key|crt|cert|txt|ini|conf|cfg|[jt]s|py|sh))$/;
-/** Bare 40/64-hex values are usually git SHAs or content hashes — unless the surrounding keyword says otherwise. */
+/** Bare 40/64-hex values are usually git SHAs or content hashes, unless the surrounding keyword says otherwise. */
 const HEX_HASH = /^[0-9a-f]{40}$|^[0-9a-f]{64}$/i;
 const HASH_KEYWORD = /\b(sha|hash|commit|digest|checksum|integrity|rev|revision|blob|tree|oid)\b/i;
 

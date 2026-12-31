@@ -99,7 +99,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   private currentPromptId: string | undefined;
   /** The turn of that request, which can have another name. */
   private currentTurnId: string | undefined;
-  /** The newest usage already emitted, so an unchanged repeat of it can be dropped — see below. */
+  /** The newest usage already emitted, so an unchanged repeat of it can be dropped (see below). */
   private lastUsage: { messageId: string; figures: string } | undefined;
   /** The folder of the record being read, where its commands start. */
   private cwd: string | undefined;
@@ -906,14 +906,14 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
    * What the API response this record belongs to consumed.
    *
    * Claude Code writes one record per content block and stamps the whole response's usage onto
-   * every one of them, so the id is the record's — deterministic, and unique, so a re-ingest
-   * regenerates exactly this set — while `messageId` names the response, and the reducer replaces
+   * every one of them, so the id is the record's. It is deterministic and unique, so a re-ingest
+   * regenerates exactly this set, while `messageId` names the response, and the reducer replaces
    * per response rather than adding. Keying the id on the message id instead would look tidier and
    * be wrong: the store inserts events OR IGNORE, so the first write would win and keep an early
    * partial snapshot.
    *
    * A record whose usage is identical to the one just emitted is dropped. That is not an
-   * optimisation the reducer needs — replacing is idempotent — it is a volume decision. What makes the drop safe is
+   * optimisation the reducer needs, because replacing is idempotent. It is a volume decision. What makes the drop safe is
    * one layer up: `TranscriptTailer` only ever hands a parser byte 0. A file whose size and inode
    * still match its cursor is skipped without being parsed at all, and every other path resets the
    * offset to zero and builds a fresh parser, so this slot is always continuous from the file's
