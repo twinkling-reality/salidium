@@ -1,6 +1,9 @@
+import type { CanonicalEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
+import { redactEvent } from './redactEvent.ts';
 import { createRedactor } from './redactText.ts';
-import { isCredentialDumpCommand, withoutSensitiveWrites } from './sensitivePaths.ts';
+import { isCredentialDumpCommand } from './sensitivePaths.ts';
+import { withoutSensitiveWrites } from './sensitiveWrites.ts';
 
 /** A line of a `.env` file that no text rule takes for a secret. */
 const LINE = 'CLIENT_ROUTE=mango-tango-1';
@@ -17,10 +20,28 @@ describe('a command that prints a sensitive file', () => {
     expect(isCredentialDumpCommand(command)).toBe(true);
   });
 
-  it('is recognised after its own text was redacted', () => {
+  it('is recognised in the text that is stored of it, without its secret', () => {
     const command = 'API_TOKEN=abc123xyz789q&&cat .env';
     expect(isCredentialDumpCommand(command)).toBe(true);
-    expect(isCredentialDumpCommand(createRedactor().redact(command).text)).toBe(true);
+    const { event } = redactEvent(
+      {
+        id: 'a',
+        sessionId: 'claude-code:a',
+        provider: 'claude-code',
+        ts: '2026-01-01T00:00:00.000Z',
+        tsSource: 'provider',
+        source: { provider: 'claude-code', channel: 'transcript' },
+        kind: 'tool.called',
+        callId: 'c',
+        toolName: 'Bash',
+        title: 'Read it',
+        input: { kind: 'command', command },
+      } as CanonicalEvent,
+      createRedactor(),
+    );
+    const stored = (event as unknown as { input: { command: string } }).input.command;
+    expect(stored).not.toContain('abc123xyz789q');
+    expect(isCredentialDumpCommand(stored)).toBe(true);
   });
 });
 

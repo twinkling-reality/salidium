@@ -9,7 +9,14 @@ import { EventBuilder } from '../testing/eventBuilders.ts';
 /** Checks that are seen since J83, and counts that are a floor since J79. `records` is what Claude Code lists. */
 type Step =
   | string
-  | { run: string; prints?: string; exit?: number; records?: string[]; background?: true };
+  | {
+      run: string;
+      prints?: string;
+      exit?: number;
+      records?: string[];
+      background?: true;
+      cut?: true;
+    };
 
 const ROOT = '/work/shop';
 const PASS = ' Test Files  1 passed (1)\n      Tests  12 passed (12)\n';
@@ -18,13 +25,14 @@ const TESTS: Step = { run: 'npx vitest run', prints: PASS };
 
 const whole = (name: string) => (name.startsWith('/') ? name : `${ROOT}/${name}`);
 
-function result(b: EventBuilder, id: string, prints: string, records?: string[]): StoredEvent {
+function result(b: EventBuilder, id: string, step: Exclude<Step, string>): StoredEvent {
+  const { prints = '', records, cut = false } = step;
   return b.toolCompleted(id, 'Bash', {
     kind: 'command',
     exit: { observation: 'inferred-success' },
     outputExcerpt: prints,
     outputChars: prints.length,
-    truncated: false,
+    truncated: cut,
     ...(records
       ? {
           changed: {
@@ -78,9 +86,8 @@ function session(...steps: Step[]) {
         ...(step.background ? { background: true } : {}),
       }),
     );
-    const prints = step.prints ?? '';
     events.push(
-      step.exit ? b.toolFailed(id, 'Bash', prints, step.exit) : result(b, id, prints, step.records),
+      step.exit ? b.toolFailed(id, 'Bash', step.prints ?? '', step.exit) : result(b, id, step),
     );
   });
   events.push(b.turnEnded('Done.'));
@@ -95,17 +102,34 @@ const checked = (...steps: Step[]) => {
 
 describe('tests that failed, and whose exit code a later step hid', () => {
   it.each([
-    'npm test || (echo bad; exit 1); echo done',
     'npm test || (exit 1); git status',
     'npm test > /tmp/o 2>&1 || { tail -5 /tmp/o; false; }; git diff --stat',
-    'npm test || { [ -f x ] && exit 1; echo go on; }',
-    'npm test || (echo bad; exit 1) || true',
+    'npm test || (echo $x; exit 1); echo done',
+    'npm test || (echo bad >> /tmp/o; exit 1); echo done',
+    'npm test || { [ -f x ] && exit 0; echo go on; }',
   ])('are not passed tests: %s', (run) => {
     expect(session(PAY, { run, prints: 'done\n' }).trust).toBe('unchecked');
     expect(session(PAY, { run: 'npm test', exit: 1 }, { run, prints: 'done\n' }).trust).toBe(
       'failed',
     );
   });
+});
+
+describe('tests whose failure a word tells that nothing else prints', () => {
+  // Read with bash and zsh: `failed` is what each prints when `npm test` fails, and all end with 0.
+  it.each([
+    ['npm test || (echo bad; exit 1); echo done', 'bad\ndone\n', 'done\n'],
+    ['npm test || { [ -f x ] && exit 1; echo go on; }', 'go on\n', ''],
+    ['npm test || (echo bad; exit 1) || true', 'bad\n', ''],
+  ])(
+    'failed when it is there, and passed only when all of the output lacks it: %s',
+    (run, failed, passed) => {
+      expect(session(PAY, { run, prints: failed }).trust).toBe('failed');
+      expect(session(PAY, TESTS, { run, prints: failed }).trust).toBe('failed');
+      expect(session(PAY, { run, prints: passed }).trust).toBe('verified');
+      expect(session(PAY, { run, prints: passed, cut: true }).trust).toBe('unchecked');
+    },
+  );
 });
 
 describe('gradle told to leave the tests out', () => {

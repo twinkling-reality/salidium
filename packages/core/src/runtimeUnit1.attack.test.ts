@@ -2,7 +2,7 @@ import type { CanonicalEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { redactEvent } from './redaction/redactEvent.ts';
 import { createRedactor } from './redaction/redactText.ts';
-import { detectGitCommand } from './verification/classifyCommand.ts';
+import { detectGitWork } from './verification/classifyCommand.ts';
 
 const secret = 'tr0ub4dor-Kx81';
 
@@ -46,9 +46,12 @@ describe('A4: a command that still takes forever', () => {
   // 26 flags take about 20 ms, and each flag after that multiplies the time by about 1.6.
   it.each(['-c', '-C'])('reads a git command with %s repeated in linear time', (flag) => {
     const time = (count: number) => {
+      const command = `git ${`${flag} `.repeat(count)}commit -m x`;
       const started = performance.now();
-      detectGitCommand(`git ${`${flag} `.repeat(count)}x`);
-      return performance.now() - started;
+      const { commit } = detectGitWork(command);
+      const took = performance.now() - started;
+      expect(commit).toHaveLength(1);
+      return took;
     };
     time(20);
     expect(time(30)).toBeLessThan(20);

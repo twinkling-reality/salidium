@@ -42,10 +42,12 @@ function result(b: EventBuilder, id: string, prints: string, records?: string[])
   });
 }
 
-function fold(events: readonly StoredEvent[]) {
+type Agent = 'claude-code' | 'codex';
+
+function fold(events: readonly StoredEvent[], provider: Agent) {
   const state = createInitialState({
-    sessionId: 'claude-code:attack',
-    provider: 'claude-code',
+    sessionId: `${provider}:attack`,
+    provider,
     providerSessionId: 'attack',
     cwd: ROOT,
   });
@@ -62,8 +64,10 @@ function fold(events: readonly StoredEvent[]) {
   };
 }
 
-function session(...steps: Step[]) {
-  const b = new EventBuilder('claude-code:attack');
+const session = (...steps: Step[]) => sessionOf('claude-code', steps);
+
+function sessionOf(agent: Agent, steps: readonly Step[]) {
+  const b = new EventBuilder(`${agent}:attack`);
   const events: StoredEvent[] = [b.sessionStarted(ROOT), b.turnStarted('Work on the shop')];
   steps.forEach((step, index) => {
     const id = `c${index}`;
@@ -84,7 +88,7 @@ function session(...steps: Step[]) {
     );
   });
   events.push(b.turnEnded('Done.'));
-  return fold(events);
+  return fold(events, agent);
 }
 
 const FAILS: Step = { run: 'npm test', exit: 1 };
@@ -100,9 +104,14 @@ describe('set -e and tests in a block whose end decides', () => {
     expect(session(PAY, { run }).trust).toBe('unchecked');
     expect(session(PAY, FAILS, { run }).trust).toBe('failed');
   });
+  // Codex starts a shell for the command alone, which stops there. In the zsh of Claude Code
+  // `set -e` does nothing, so the same command ends well there after tests that failed.
   it.each(['set -e; { npm test; echo ok; }', 'set -e; npm test; npm run build | tail -3'])(
-    'does not hide it: %s',
-    (run) => expect(session(PAY, { run }).trust).toBe('verified'),
+    'does not hide it in the shell of Codex, and does in that of Claude Code: %s',
+    (run) => {
+      expect(sessionOf('codex', [PAY, { run }]).trust).toBe('verified');
+      expect(session(PAY, { run }).trust).toBe('unchecked');
+    },
   );
 });
 
