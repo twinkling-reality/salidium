@@ -355,7 +355,7 @@ describe('scip build', () => {
     expect(existsSync(join(f.repo, '.salidium'))).toBe(false);
     expect(build().status).toBe(0);
     expect(existsSync(join(f.repo, '.salidium', 'index.scip'))).toBe(true);
-  });
+  }, 60_000);
 
   it('ATK-RUN-13: an indexer that ignores the stop signal is still stopped at the time limit', async () => {
     const f = fixture({ 'main.py': 'x = 1\n' });

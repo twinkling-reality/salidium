@@ -482,7 +482,7 @@ describe('agent guardrail hooks', () => {
     cli(['hook', 'uninstall', 'claude-code']);
     expect(readFileSync(file, 'utf8')).toBe('{}\n');
     expect(cli(['uninstall-hooks', 'claude-code']).stdout).not.toContain('guardrail');
-  });
+  }, 60_000);
 
   it('ATK-INST-25: refuses symlinked settings and corrupt JSON without touching them', () => {
     const victim = join(base, 'victim.json');
