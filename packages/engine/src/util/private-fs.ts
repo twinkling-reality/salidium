@@ -28,13 +28,13 @@ function onlyThisUser(stat: Stats, mode: number): boolean {
 
 /** A regular file of this user that nobody else can read or write. */
 export function isPrivateFile(stat: Stats | undefined): boolean {
-  return stat !== undefined && stat.isFile() && onlyThisUser(stat, 0o077);
+  return stat?.isFile() === true && onlyThisUser(stat, 0o077);
 }
 
 /** Whether only this user can put files into a folder. */
 export function isPrivateFolder(dir: string): boolean {
   const stat = lstatSync(dir, { throwIfNoEntry: false });
-  return stat !== undefined && stat.isDirectory() && onlyThisUser(stat, 0o022);
+  return stat?.isDirectory() === true && onlyThisUser(stat, 0o022);
 }
 
 /**
