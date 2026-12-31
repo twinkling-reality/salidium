@@ -173,6 +173,7 @@ describe('macOS always-on service', () => {
     expect(plist).toContain('<string>/Users/O&apos;Neil &amp; Co</string>');
     expect(plist).toContain('<key>SuccessfulExit</key>\n    <false/>');
     expect(plist).toContain('<key>LimitLoadToSessionType</key>\n  <string>Aqua</string>');
+    expect(plist).toContain('<key>ProcessType</key>\n  <string>Standard</string>');
   });
 
   it.skipIf(process.platform === 'win32')(
