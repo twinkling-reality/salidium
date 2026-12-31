@@ -146,7 +146,7 @@ const LOCAL_CALLS: Array<[string, Record<string, unknown>]> = [
   ['affected_tests', {}],
   ['catalog_recall', { query: 'alpha' }],
   ['remote_tour', {}],
-  ['verify_change', { runTests: true, run_tests: true, 'run-tests': true }],
+  ['verify_change', {}],
   [
     'check_patch',
     {
@@ -176,15 +176,32 @@ describe('stdio protocol', () => {
     const last = run.replies.at(-1);
     expect(last?.id).toBe(99);
     for (const id of [7, 8, 9]) expect(run.replies.some((r) => r.id === id)).toBe(true);
+    const refused = run.replies.filter((r) => r.id === null).map((r) => r.error?.code);
+    expect(refused).toEqual([-32700, -32600, -32600, -32600, -32600, -32700]);
   });
 
   it('ATK-MCP-02: a request that fails inside a tool is answered with its own id', () => {
     writeFileSync(join(home, 'salidium.db'), 'this is not a database, just bytes '.repeat(400));
-    const run = serve(
-      '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"salidium_get_brief","arguments":{}}}\n',
+    const tools: Array<[string, Record<string, unknown>]> = [
+      ['salidium_get_brief', {}],
+      ['salidium_check_session', {}],
+      ['salidium_file_impact', { files: ['src/a.ts'] }],
+      ['salidium_repo_coordination', {}],
+    ];
+    const lines = tools.map(([name, args], i) =>
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 5 + i,
+        method: 'tools/call',
+        params: { name, arguments: args },
+      }),
     );
-    expect(run.replies).toHaveLength(1);
-    expect(run.replies[0]?.id, JSON.stringify(run.replies[0])).toBe(5);
+    const run = serve(`${lines.join('\n')}\n{"jsonrpc":"2.0","id":99,"method":"ping"}\n`);
+    expect(run.replies.map((r) => r.id)).toEqual([5, 6, 7, 8, 99]);
+    const [brief] = run.replies;
+    expect(brief?.result?.isError).toBe(true);
+    expect(brief?.result?.content[0]?.text).toContain('`npx salidium status` says what to do');
+    expect(run.stdout.replaceAll(repo, '')).not.toContain(base);
   });
 
   it('ATK-MCP-03: unknown methods and object-prototype tool names are refused', async () => {
@@ -196,7 +213,9 @@ describe('stdio protocol', () => {
       expect(reply.error?.code, method).toBe(-32601);
     }
     for (const name of ['__proto__', 'constructor', 'toString', 'graph_overview ', 'run_tests']) {
-      expect((await call(name)).error?.code, name).toBe(-32601);
+      // The protocol gives a tool that is not there the code for wrong parameters.
+      const { error, result } = await call(name);
+      expect({ code: error?.code, result }, name).toEqual({ code: -32602 });
     }
   });
 
@@ -316,6 +335,12 @@ describe('claims made for the server', () => {
       expect(reply.result?.isError, `${name}: ${JSON.stringify(reply).slice(0, 300)}`).toBe(false);
       expect(JSON.stringify(reply), name).not.toContain(base);
     }
+    // To run tests cannot be asked for, and the wish is refused, not left out.
+    for (const name of ['runTests', 'run_tests', 'run-tests']) {
+      const reply = await call('verify_change', { [name]: true });
+      expect(reply.result?.isError, name).toBe(true);
+      expect(JSON.stringify(reply), name).not.toContain(base);
+    }
     expect(treeDigest(repo)).toBe(before);
     expect(existsSync(marker)).toBe(false);
     const covered = new Set([...LOCAL_CALLS.map(([n]) => n), 'catalog_compare']);
@@ -330,10 +355,16 @@ describe('claims made for the server', () => {
     }
   });
 
-  it('ATK-MCP-11: the session tools are path-scrubbed too, as the README says of MCP output', async () => {
-    const reply = await call('salidium_file_impact', { files: ['src/a.ts'] });
-    expect(reply.result?.isError).toBe(false);
-    expect(JSON.stringify(reply)).not.toContain(base);
+  // Unlike the engine tools, these say which working tree an answer is about, by its folder.
+  it('ATK-MCP-11: the session tools name no folder but the repository that was asked about', async () => {
+    for (const [name, args] of [
+      ['salidium_file_impact', { files: ['src/a.ts'] }],
+      ['salidium_repo_coordination', {}],
+    ] as const) {
+      const reply = await call(name, args);
+      expect(reply.result?.isError, name).toBe(false);
+      expect(JSON.stringify(reply).replaceAll(repo, ''), name).not.toContain(base);
+    }
   });
 
   it('ATK-MCP-12: a repository registered for a client zone cannot be attached from elsewhere', async () => {

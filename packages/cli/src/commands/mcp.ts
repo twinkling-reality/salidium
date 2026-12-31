@@ -7,6 +7,7 @@ import {
   daemonPaths,
   readHeadCommit,
   SqliteStore,
+  storeDamage,
 } from '@salidium/daemon';
 import {
   FILE_EDGE_KINDS,
@@ -18,6 +19,7 @@ import {
   type ProjectMap,
 } from '@salidium/project-map';
 import type { SessionStatus } from '@salidium/protocol';
+import { scrubText } from '@salidium/views';
 import {
   evaluateSessionDrift,
   evaluateSessionDriftFromState,
@@ -41,6 +43,7 @@ import {
   unreadSessions,
 } from './checkSession.ts';
 import { checkText } from './checkText.ts';
+import { collectScrubRoots } from './engineRuntime.ts';
 import {
   ENGINE_MCP_TOOL_NAMES,
   ENGINE_MCP_TOOLS,
@@ -901,6 +904,16 @@ async function sessionAskedFor(
 const notFound = (req: JsonRpcRequest, text: string) =>
   answered(req, { isError: true, content: [{ type: 'text', text }] });
 
+/** Why there is no answer, without the folders of this disk that an error can name. */
+function whyNoAnswer(error: unknown, home: string, cwd: string | undefined): string {
+  const reason = error instanceof Error ? error.message : String(error);
+  const damaged = storeDamage(error)
+    ? '. The store of the recorded sessions is damaged, and `npx salidium status` says what to do'
+    : '';
+  const roots = collectScrubRoots(home, cwd);
+  return scrubText(`Salidium could not answer: ${reason}${damaged}.`, roots, 2_000);
+}
+
 async function answerCheckSession(
   req: JsonRpcRequest,
   home: string,
@@ -1271,6 +1284,19 @@ async function answerOlder(
   home: string,
   options: HandleMcpOptions,
 ): Promise<Record<string, unknown> | null> {
+  try {
+    return await answerRequest(req, home, options);
+  } catch (error) {
+    if (req.method !== 'tools/call') throw error;
+    return notFound(req, whyNoAnswer(error, home, options.cwd));
+  }
+}
+
+async function answerRequest(
+  req: JsonRpcRequest,
+  home: string,
+  options: HandleMcpOptions,
+): Promise<Record<string, unknown> | null> {
   let asked: Asked = { about: toldFrom(options.cwd ?? process.cwd(), home), leaveOut: new Set() };
   if (req.method === 'tools/call') {
     const toolName = String(req.params?.name ?? '');
@@ -1346,25 +1372,30 @@ export async function runMcpCommand(
       cancelled.splice(cancelled.indexOf(done), 1);
       continue;
     }
+    const refuse = (id: unknown, code: number, message: string) =>
+      process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } })}\n`);
+    let req: JsonRpcRequest;
     try {
-      const req = JSON.parse(trimmed) as JsonRpcRequest;
-      if (cancelled.includes(req.id)) continue;
+      req = JSON.parse(trimmed) as JsonRpcRequest;
+    } catch (error) {
+      refuse(null, -32700, error instanceof Error ? error.message : 'Parse error');
+      continue;
+    }
+    if (typeof req !== 'object' || req === null || Array.isArray(req)) {
+      refuse(null, -32600, 'Invalid request: it is not a JSON object');
+      continue;
+    }
+    if (cancelled.includes(req.id)) continue;
+    try {
       await warmUncachedMapIfOptedIn(req, home, defaultCwd);
       const response = await handleMcpRequestAsync(req, home, { cwd: defaultCwd });
       if (response && !cancelled.includes(req.id)) {
         process.stdout.write(`${JSON.stringify(response)}\n`);
       }
     } catch (error) {
-      process.stdout.write(
-        `${JSON.stringify({
-          jsonrpc: '2.0',
-          id: null,
-          error: {
-            code: -32700,
-            message: error instanceof Error ? error.message : 'Parse error',
-          },
-        })}\n`,
-      );
+      // What has no id is a notification, and nobody waits for its answer.
+      if (req.id !== undefined && !cancelled.includes(req.id))
+        refuse(req.id, -32603, whyNoAnswer(error, home, defaultCwd));
     }
   }
   process.stdout.off('error', end);
