@@ -77,15 +77,15 @@ const MAX_TRIES = 3;
  * and stop all timed out behind it. This replays the same way an interface load does, newest
  * activity first, in slices that yield to the event loop, so no slice holds it for more than about
  * `sliceMs`. When a session is done it writes what that load would have written, the checkpoint,
- * the rewritten change log and the row the list shows, and drops the session's checkpoints from older reducers, in one
- * transaction. It never creates a coordinator, so it neither marks a session as loaded for
+ * the rewritten change log and the row the list shows, and drops the session's checkpoints from older
+ * reducers, in one transaction. It never creates a coordinator, so it neither marks a session as loaded for
  * retention nor schedules an explanation.
  *
  * Progress is durable without a separate cursor: a session that has a checkpoint at the current
  * version is done, so after a restart the work continues with what remains. A session the person
- * opens meanwhile is replayed by that open, as before, and then counts as done. One whose replay
- * fails is left to its first open and not retried in this process. A full disk is no such failure,
- * and neither is another program that holds the store: the work waits until it can go on.
+ * opens meanwhile is replayed at once by `bringUp`, in the same slices, and then counts as done. One
+ * whose replay fails is left to its first open and not retried in this process. A full disk is no such
+ * failure, and neither is another program that holds the store: the work waits until it can go on.
  */
 export class HistoryWarmup {
   private readonly opts: Required<
@@ -174,7 +174,10 @@ export class HistoryWarmup {
             err: String(error),
           });
         })
-        .finally(() => this.asked.delete(sessionId));
+        .finally(() => {
+          this.asked.delete(sessionId);
+          this.outdated.delete(sessionId);
+        });
       this.asked.set(sessionId, work);
     }
     return work;
@@ -189,7 +192,9 @@ export class HistoryWarmup {
     const { store, reducerVersion, isLive } = this.opts;
     if (!store.saveReplayedSession) return;
     for (let tries = 0; tries < MAX_TRIES && !this.stopped; tries++) {
-      if (this.opts.isClosed?.() || isLive(sessionId)) return;
+      // Read now, a long session would hold everything else, so its reader waits for the store too.
+      while (this.opts.isClosed?.() && !this.stopped) await this.rest(this.opts.pausePollMs);
+      if (this.stopped || isLive(sessionId)) return;
       if (store.pages.isRead(sessionId, reducerVersion)) return;
       const stored = store.getSession(sessionId);
       if (!stored) return;
@@ -483,7 +488,7 @@ export class HistoryWarmup {
       if (isOver()) return undefined;
     }
     for (;;) {
-      const saved = this.save(session, state, changes);
+      const saved = this.save(session, state, changes, isAsked);
       if (typeof saved !== 'number') return saved === 'saved' ? state : undefined;
       this.isWaiting = true;
       await this.rest(saved);
@@ -500,6 +505,7 @@ export class HistoryWarmup {
     session: SessionNeedingReplay,
     state: RunState,
     changes: SemanticChange[],
+    isAsked: boolean,
   ): 'saved' | 'left' | number {
     const { store, reducerVersion, now } = this.opts;
     if (this.opts.isLive(session.sessionId)) return 'left';
@@ -521,7 +527,8 @@ export class HistoryWarmup {
       return 'saved';
     } catch (error) {
       const wait = this.waitAfter(error);
-      if (!wait) throw error;
+      // A full disk can stay full, and nobody waits for that to read a session.
+      if (!wait || (isAsked && diskIsFull(error))) throw error;
       return wait;
     }
   }

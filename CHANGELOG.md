@@ -12,26 +12,31 @@ more in the background, and the private copies of repositories are made once mor
 ### Answers
 
 - The status, for which the menu bar asks every few seconds, no longer reads recorded sessions. Until the
-  checks of Palate and the captures of Noru are counted, it says that it does not know them.
+  checks of Palate and the captures of Noru are counted, it leaves them out. `salidium setup --json` gives
+  `null` for the checks of Palate, which it does not count, and no longer 0.
 - A long session from before an update is read in small pieces when you open it. You wait for that one, and
-  everything else goes on. The page of a very long session is made several times faster.
-- On a Mac the service runs at the standard class. As a background job, macOS held its disk reads back for
+  other requests are answered meanwhile. While storage is optimized, it is read after that. On a full disk
+  it is still read in one piece.
+- The page of a very long session is made faster. For one with 100,000 entries it took a quarter of the time.
+- On a Mac the service runs at the standard class. macOS held back the disk reads of a background job for
   seconds while other programs worked. Run `service install` once to get this.
-- Going over older history takes about a fifth less time.
+- Going over older history takes about a fifth less processor time.
 
 ### Security
 
 - Remote repositories: Salidium connects only to the public addresses that it checked, follows no redirect
-  that it did not check, and applies the limit for downloads to git too. A VPN or proxy that answers with
+  that it did not check, and applies the limit for downloads to git too. With `--mode git` this needs git
+  2.37 or newer: an older one looks the address up again by itself. A VPN or proxy that answers with
   addresses from 198.18.0.0/15 is refused.
 - A stored index that other users of the computer could have written is made again, and a damaged one can no
   longer point outside its repository. The SCIP index that you imported is used before one that lies in the
   repository.
 - More key shapes of AWS and Stripe are hidden in code, and secrets in the names of branches.
-- Names and code of a repository can no longer send control characters to your terminal. Salidium prints
-  them as `\u001b`.
+- The commands that work with a repository no longer pass control characters in its names and code on to
+  your terminal. They print them spelled out, for example as `\u001b`.
 - `verify --run-tests` and `scip build` end a program at its time limit even if it ignores the request, with
-  everything that it started. On Windows, what it started can stay.
+  what it started. What moved itself to another process group can stay, and on Windows all of it can.
+- A test runner that could not be started for lack of memory or processes no longer counts as a failed test.
 - `storage forget` says so when another program still reads the Explorer's records and the deleted words are
   still in the file. It also deletes the result that `verify --session` stored under the agent's own id.
 
@@ -39,7 +44,9 @@ more in the background, and the private copies of repositories are made once mor
 
 - `hook install` and `hook uninstall` keep hooks that you added beside those of Salidium, and leave settings
   alone that they cannot read.
-- `hook install` no longer switches on a git hook that you had switched off. `hook status` shows one that is.
+- `hook install` no longer switches on a git hook of your own that you had switched off. One that holds only
+  the lines of Salidium is switched on again, and the command says so. `hook status` shows a hook that git
+  does not start as `switched off`.
 - The MCP server answers a request that failed with its own id and the reason.
 - `uninstall-hooks` says when the guardrail is still installed, and how to remove it.
 

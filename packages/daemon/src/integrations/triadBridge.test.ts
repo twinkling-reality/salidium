@@ -151,6 +151,8 @@ describe('TriadBridge (Seorak + Palate + Noru Flow loopback integration)', () =>
       expect(first.seorak.rateLimitHeadroomPct).toBe(84);
       expect(first.seorak.lineSurvivalPct).toBe(91.5);
       expect(first.noru.installed).toBe(false);
+      // Nobody counted the sessions here, which is not the same as none.
+      expect(first.palate.designChecksCount).toBeNull();
       expect(healthCalls).toBe(1);
       expect(summaryCalls).toBe(1);
 

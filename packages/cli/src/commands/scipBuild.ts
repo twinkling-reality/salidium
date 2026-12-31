@@ -597,7 +597,10 @@ export async function buildScipIndexForRepo(options: ScipBuildOptions): Promise<
     if (execRes.code !== 0 || execRes.tooMuch) {
       const said = execRes.tooMuch
         ? 'it printed more than can be read, and was stopped'
-        : execRes.stderr || execRes.stdout || execRes.failed?.message || 'it printed nothing';
+        : execRes.failed?.message || execRes.stderr || execRes.stdout || 'it printed nothing';
+      const how = execRes.failed
+        ? 'could not be started'
+        : `exited with ${execRes.signal ?? `code ${execRes.code}`}`;
       const scrubbedErr = scrubText(
         said.trim(),
         [...scrubRoots, workDir, tmpdir()],
@@ -609,7 +612,7 @@ export async function buildScipIndexForRepo(options: ScipBuildOptions): Promise<
         reason: 'indexer-failed',
         language: chosenProject.lang,
         binary: desc.binary,
-        detail: `${desc.binary} exited with ${execRes.signal ?? `code ${execRes.code ?? 1}`}: ${scrubbedErr}`,
+        detail: `${desc.binary} ${how}: ${scrubbedErr}`,
         elapsedMs: elapsed(),
       };
     }

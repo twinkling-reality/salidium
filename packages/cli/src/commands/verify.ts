@@ -635,6 +635,8 @@ async function execTestBinary(
   readonly exitCode: number | null;
   readonly durationMs: number;
   readonly output: string;
+  /** Why nothing can be said of the test, when it is not that the runner did not start. */
+  readonly why?: string;
 }> {
   const started = performance.now();
   const end = await runProgram(cmd.binary, [...cmd.args, ...extraArgs], {
@@ -645,15 +647,11 @@ async function execTestBinary(
   });
   const durationMs = Math.round((performance.now() - started) * 100) / 100;
   if (end.tooMuch) {
-    const output = 'The runner printed more than can be read, and was stopped.';
-    return { status: 'unavailable', exitCode: null, durationMs, output };
+    const why = 'the runner printed more than can be read, and was stopped';
+    return { status: 'unavailable', exitCode: null, durationMs, output: '', why };
   }
-  // The program could not be started: it is gone, may not run, or needs one that is not there.
-  const notStarted =
-    end.failed?.code === 'ENOENT' ||
-    end.failed?.code === 'EACCES' ||
-    end.code === 126 ||
-    end.code === 127;
+  // The shell says with 126 and 127 that the program may not run, or needs one that is not there.
+  const notStarted = end.failed !== undefined || end.code === 126 || end.code === 127;
   return {
     status: end.timedOut
       ? 'timeout'
@@ -777,7 +775,7 @@ export async function runProvedTestsSandboxed(
     const { runner } = resolved;
     const ended = { runner, durationMs: run.durationMs, exitCode: run.exitCode };
     if (run.status === 'unavailable') {
-      skip(relPath, 'unavailable', `${runner} could not be started`, ended);
+      skip(relPath, 'unavailable', run.why ?? `${runner} could not be started`, ended);
       continue;
     }
     if (run.status === 'timeout' && remainingMs < perTestTimeoutMs) {

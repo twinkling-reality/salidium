@@ -57,23 +57,30 @@ describe.skipIf(process.platform === 'win32')('a program of a repository', () =>
     expect(gone(Number(end.stdout))).toBe(true);
   });
 
-  it('ends with the command that started it, when a person presses Ctrl+C', async () => {
-    const file = join(base, 'pid');
-    const code = `
+  it.each([
+    ['ends', 'exec sleep 60'],
+    ['ends, although it ignores that,', 'trap "" INT TERM; while :; do sleep 1; done'],
+  ])(
+    '%s with the command that started it, when a person presses Ctrl+C',
+    async (_, script) => {
+      const file = join(base, 'pid');
+      const code = `
       import { runProgram } from ${JSON.stringify(fileURLToPath(new URL('./runProgram.ts', import.meta.url)))};
-      await runProgram('/bin/sh', ['-c', 'echo $$ > "$0"; exec sleep 60', ${JSON.stringify(file)}],
+      await runProgram('/bin/sh', ['-c', ${JSON.stringify(`echo $$ > "$0"; ${script}`)}, ${JSON.stringify(file)}],
         ${JSON.stringify(options)});`;
-    const command = spawn(
-      process.execPath,
-      ['--conditions=development', '--input-type=module', '-e', code],
-      { stdio: 'ignore' },
-    );
-    const ended = new Promise((done) => command.once('exit', (_, signal) => done(signal)));
-    await expect
-      .poll(() => existsSync(file) && readFileSync(file, 'utf8').trim(), { timeout: 15_000 })
-      .toMatch(/^\d+$/);
-    command.kill('SIGINT');
-    expect(await ended).toBe('SIGINT');
-    await expect.poll(() => gone(Number(readFileSync(file, 'utf8')))).toBe(true);
-  }, 30_000);
+      const command = spawn(
+        process.execPath,
+        ['--conditions=development', '--input-type=module', '-e', code],
+        { stdio: 'ignore' },
+      );
+      const ended = new Promise((done) => command.once('exit', (_, signal) => done(signal)));
+      await expect
+        .poll(() => existsSync(file) && readFileSync(file, 'utf8').trim(), { timeout: 15_000 })
+        .toMatch(/^\d+$/);
+      command.kill('SIGINT');
+      expect(await ended).toBe('SIGINT');
+      await expect.poll(() => gone(Number(readFileSync(file, 'utf8')))).toBe(true);
+    },
+    30_000,
+  );
 });

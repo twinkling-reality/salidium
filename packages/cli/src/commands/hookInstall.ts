@@ -988,14 +988,15 @@ export function installGitHooks(options: HookInstallOptions): HookInstallReport 
       });
       continue;
     }
-    if (existed && isSwitchedOff(hookPath, place)) {
+    const wasOff = existed && isSwitchedOff(hookPath, place);
+    if (wasOff) {
       if (!holdsNothing(removeManagedBlock(existingContent).next)) {
         allOk = false;
         entries.push({
           hook,
           status: 'refused',
           reason:
-            'the hook that is there is switched off, because it is not executable, and the check cannot run without it. Make it executable or take it away, then run this again',
+            'the hook that is there is switched off: it is not executable, so git does not start it, and the check would not run. Make it executable or take it away, then run this again',
           path: hookPath,
         });
         continue;
@@ -1005,12 +1006,15 @@ export function installGitHooks(options: HookInstallOptions): HookInstallReport 
     const effectiveRisk = failOnRisk ?? (hook === 'pre-push' ? 'high' : null);
     const block = buildGateBlock(hook, effectiveRisk);
     const merged = upsertManagedBlock(existingContent, block);
-    if (!merged.changed && existed && !isSwitchedOff(hookPath, place)) {
+    if (!merged.changed && existed && !wasOff) {
       entries.push({ hook, status: 'unchanged', path: hookPath });
       continue;
     }
+    const switched = dryRun ? 'would be' : 'is';
+    const on = wasOff ? { reason: `it was switched off, and ${switched} switched on again` } : {};
     if (dryRun) {
-      entries.push({ hook, status: existed ? 'would-update' : 'would-create', path: hookPath });
+      const status = existed ? 'would-update' : 'would-create';
+      entries.push({ hook, status, ...on, path: hookPath });
       continue;
     }
     const err = atomicWriteHookFile(hookPath, merged.next, mode);
@@ -1019,7 +1023,7 @@ export function installGitHooks(options: HookInstallOptions): HookInstallReport 
       entries.push({ hook, status: 'refused', reason: err, path: hookPath });
       continue;
     }
-    entries.push({ hook, status: existed ? 'updated' : 'created', path: hookPath });
+    entries.push({ hook, status: existed ? 'updated' : 'created', ...on, path: hookPath });
   }
 
   return { ok: allOk, dryRun, uninstall, failOnRisk, entries, place: kind };

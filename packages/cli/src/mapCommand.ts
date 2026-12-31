@@ -210,7 +210,7 @@ export function summary(map: ProjectMap): string {
   const modules = map.nodes.filter((n) => n.kind === 'module').length;
   const packages = map.nodes.filter((n) => n.kind === 'external-package').length;
   const lines = [
-    `Project map of ${map.repository.root} (experimental)`,
+    `Project map of ${shown(map.repository.root)} (experimental)`,
     `  commit ${map.repository.commit}, committed ${map.repository.commitTime}`,
     `  ${coverage.files} files, ${modules} modules, ${packages} external packages`,
     `  ${coverage.internalFileEdges} import edges between files, ${map.edges.length} edges in all`,

@@ -269,7 +269,7 @@ const VERSION: string = (() => {
  * running daemon. The compatibility type remains for the older explainer API surface.
  *
  * Not in `daemon.json`'s directory config either. `DaemonConfig` is resolved from flags and the
- * environment on each start — it describes how this process was launched, and a stop the reader
+ * environment on each start: it describes how this process was launched, and a stop the reader
  * picked in a browser is not that.
  */
 export interface StoredSettings {
@@ -445,7 +445,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   /*
    * The stop is read once, here, and the environment is folded into it once, here. Everything
    * downstream is handed a single answer to "when does the explainer run", so there is no second
-   * place that can decide differently — which is how the env escape and a stored preference would
+   * place that can decide differently, which is how the env escape and a stored preference would
    * otherwise drift apart.
    */
   const stored = readSettings(config.home, (reason) =>
@@ -1014,7 +1014,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   );
   const companionAuth = new CompanionCredentialVerifier(config.home, (reason) => log.warn(reason));
   const companionConfig = companionConfigReader(config.home);
-  const recentChecks = new RecentChecks({ registry, store, isPaused: backgroundWorkIsPaused });
+  const recentChecks = new RecentChecks({ registry, store, log, isPaused: backgroundWorkIsPaused });
   const triadBridge = new TriadBridge({
     userHome: config.userHome,
     recordedChecks: () => recentChecks.counts(),

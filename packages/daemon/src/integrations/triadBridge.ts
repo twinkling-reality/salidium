@@ -168,7 +168,7 @@ export class TriadBridge {
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
-  private readonly recordedChecks: () => RecordedChecks | undefined;
+  private readonly recordedChecks: (() => RecordedChecks | undefined) | undefined;
 
   private cachedStatus: TriadStatus | null = null;
   private cachedAt = 0;
@@ -192,8 +192,7 @@ export class TriadBridge {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TRIAD_TIMEOUT_MS;
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.now = options.now ?? Date.now;
-    this.recordedChecks =
-      options.recordedChecks ?? (() => ({ designChecks: 0, visualCaptures: 0 }));
+    this.recordedChecks = options.recordedChecks;
   }
 
   private async fetchJsonWithTimeout(url: string): Promise<{ ok: boolean; body: unknown }> {
@@ -406,9 +405,11 @@ export class TriadBridge {
     }
 
     const checkedAtIso = new Date(currentTime).toISOString();
-    const recorded = this.recordedChecks();
+    const recorded = this.recordedChecks?.();
     const checksCount = options.designChecksCount ?? recorded?.designChecks ?? null;
-    const capturesCount = options.visualCapturesCount ?? recorded?.visualCaptures;
+    // Where nobody records sessions, as in `salidium setup`, the captures are those on the disk.
+    const capturesCount =
+      options.visualCapturesCount ?? (this.recordedChecks ? recorded?.visualCaptures : 0);
 
     const [seorak, palate, noru] = await Promise.all([
       this.probeSeorak(checkedAtIso),

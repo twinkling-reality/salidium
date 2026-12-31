@@ -247,7 +247,10 @@ each file that is looked at would otherwise wait for one of their slices.
 
 A request for a session without such a checkpoint waits for `registry.ready`, which replays that
 session at once, beside the pass and in the same slices, so other requests are answered between them.
-Requests for one session share one replay. The operations endpoint never replays a session. The
+Requests for one session share one replay. While the store is optimized or rebuilt, the session waits
+for the end of that. When its texts are changed during each of three tries, or the disk is full, the
+request replays it in one piece. The links of a session wait in the same way for each related session,
+one after another. The operations endpoint never replays a session. The
 design checks and captures of the 32 newest sessions are counted behind the answer, only from
 sessions whose checkpoint is current. Until all of them are counted, `designChecksCount` is `null`
 and `visualCapturesCount` is left out.

@@ -676,7 +676,10 @@ describe('git hook installer', () => {
     install(repo);
     chmodSync(hookOf(repo), 0o644);
     expect(commitWithStub(repo, GATE_FIRED).status, 'control: git leaves it out').toBe(0);
-    expect(install(repo).entries[0]?.status).toBe('updated');
+    expect(install(repo).entries[0]).toMatchObject({
+      status: 'updated',
+      reason: 'it was switched off, and is switched on again',
+    });
     expect(commitWithStub(repo, GATE_FIRED).status).not.toBe(0);
   });
 

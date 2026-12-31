@@ -135,8 +135,8 @@ async function showSession(arg: string | undefined, argv: string[]): Promise<num
     try {
       return await api<SessionList>(`/api/sessions/search?q=${encodeURIComponent(query)}`);
     } catch (err) {
-      // A daemon started before this route existed answers 404, and the tempting fallback —
-      // filter the capped page — is the bug this replaced: it would answer from the newest 500
+      // A daemon started before this route existed answers 404, and the tempting fallback, to
+      // filter the capped page, is the bug this replaced: it would answer from the newest 500
       // rows again and not say it had. Name the cause instead.
       if (err instanceof Error && err.message.endsWith(': 404'))
         throw new Error('this daemon is older than the CLI; run `npx salidium restart`');
@@ -294,8 +294,8 @@ export function runAuditClaimsCommand(argv: string[]): number {
 export async function runReingestCommand(arg: string | undefined, argv: string[]): Promise<number> {
   /*
    * An adapter that learns to read something new helps nobody who already has a store.
-   * A finished session's file is skipped on every start — its inode and size still match the
-   * cursor, which is what makes a cold start of hundreds of transcripts take milliseconds — so
+   * A finished session's file is skipped on every start: its inode and size still match the
+   * cursor, which is what makes a cold start of hundreds of transcripts take milliseconds, so
    * the session keeps the thinner reading the adapter of the day produced, permanently.
    *
    * This writes durable jobs rather than deleting recovery cursors. It also includes paths
@@ -895,7 +895,7 @@ export async function runStorageCommand(
       );
       for (const project of measured.projects)
         process.stdout.write(
-          `  ${formatBytes(project.bytes).padStart(9)}  ${String(project.sessions).padStart(4)} ${project.sessions === 1 ? 'session ' : 'sessions'}  ${project.path || 'No project recorded'}\n`,
+          `  ${formatBytes(project.bytes).padStart(9)}  ${String(project.sessions).padStart(4)} ${project.sessions === 1 ? 'session ' : 'sessions'}  ${plainLine(project.path) || 'No project recorded'}\n`,
         );
       if (measured.projectsOmitted > 0)
         process.stdout.write(`  ${measured.projectsOmitted} more not listed.\n`);
@@ -938,7 +938,7 @@ export async function runStorageCommand(
         );
         for (const project of measured.projects) {
           process.stdout.write(
-            `  ${formatBytes(project.bytes).padStart(9)}  ${String(project.sessions).padStart(4)} ${project.sessions === 1 ? 'session ' : 'sessions'}  ${project.path || 'No project recorded'}\n`,
+            `  ${formatBytes(project.bytes).padStart(9)}  ${String(project.sessions).padStart(4)} ${project.sessions === 1 ? 'session ' : 'sessions'}  ${plainLine(project.path) || 'No project recorded'}\n`,
           );
         }
         if (measured.projectsOmitted > 0)

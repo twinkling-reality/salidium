@@ -922,14 +922,57 @@ describe('a session that somebody waits for', () => {
     store.close();
   });
 
-  it.each([
-    ['an agent works in it', { isLive: () => true }],
-    ['maintenance runs', { isClosed: () => true }],
-  ])('is left as it is when %s', async (_, options) => {
+  it('is left as it is when an agent works in it', async () => {
     const store = createSqliteStore(storePath());
     seedOldSession(store, 'one', 3);
-    await warmup(store, options).bringUp('claude-code:one');
+    await warmup(store, { isLive: () => true }).bringUp('claude-code:one');
     expect(store.pages.isRead('claude-code:one', REDUCER_VERSION)).toBe(false);
+    store.close();
+  });
+
+  it('waits for the end of maintenance, and is not read in one piece meanwhile', async () => {
+    const store = createSqliteStore(storePath());
+    seedOldSession(store, 'one', 3);
+    let isClosed = true;
+    const read = vi.spyOn(store, 'eventsAfter');
+    const work = warmup(store, { isClosed: () => isClosed, pausePollMs: 5 });
+    const ready = work.bringUp('claude-code:one');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(read).not.toHaveBeenCalled();
+    isClosed = false;
+    await ready;
+    expect(store.pages.isRead('claude-code:one', REDUCER_VERSION)).toBe(true);
+    store.close();
+  });
+
+  it('does not wait for room on a full disk', async () => {
+    const store = createSqliteStore(storePath());
+    seedOldSession(store, 'one', 3);
+    vi.spyOn(store, 'saveReplayedSession').mockImplementation(() => {
+      throw Object.assign(new Error('database or disk is full'), { errcode: 13 });
+    });
+    await warmup(store).bringUp('claude-code:one');
+    expect(store.pages.isRead('claude-code:one', REDUCER_VERSION)).toBe(false);
+    store.close();
+  });
+
+  it('has its turn in the background after its texts were changed at every try', async () => {
+    const store = createSqliteStore(storePath());
+    seedOldSession(store, 'one', 100);
+    const id = 'claude-code:one';
+    let isChanging = true;
+    const work: HistoryWarmup = warmup(store, {
+      ...slices,
+      yieldToLoop: async () => {
+        if (isChanging) work.outdate(id);
+      },
+    });
+    await work.bringUp(id);
+    expect(store.pages.isRead(id, REDUCER_VERSION)).toBe(false);
+    isChanging = false;
+    work.start();
+    await work.settled();
+    expect(store.pages.isRead(id, REDUCER_VERSION)).toBe(true);
     store.close();
   });
 });

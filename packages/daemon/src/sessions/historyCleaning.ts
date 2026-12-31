@@ -182,7 +182,8 @@ export class HistoryCleaning {
     const begun = this.withRenewal(this.begin(store), saved);
     if (!begun || !(await this.whenFree(() => store.saveHistoryCleaning(begun)))) return;
     let record = begun;
-    // The first question comes before any work: nothing may be read here until the start is.
+    // Whether this has to wait is asked before the first session is read, because at the start what
+    // agents did meanwhile is read first.
     this.sliceStart = 0;
     if (record.phase === 'sessions') {
       for (;;) {

@@ -1,12 +1,11 @@
 /**
  * Runs a test runner or an indexer, which works with the code of a repository: never through a shell,
- * with a limit for its time and for what it prints, and without leaving anything of it running.
+ * with a limit for its time and for what it prints, and without leaving its process group running.
  */
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { endGroup, signalGroup } from '@salidium/adapter-kit';
 
-/** How long a program has to end after it was asked to. */
-const GRACE_MS = 2_000;
 /** A program that left its group can hold the output open for as long as it likes. */
 const OUTPUT_WAIT_MS = 1_000;
 
@@ -72,28 +71,9 @@ export async function runProgram(
     return notStarted(error as NodeJS.ErrnoException);
   }
 
-  /** Whether any of it was there to get the signal. 0 only asks. */
-  const send = (signal: NodeJS.Signals | 0): boolean => {
-    if (child.pid === undefined) return false;
-    if (!HAS_GROUPS) return child.kill(signal);
-    try {
-      return process.kill(-child.pid, signal);
-    } catch {
-      return false;
-    }
-  };
   let ending: Promise<void> | undefined;
   const endAll = (): Promise<void> => {
-    ending ??= (async () => {
-      const until = Date.now() + GRACE_MS;
-      for (let there = send('SIGTERM'); there; there = send(0)) {
-        if (Date.now() >= until) {
-          send('SIGKILL');
-          return;
-        }
-        await sleep(20);
-      }
-    })();
+    ending ??= endGroup(child);
     return ending;
   };
 
@@ -102,7 +82,8 @@ export async function runProgram(
   const printed = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
   for (const name of ['stdout', 'stderr'] as const) {
     let bytes = 0;
-    child[name].on('data', (part: Buffer) => {
+    // Without a free file descriptor there is no output, and the error follows as an event.
+    child[name]?.on('data', (part: Buffer) => {
       bytes += part.length;
       if (bytes <= options.maxBytes) {
         printed[name].push(part);
@@ -117,13 +98,19 @@ export async function runProgram(
     void endAll();
   }, options.timeoutMs);
 
+  let isLeaving = false;
   const passOn = (signal: NodeJS.Signals): void => {
-    send(signal);
-    leaveSignals();
-    // Without another listener this process ends by the signal, as it would have without this one.
-    if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
+    // A person who presses Ctrl+C again does not want to wait any longer.
+    signalGroup(child, isLeaving ? 'SIGKILL' : signal);
+    if (isLeaving) return;
+    isLeaving = true;
+    void endAll().then(() => {
+      leaveSignals();
+      // Without another listener this process ends by the signal, as it would have without this one.
+      if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
+    });
   };
-  const atExit = (): void => void send('SIGKILL');
+  const atExit = (): void => void signalGroup(child, 'SIGKILL');
   const leaveSignals = (): void => {
     for (const signal of PASSED_ON) process.off(signal, passOn);
     process.off('exit', atExit);

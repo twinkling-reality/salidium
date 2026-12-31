@@ -1,4 +1,5 @@
 import { REDUCER_VERSION, type RunState } from '@salidium/core';
+import type { Logger } from '../logging/logger.ts';
 import type { SalidiumStore } from '../storage/salidiumStore.ts';
 import type { SessionRegistry } from './sessionRegistry.ts';
 
@@ -11,6 +12,7 @@ export interface RecordedChecks {
 export interface RecentChecksOptions {
   registry: SessionRegistry;
   store: SalidiumStore;
+  log: Logger;
   /** Maintenance: nothing is read until it ends. */
   isPaused?: () => boolean;
   clock?: () => number;
@@ -33,6 +35,7 @@ const REST_MS = 250;
 export class RecentChecks {
   private readonly registry: SessionRegistry;
   private readonly store: SalidiumStore;
+  private readonly log: Logger;
   private readonly isPaused: () => boolean;
   private readonly clock: () => number;
   /** Without `checks` when the session could not be read as it is. */
@@ -40,9 +43,10 @@ export class RecentChecks {
   private timer: NodeJS.Timeout | undefined;
   private closed = false;
 
-  constructor({ registry, store, isPaused, clock }: RecentChecksOptions) {
+  constructor({ registry, store, log, isPaused, clock }: RecentChecksOptions) {
     this.registry = registry;
     this.store = store;
+    this.log = log;
     this.isPaused = isPaused ?? (() => false);
     this.clock = clock ?? (() => performance.now());
   }
@@ -108,9 +112,13 @@ export class RecentChecks {
       const state = id && this.registry.readSession(id, { keep: false })?.state;
       if (!id || !state) return undefined;
       this.known.set(id, { seq: state.latestSeq, checks: checksOf(state) });
-    } catch {
-      // Asked again when the session goes on. Until then the status says that it does not know.
+    } catch (error) {
       if (!id) return undefined;
+      // Asked again when the session goes on. Until then the status says that it does not know.
+      this.log.warn('the checks of a session were not counted', {
+        sessionId: id,
+        err: String(error),
+      });
       this.known.set(id, { seq: this.store.latestSeq(id) });
     }
     return this.clock() - began;

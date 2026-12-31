@@ -977,8 +977,8 @@ function buildDependentsLookup(
 }
 
 /**
- * Detects when peer sessions in the same canonical repository (`mainRoot`) — across both
- * same-worktree (`sameWorktree: true`) and distinct-worktree (`sameWorktree: false`) lanes —
+ * Detects when peer sessions in the same canonical repository (`mainRoot`), across both
+ * same-worktree (`sameWorktree: true`) and distinct-worktree (`sameWorktree: false`) lanes,
  * overlap in their edited files (`sharedFiles`) or in files that import them (`sharedDependents`).
  */
 export function computeCrossLaneOverlaps(

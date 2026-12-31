@@ -118,7 +118,7 @@ export interface HttpServerDeps {
   /**
    * The choices that survive a restart. Optional because the routes are the only thing that needs
    * them, and a test that stands the server up to exercise one other route should not have to
-   * build a settings store to do it — without this, `/api/settings/*` simply is not there.
+   * build a settings store to do it: without this, `/api/settings/*` simply is not there.
    */
   settings?: {
     explainer: () => ExplainerSettings;
@@ -901,8 +901,8 @@ export function createHttpServer(deps: HttpServerDeps): Server {
      * and changing its shape breaks all of them, one of them silently. It must be tested before the
      * `/api/sessions/:id` pattern below, which would otherwise read `search` as a session id.
      *
-     * `limit=0` is a real request — the panel asking what the store holds while it shows rows it
-     * already has — so the floor is 0, not 1. NaN is guarded explicitly rather than clamped with
+     * `limit=0` is a real request (the panel asking what the store holds while it shows rows it
+     * already has), so the floor is 0, not 1. NaN is guarded explicitly rather than clamped with
      * Math.min, which passes it straight through to the SQL LIMIT.
      */
     if (req.method === 'GET' && url.pathname === '/api/sessions/search') {
@@ -919,7 +919,7 @@ export function createHttpServer(deps: HttpServerDeps): Server {
     }
     /*
      * The explainer's stop. A GET so the surface can open already showing what is in force, and a
-     * PUT because setting it twice is setting it once — this is a value being replaced, not an
+     * PUT because setting it twice is setting it once: this is a value being replaced, not an
      * action being taken, and a retried request must not compound.
      *
      * The body is parsed by the same schema the client sends, so a cadence the daemon does not
@@ -1001,6 +1001,9 @@ export function createHttpServer(deps: HttpServerDeps): Server {
           return json(res, 400, { error: `${name} must be a whole number, at least ${least}` });
       }
       await registry.ready(sessionId);
+      // It may have waited, as above.
+      if (gone.signal.aborted) return;
+      if (!stillPermitted(res)) return void res.destroy();
       switch (true) {
         case rest === '':
         case rest === 'snapshot': {

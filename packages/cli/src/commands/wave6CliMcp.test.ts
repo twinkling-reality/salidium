@@ -205,7 +205,7 @@ describe('Wave 6 CLI: scip import/inspect & --precise auto-detection', () => {
     };
     expect(await review()).toMatchObject({
       scipLoaded: true,
-      scipSource: 'in-repo',
+      scipSource: 'cached',
       buildComplete: true,
       notes: [],
     });

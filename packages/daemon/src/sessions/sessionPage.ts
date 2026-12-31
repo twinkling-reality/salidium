@@ -596,7 +596,8 @@ export class SessionPages {
       const [next] = this.wanted;
       if (!next || this.closed) return;
       const [id, waiting] = next;
-      await this.registry.ready(id);
+      // What cannot be read is met again below, where it counts as a session that was not compared.
+      await this.registry.ready(id).catch(() => undefined);
       if (this.closed) return;
       const before = JSON.stringify(this.changes.get(id)?.files);
       const isNew = JSON.stringify(this.readChanges(id).files) !== before;

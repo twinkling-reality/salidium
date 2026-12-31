@@ -2,7 +2,12 @@ import { type ChildProcess, type ChildProcessWithoutNullStreams, spawn } from 'n
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, delimiter, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { resolveTrustedExecutable, trustedPathEntries } from '@salidium/adapter-kit';
+import {
+  endGroup,
+  resolveTrustedExecutable,
+  signalGroup,
+  trustedPathEntries,
+} from '@salidium/adapter-kit';
 import {
   type ExplainerBackend as ExplainerBackendSelection,
   ExplainerModelSchema,
@@ -71,38 +76,8 @@ function explainerCwd(): string {
 
 /** Helper processes that run now. Each leads its own process group. */
 const running = new Set<ChildProcess>();
-/** How long a helper has to end by itself. Killed at once, Claude Code leaves a file behind. */
-const GRACE_MS = 2_000;
 /** How long its output may still come when it has ended, as from a wrapper that also logs it. */
 const LAST_WORDS_MS = 1_000;
-
-/** Whether the signal reached the group: a helper and everything it started. */
-function signalGroup(child: ChildProcess, signal: NodeJS.Signals | 0): boolean {
-  if (child.pid === undefined) return false;
-  try {
-    return process.kill(-child.pid, signal);
-  } catch {
-    // Windows knows no groups. There the helper itself is ended.
-    return signal === 0 ? false : child.kill(signal);
-  }
-}
-
-/**
- * Ends a helper and everything it started. An npm install of Codex is a small wrapper around the
- * real program, and ending the wrapper alone leaves the program running with the prompt.
- */
-async function endGroup(child: ChildProcess): Promise<void> {
-  if (child.pid === undefined) return;
-  for (const signal of ['SIGTERM', 'SIGKILL'] as const) {
-    signalGroup(child, signal);
-    const last = performance.now() + GRACE_MS;
-    while (performance.now() < last) {
-      const ended = child.exitCode !== null || child.signalCode !== null;
-      if (ended && !signalGroup(child, 0)) return;
-      await sleep(20);
-    }
-  }
-}
 
 // A group of its own no longer gets the interrupt of the terminal the daemon was started in.
 process.once('exit', () => {

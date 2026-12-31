@@ -1466,13 +1466,10 @@ export function findRepoScipFile(
   }
 
   const inRepoPath = resolve(repoRoot, SCIP_IN_REPO_REL_PATH);
-  const inRepo = indexFileSize(inRepoPath);
-  const cached = cachedPath ? indexFileSize(cachedPath) : 0;
   const prefix = pathPrefix ? { pathPrefix } : {};
-  // `scip import --in-repo` puts the same file in both places.
-  if (cachedPath && cached > 0)
-    return { filePath: cachedPath, source: inRepo === cached ? 'in-repo' : 'cached', ...prefix };
-  if (inRepo > 0) return { filePath: inRepoPath, source: 'in-repo', ...prefix };
+  if (cachedPath && indexFileSize(cachedPath) > 0)
+    return { filePath: cachedPath, source: 'cached', ...prefix };
+  if (indexFileSize(inRepoPath) > 0) return { filePath: inRepoPath, source: 'in-repo', ...prefix };
   return null;
 }
 

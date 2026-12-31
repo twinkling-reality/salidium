@@ -6,6 +6,7 @@ import { EventBuilder } from '@salidium/core/testing';
 import type { OperationsOverview } from '@salidium/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type DaemonHandle, startDaemon } from './daemon.ts';
+import { createLogger } from './logging/logger.ts';
 import { RecentChecks } from './sessions/recentChecks.ts';
 import { SessionRegistry } from './sessions/sessionRegistry.ts';
 import { createSqliteStore } from './storage/sqliteStore.ts';
@@ -108,7 +109,8 @@ describe('the counts of recorded checks', () => {
   function checksOn(root: string, isPaused?: () => boolean) {
     const store = createSqliteStore(join(root, 'salidium', 'salidium.db'));
     const registry = new SessionRegistry(store);
-    const checks = new RecentChecks({ registry, store, ...(isPaused ? { isPaused } : {}) });
+    const log = createLogger('silent');
+    const checks = new RecentChecks({ registry, store, log, ...(isPaused ? { isPaused } : {}) });
     closing.push(() => {
       checks.close();
       registry.close();
