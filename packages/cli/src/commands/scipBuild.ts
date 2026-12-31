@@ -3,7 +3,7 @@
  *
  * Security invariants:
  * - Strictly allowlisted local indexer binaries (`rust-analyzer`, `scip-python`, `scip-go`,
- *   `scip-typescript`) invoked via `execFile` ONLY (`shell: false`, zero shell interpolation).
+ *   `scip-typescript`) started without a shell (`runProgram`, zero shell interpolation).
  * - Strict language allowlist (`rust|python|go|ts|auto`), strict numeric timeout clamp
  *   (1,000 ms to 300,000 ms), bounded stdout/stderr cap (4 MB), sanitized minimal offline env
  *   (no cloud/API tokens, no proxy vars, `CARGO_NET_OFFLINE=true`, `PIP_NO_INDEX=1`,
@@ -13,7 +13,6 @@
  *   inside `0700`, refusing symlinks via `O_NOFOLLOW`).
  * - Gracefully reports unavailable local indexers with exact install guidance and zero crashes.
  */
-import { execFile } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -35,6 +34,7 @@ import {
 } from '@salidium/engine';
 import { safeRelPath, scrubText } from '@salidium/views';
 import { collectScrubRoots, engineDataDirs, resolveVerifiedRepoRoot } from './engineRuntime.ts';
+import { runProgram } from './runProgram.ts';
 
 export type ScipBuildLang = 'rust' | 'python' | 'go' | 'ts';
 export type ScipBuildLangArg = ScipBuildLang | 'auto';
@@ -309,72 +309,6 @@ function resolveExecutableOnPath(binary: string, pathEnv: string): string | null
   return null;
 }
 
-interface ExecOutcome {
-  readonly ok: boolean;
-  readonly timedOut: boolean;
-  readonly code: number | null;
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
-function runLimited(
-  binaryPath: string,
-  args: readonly string[],
-  options: {
-    readonly cwd: string;
-    readonly env: NodeJS.ProcessEnv;
-    readonly timeoutMs: number;
-  },
-): Promise<ExecOutcome> {
-  return new Promise((resolvePromise) => {
-    try {
-      execFile(
-        binaryPath,
-        [...args],
-        {
-          cwd: options.cwd,
-          env: options.env,
-          shell: false,
-          timeout: options.timeoutMs,
-          maxBuffer: MAX_BUFFER_BYTES,
-          encoding: 'utf8',
-          windowsHide: true,
-        },
-        (error, stdout, stderr) => {
-          const outStr = typeof stdout === 'string' ? stdout : '';
-          const errStr = typeof stderr === 'string' ? stderr : '';
-          if (!error) {
-            resolvePromise({ ok: true, timedOut: false, code: 0, stdout: outStr, stderr: errStr });
-            return;
-          }
-          const errObj = error as NodeJS.ErrnoException & {
-            killed?: boolean;
-            signal?: string | null;
-            code?: number | string;
-          };
-          const timedOut = Boolean(errObj.killed || errObj.signal === 'SIGTERM');
-          const code = typeof errObj.code === 'number' ? errObj.code : 1;
-          resolvePromise({
-            ok: false,
-            timedOut,
-            code,
-            stdout: outStr,
-            stderr: errStr || error.message,
-          });
-        },
-      );
-    } catch (error) {
-      resolvePromise({
-        ok: false,
-        timedOut: false,
-        code: 1,
-        stdout: '',
-        stderr: error instanceof Error ? error.message : String(error),
-      });
-    }
-  });
-}
-
 async function probeIndexer(
   desc: ScipIndexerDescriptor,
   cwd: string,
@@ -393,12 +327,13 @@ async function probeIndexer(
       },
     };
   }
-  const res = await runLimited(binaryPath, desc.probeArgs, {
+  const res = await runProgram(binaryPath, desc.probeArgs, {
     cwd,
     env,
     timeoutMs: PROBE_TIMEOUT_MS,
+    maxBytes: MAX_BUFFER_BYTES,
   });
-  if (!res.ok) {
+  if (res.code !== 0 || res.timedOut || res.tooMuch) {
     return {
       binaryPath: null,
       guidance: {
@@ -640,10 +575,11 @@ export async function buildScipIndexForRepo(options: ScipBuildOptions): Promise<
     );
 
     const indexerStartedAt = Date.now();
-    const execRes = await runLimited(chosenBinaryPath, args, {
+    const execRes = await runProgram(chosenBinaryPath, args, {
       cwd: execCwd,
       env,
       timeoutMs,
+      maxBytes: MAX_BUFFER_BYTES,
     });
 
     if (execRes.timedOut) {
@@ -658,9 +594,12 @@ export async function buildScipIndexForRepo(options: ScipBuildOptions): Promise<
       };
     }
 
-    if (!execRes.ok) {
+    if (execRes.code !== 0 || execRes.tooMuch) {
+      const said = execRes.tooMuch
+        ? 'it printed more than can be read, and was stopped'
+        : execRes.stderr || execRes.stdout || execRes.failed?.message || 'it printed nothing';
       const scrubbedErr = scrubText(
-        (execRes.stderr || execRes.stdout || 'non-zero exit').trim(),
+        said.trim(),
         [...scrubRoots, workDir, tmpdir()],
         MAX_STDERR_CHARS,
       );
@@ -670,7 +609,7 @@ export async function buildScipIndexForRepo(options: ScipBuildOptions): Promise<
         reason: 'indexer-failed',
         language: chosenProject.lang,
         binary: desc.binary,
-        detail: `${desc.binary} exited with code ${execRes.code ?? 1}: ${scrubbedErr}`,
+        detail: `${desc.binary} exited with ${execRes.signal ?? `code ${execRes.code ?? 1}`}: ${scrubbedErr}`,
         elapsedMs: elapsed(),
       };
     }
