@@ -17,6 +17,7 @@ import {
   runTestsCommand,
   runTourCommand,
 } from './engineCli.ts';
+import { runHookCommand } from './hookInstall.ts';
 import { runVerifyCommand } from './verify.ts';
 
 const ch = String.fromCharCode;
@@ -177,6 +178,16 @@ async function run(command: Command, argv: readonly string[]): Promise<string> {
   return text;
 }
 
+/** What a hook says while git commits, on the terminal of the person. */
+const runHook: Command = async (argv, { home, cwd, io }) => {
+  git(['add', '-A']);
+  try {
+    return await runHookCommand([...argv], { home, cwd, io });
+  } finally {
+    git(['reset', '--quiet']);
+  }
+};
+
 describe('repository text in the terminal', () => {
   for (const [index, [name, command, extra]] of COMMANDS.entries()) {
     const title = [name, ...extra].join(' ');
@@ -187,11 +198,17 @@ describe('repository text in the terminal', () => {
     });
   }
 
+  it('ATK-TEXT-01l: what a git hook says holds no control or bidirectional characters', async () => {
+    const text = await run(runHook, ['hook', 'run', 'pre-commit']);
+    expect(text).toContain('api-no-db');
+    expect(unsafe(text), text.slice(0, 80).replaceAll(ESC, '<ESC>')).toEqual([]);
+  });
+
   it('ATK-TEXT-02: JSON output escapes control characters', async () => {
     const wrong: string[] = [];
     for (const [name, command, extra] of COMMANDS) {
       const text = await run(command, [name, ...extra, '--json']);
-      const bad = unsafe(text).filter((u) => Number.parseInt(u.slice(2), 16) < 32);
+      const bad = unsafe(text);
       if (bad.length > 0) wrong.push(`${name} ${extra.join(' ')}: ${bad.join(' ')}`);
     }
     expect(wrong).toEqual([]);

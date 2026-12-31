@@ -28,6 +28,7 @@ import {
   loadCustomInvariantsFile,
   loadRepoContext,
   loadSessionActivityForRepo,
+  plainIo,
   resolveVerifiedRepoRoot,
 } from './engineRuntime.ts';
 import type { GitHookKind } from './hookInstall.ts';
@@ -246,8 +247,8 @@ export async function runGitHookGate(
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
   const roots = collectScrubRoots(home, cwd);
-  const out = options.io?.err ?? ((text: string) => process.stderr.write(text));
-  const say = (text: string) => out(`${scrubText(text, roots, 2_000)}\n`);
+  const { err } = plainIo(options.io);
+  const say = (text: string) => err(`${scrubText(text, roots, 2_000)}\n`);
   const doing = hook === 'pre-commit' ? 'commit' : 'push';
   try {
     const repoRoot = resolveVerifiedRepoRoot(cwd, roots);

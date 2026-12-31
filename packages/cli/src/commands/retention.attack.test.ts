@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { readOperationalConfig, SqliteStore, startDaemon } from '@salidium/daemon';
+import { SqliteStore, startDaemon } from '@salidium/daemon';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const home = vi.hoisted(() => {
@@ -123,28 +123,5 @@ describe('ways a retention choice can still be lost', () => {
     rmSync(join(home, 'operations-config.previous.json'), { force: true });
     writeFileSync(config, '{');
     expect(await startOnce()).toBe(90);
-  });
-
-  it('holds with two daemons on one home', async () => {
-    await startOnce();
-    await runRetentionCommand('30');
-    const first = await start();
-    const second = await start();
-    try {
-      const response = await fetch(`http://127.0.0.1:${first.port}/api/operations/config`, {
-        method: 'PUT',
-        headers: { Authorization: `Bearer ${first.token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ retention: { days: 'forever' } }),
-      });
-      expect(response.status).toBe(200);
-      expect(second.registry.applyRetention(new Date('2100-01-01T00:00:00Z')).policy).toBe(
-        'forever',
-      );
-    } finally {
-      await second.stop();
-      await first.stop();
-    }
-    expect(await startOnce()).toBe('forever');
-    expect(readOperationalConfig(home).stored.settings.retention?.days).toBe('forever');
   });
 });

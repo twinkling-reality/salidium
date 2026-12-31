@@ -205,7 +205,7 @@ async function mcp(name: string, args: Record<string, unknown> = {}): Promise<vo
       jsonrpc: '2.0',
       id: 1,
       method: 'tools/call',
-      params: { name, arguments: { path: repo, cwd: repo, ...args } },
+      params: { name, arguments: { cwd: repo, ...args } },
     } as never,
     home,
     { cwd: repo },
@@ -469,9 +469,11 @@ describe('session tools', () => {
     expect(leaks((c) => c.place === 'session branch', [...outputs])).toEqual([]);
   });
 
-  it('ATK-PRIV-37: session tool results name no absolute home path', () => {
+  // Unlike the engine tools, these say which working tree an answer is about, by its folder.
+  it('ATK-PRIV-37: session tool results name no folder but the repository of the session', () => {
     expect(
       only((name) => SESSION_TOOLS.includes(name))
+        .map(([name, text]) => [name, text.replaceAll(repo, '')] as const)
         .filter(([, text]) => text.includes(root))
         .map(([name, text]) => `${name}: ${text.split(root).length - 1} absolute paths`),
     ).toEqual([]);

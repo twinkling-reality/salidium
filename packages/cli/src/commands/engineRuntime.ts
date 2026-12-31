@@ -67,6 +67,8 @@ import {
   workingTreeTop,
 } from '@salidium/engine';
 import { displayName, type Loc, safeRelPath, scrubText } from '@salidium/views';
+import { plainText } from '../render.ts';
+import type { EngineCliIo } from './engineCli.ts';
 
 export interface EngineDataDirs {
   readonly baseDir: string;
@@ -301,6 +303,16 @@ export function scrubPayload<T>(value: T, roots: readonly string[], maxLen = 64_
     return out as T;
   }
   return value;
+}
+
+/**
+ * Where a command prints. Most of what these commands say holds names and code of a repository, which
+ * anybody can have written, so all of it is made safe for a terminal here.
+ */
+export function plainIo(io?: EngineCliIo): EngineCliIo {
+  const out = io?.out ?? ((text: string) => process.stdout.write(text));
+  const err = io?.err ?? ((text: string) => process.stderr.write(text));
+  return { out: (text) => out(plainText(text)), err: (text) => err(plainText(text)) };
 }
 
 /** What a command prints about the files that it does not cover to the end. Empty when there are none. */

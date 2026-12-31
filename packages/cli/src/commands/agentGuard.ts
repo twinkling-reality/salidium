@@ -18,7 +18,7 @@ import {
   workingTreeTop,
 } from '@salidium/engine';
 import { excludeReason, overlaySensitiveEntry, scrubText } from '@salidium/views';
-import { collectScrubRoots, loadRepoContext } from './engineRuntime.ts';
+import { collectScrubRoots, loadRepoContext, plainIo } from './engineRuntime.ts';
 import type { AgentGuardrailTarget } from './hookInstall.ts';
 import { GATE_FIRED, type HookRunOptions, readStdin, rulesFor } from './hookRun.ts';
 import { salidiumHome } from './shared.ts';
@@ -251,7 +251,7 @@ export async function runAgentGuard(
 ): Promise<number> {
   const home = options.home ?? salidiumHome;
   const roots = collectScrubRoots(home, options.cwd ?? process.cwd());
-  const err = options.io?.err ?? ((words: string) => process.stderr.write(words));
+  const { err } = plainIo(options.io);
   const say = (words: string) => err(`${scrubText(words, roots, 2_000)}\n`);
   try {
     const stdin =

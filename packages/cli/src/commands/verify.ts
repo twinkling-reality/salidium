@@ -8,13 +8,12 @@
  * - `AffectedTests` minimal proved vs heuristic selection
  * - Optional explicit `--run-tests` execution of ONLY `provedTests` via strictly allowlisted
  *   local test runner binaries (`vitest`, `node --test`, `cargo test`, `pytest`, `go test`)
- *   using `execFile` ONLY (`shell: false`, zero shell interpolation, never executing untrusted
+ *   without a shell (`runProgram`, zero shell interpolation, never executing untrusted
  *   `package.json` scripts automatically), with pass/fail attribution persisted to
  *   `session_attributions` in `drift.db`.
  *
  * It says PASS only for what it looked at: an edit, a rule or a test that was left out is INCOMPLETE.
  */
-import { execFile } from 'node:child_process';
 import {
   closeSync,
   existsSync,
@@ -60,7 +59,7 @@ import {
   type SessionRow,
   sessionNotPicked,
 } from '../showSession.ts';
-import type { EngineCliIo, EngineCliOptions } from './engineCli.ts';
+import type { EngineCliOptions } from './engineCli.ts';
 import {
   cleanPrefixes,
   dataFlowLines,
@@ -73,11 +72,13 @@ import {
   notReadLines,
   notSearchedLines,
   type PreciseTelemetry,
+  plainIo,
   rulesNotSeenBut,
   sayPreciseNotes,
   scrubPayload,
 } from './engineRuntime.ts';
 import { wrongGateFlag } from './gateFlags.ts';
+import { runProgram } from './runProgram.ts';
 import { salidiumHome } from './shared.ts';
 import { cargoTestArgs, goTests, holdsTests, readTestOutcome } from './testOutcome.ts';
 
@@ -624,7 +625,7 @@ function buildSanitizedTestEnv(pathEnv?: string): NodeJS.ProcessEnv {
   return env;
 }
 
-function execTestBinary(
+async function execTestBinary(
   cmd: ResolvedTestCommand,
   env: NodeJS.ProcessEnv,
   timeoutMs: number,
@@ -636,64 +637,46 @@ function execTestBinary(
   readonly output: string;
 }> {
   const started = performance.now();
-  return new Promise((resolvePromise) => {
-    try {
-      execFile(
-        cmd.binary,
-        [...cmd.args, ...extraArgs],
-        {
-          cwd: cmd.cwd,
-          env,
-          shell: false,
-          timeout: timeoutMs,
-          maxBuffer: TEST_MAX_BUFFER_BYTES,
-          encoding: 'utf8',
-          windowsHide: true,
-        },
-        (error, stdout, stderr) => {
-          const durationMs = Math.round((performance.now() - started) * 100) / 100;
-          const combined =
-            `${typeof stdout === 'string' ? stdout : ''}\n${typeof stderr === 'string' ? stderr : ''}`.trim();
-          if (!error) {
-            resolvePromise({ status: 'passed', exitCode: 0, durationMs, output: combined });
-            return;
-          }
-          const e = error as {
-            killed?: boolean;
-            signal?: string | null;
-            code?: number | string | null;
-          };
-          if (e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
-            const output = 'The runner printed more than can be read, and was stopped.';
-            resolvePromise({ status: 'unavailable', exitCode: null, durationMs, output });
-            return;
-          }
-          const timedOut = Boolean(e.killed || e.signal === 'SIGTERM');
-          // The program could not be started: it is gone, may not run, or needs one that is not there.
-          const notStarted =
-            e.code === 'ENOENT' || e.code === 'EACCES' || e.code === 126 || e.code === 127;
-          resolvePromise({
-            status: timedOut ? 'timeout' : notStarted ? 'unavailable' : 'failed',
-            exitCode: typeof e.code === 'number' ? e.code : 1,
-            durationMs,
-            output: combined || error.message,
-          });
-        },
-      );
-    } catch (error) {
-      resolvePromise({
-        status: 'failed',
-        exitCode: 1,
-        durationMs: Math.round((performance.now() - started) * 100) / 100,
-        output: error instanceof Error ? error.message : String(error),
-      });
-    }
+  const end = await runProgram(cmd.binary, [...cmd.args, ...extraArgs], {
+    cwd: cmd.cwd,
+    env,
+    timeoutMs,
+    maxBytes: TEST_MAX_BUFFER_BYTES,
   });
+  const durationMs = Math.round((performance.now() - started) * 100) / 100;
+  if (end.tooMuch) {
+    const output = 'The runner printed more than can be read, and was stopped.';
+    return { status: 'unavailable', exitCode: null, durationMs, output };
+  }
+  // The program could not be started: it is gone, may not run, or needs one that is not there.
+  const notStarted =
+    end.failed?.code === 'ENOENT' ||
+    end.failed?.code === 'EACCES' ||
+    end.code === 126 ||
+    end.code === 127;
+  return {
+    status: end.timedOut
+      ? 'timeout'
+      : end.code === 0
+        ? 'passed'
+        : notStarted
+          ? 'unavailable'
+          : 'failed',
+    exitCode: end.code ?? 1,
+    durationMs,
+    output:
+      `${end.stdout}\n${end.stderr}`.trim() ||
+      (end.failed?.message ??
+        (end.code === 0
+          ? ''
+          : `The runner printed nothing and ended with ${end.signal ?? end.code}.`)),
+  };
 }
 
 /**
  * Executes ONLY proved affected test files via strictly allowlisted local runner binaries
- * (`execFile` only, zero shell interpolation, bounded count/timeout/output).
+ * (no shell, bounded count/timeout/output). "Sandboxed" is said of the choice of what runs: a test is
+ * a program with the rights of the person, and nothing keeps it from writing elsewhere.
  */
 export async function runProvedTestsSandboxed(
   repoRoot: string,
@@ -860,10 +843,7 @@ export async function runVerifyCommand(
   const started = performance.now();
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
-  const io: EngineCliIo = options.io ?? {
-    out: (s) => process.stdout.write(s),
-    err: (s) => process.stderr.write(s),
-  };
+  const io = plainIo(options.io);
   const json = Boolean(options.json || argv.includes('--json'));
   const wrong = wrongGateFlag('verify', argv);
   if (wrong !== undefined) {
