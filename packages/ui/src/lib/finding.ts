@@ -1,5 +1,5 @@
 import type { Run, SessionPage } from '@salidium/protocol';
-import { endOf, isUnsure, kindOf, many } from './checkKind.ts';
+import { endOf, hasFailed, hasPassed, isUnsure, kindOf, many, scopeOf } from './checkKind.ts';
 
 /** What the record comes to, in a sentence or two. `bad`: something printed that it failed. */
 export interface Finding {
@@ -18,12 +18,21 @@ const LAST_WORD: Record<string, string> = {
   'Format check': 'the format check',
   Build: 'the build',
 };
-const theCheck = ({ check }: Run) => LAST_WORD[kindOf(check)] ?? 'the last check';
+/** The check in a sentence. Of tests it says of which file they were, when only those ran. */
+const theCheck = (run: Run) => {
+  const scope = kindOf(run.check) === 'Tests' && scopeOf(run);
+  return `${LAST_WORD[kindOf(run.check)] ?? 'the last check'}${scope ? ` in ${scope}` : ''}`;
+};
 const isTests = ({ check }: Run) => kindOf(check) === 'Tests';
+/** All tests that ran may have been only a part of them. */
+const isPart = (runs: readonly Run[]) => {
+  const tests = runs.filter(isTests);
+  return tests.length > 0 && tests.every(({ part }) => part);
+};
 const startsLarge = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 function failedOf(runs: readonly Run[]): Finding | undefined {
-  const failed = runs.filter((run) => run.end === 'failed' && !isUnsure(run));
+  const failed = runs.filter(hasFailed);
   const [first, second] = failed;
   if (!first) return undefined;
   if (failed.length > 2) return { text: `${failed.length} checks failed.`, bad: true };
@@ -48,19 +57,24 @@ function checksOf({ facts, way }: SessionPage): Finding {
   const failed = failedOf(runs);
   if (failed) return failed;
   if (runs.some(isUnsure)) return { text: 'One of the checks failed.' };
+  const broken = runs.find(({ broke }) => broke);
+  if (broken) return { text: `${endOf(broken)}, but the command reported an error.` };
 
   const lateFor = (run: Run) => {
     const later = after[run.after];
     return (later?.changed.length ?? 0) + (later?.more ?? 0);
   };
-  const passed = runs.filter(({ end }) => end === 'passed');
+  const passed = runs.filter(hasPassed);
   const behind = passed.filter(lateFor);
   const last = behind.find(isTests) ?? behind[0];
-  if (last)
+  if (last) {
+    const { changed = [], more } = after[last.after] ?? {};
+    const did = !more && changed.every(({ gone }) => gone) ? 'deleted' : 'changed';
     return {
-      text: `${many(lateFor(last), 'file')} changed after ${theCheck(last)} passed.`,
+      text: `${many(lateFor(last), 'file')} ${did} after ${theCheck(last)} passed.`,
       behind: true,
     };
+  }
 
   const without = runs.length - passed.length;
   const [first] = runs;
@@ -72,13 +86,12 @@ function checksOf({ facts, way }: SessionPage): Finding {
           : `${without} of ${many(runs.length, 'check')} ${without === 1 ? 'has' : 'have'} no result.`,
     };
   const isStill = runs.every((run) => after[run.after]?.held);
+  // A line that names the file or the number of its tests says by itself how much of them ran.
+  const isOpen = isPart(runs) && !(first && !runs[1] && (scopeOf(first) || first.counts?.passed));
   const how =
-    runs.length > 1
-      ? more
-        ? 'No check failed.'
-        : 'All checks passed.'
-      : first && `${endOf(first)}.`;
-  return { text: `${how}${isStill ? ' No later changes.' : ''}` };
+    runs.length > 1 ? (more ? 'No check failed' : 'All checks passed') : first && endOf(first);
+  const limit = isOpen ? `, but ${runs[1] ? 'the tests ' : ''}may have run only in part` : '';
+  return { text: `${how}${limit}.${isStill ? ' No later changes.' : ''}` };
 }
 
 /**

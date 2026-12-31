@@ -77,6 +77,7 @@ export function useFiles({ id, files: { list, more } }: SessionPage) {
   return {
     files,
     more: Math.max(0, list.length + more - files.length),
+    isLoaded: wanted.count > 0,
     load: () => setWanted(({ count }) => ({ count: Math.max(count, further.length) + 1 })),
   };
 }

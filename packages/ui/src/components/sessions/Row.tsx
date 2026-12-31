@@ -2,7 +2,7 @@ import { inOneLine, LABELS, type Mark, near } from '@salidium/core/facts';
 import type { SessionRow, SessionSummary } from '@salidium/protocol';
 import { Fragment, memo } from 'react';
 import { ageOf } from '../../lib/age.ts';
-import { kindOf, many } from '../../lib/checkKind.ts';
+import { hasFailed, isUnsure, kindOf, many } from '../../lib/checkKind.ts';
 import { NAMES } from '../names.ts';
 import { Soft, say, Time, Unseen, useAround } from '../session/parts.tsx';
 import { written } from '../session/Quoted.tsx';
@@ -75,17 +75,25 @@ export function needOf(
       ? { text: `“${inOneLine(question)}”`, isAsked: true }
       : { text: 'Asks a question' };
   }
-  if (group === 'unanswered')
-    return { text: row.end?.how === 'error' ? 'Ended with an error' : 'Stopped without an answer' };
-  if (group === 'red') {
-    const failed = row.run?.counts?.failed;
-    const kind = kindOf(row.run?.check ?? '');
+  if (group === 'unanswered') {
+    const { how, error } = row.end ?? {};
+    if (how === 'error') return { text: 'Ended with an error' };
+    if (how === 'stopped') return { text: error ? 'It was stopped' : 'You stopped it' };
+    return { text: 'Stopped without an answer' };
+  }
+  if (group === 'red' && row.run) {
+    const { run } = row;
+    const [kind, failed] = [kindOf(run.check), run.counts?.failed];
+    if (isUnsure(run)) return { text: 'One of the checks failed' };
+    // What it printed passed, and the command itself ended with an error.
+    if (!hasFailed(run)) return { text: `${kind} ended with an error` };
     return { text: failed ? `${many(failed, 'test')} failed` : `${kind} failed`, bad: true };
   }
   if (group === 'behindRun' && row.late) {
-    const { names, more, check } = row.late;
+    const { names, more, check, gone } = row.late;
     const after = kindOf(check) === 'Tests' ? 'tests' : 'check';
-    return { text: `${many(names.length + more, 'file')} changed after the ${after}` };
+    const did = gone === 'all' ? 'deleted' : 'changed';
+    return { text: `${many(names.length + more, 'file')} ${did} after the ${after}` };
   }
   return undefined;
 }

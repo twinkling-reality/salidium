@@ -37,7 +37,15 @@ import {
   Unseen,
   useAround,
 } from './parts.tsx';
-import { CheckLine, isSure, limitsOf, StartedLine, Unsures } from './RecordChecks.tsx';
+import {
+  CheckLine,
+  isSure,
+  limitsAsOne,
+  limitsOfAll,
+  StartedLine,
+  Unsures,
+  unsureBetween,
+} from './RecordChecks.tsx';
 import { FileEntry, type FileRow, fileRows, namesOf } from './RecordFiles.tsx';
 import { isOpen } from './Step.tsx';
 import { useFiles } from './useFiles.ts';
@@ -54,9 +62,10 @@ interface Entry {
   at: string;
   rank: 0 | 1 | 2;
   file?: FileRow;
-  /** A check that passed, and nothing else is to be said of it. */
-  isQuiet?: boolean;
-  draw: () => ReactNode;
+  /** A check that passed, and what limits it in words that can be said of several at once. */
+  passed?: { run: Run; limits: string };
+  /** `isSaid`: what limits it stands below several of them. */
+  draw: (isSaid?: boolean) => ReactNode;
 }
 
 /** What has no time of its own stands last. */
@@ -72,7 +81,7 @@ function laterOf({ facts: { runs, after } }: SessionPage) {
   return [...from]
     .flatMap(([n, at]) => {
       const one = after[n];
-      return one ? [{ from: at, ...one }] : [];
+      return one ? [{ n, from: at, ...one }] : [];
     })
     .toSorted((a, b) => timeOf(a.from) - timeOf(b.from));
 }
@@ -281,6 +290,8 @@ function entriesOf(
     return run && Date.parse(run.at) > Date.parse(row.at) ? run.at : undefined;
   };
   const lastOf = new Map<number, Run>(runs.map((run) => [run.after, run]));
+  const later = laterOf(page);
+  const unsures = new Map(later.map((one, at) => [one.n, unsureBetween(one, later[at + 1])]));
   const end = turns.at(-1)?.end;
   return [
     ...rows.map((row): Entry => {
@@ -328,16 +339,17 @@ function entriesOf(
       : []),
     ...keyed(runs, ({ command, where }) => `${command} ${where?.name ?? ''}`).map(
       ([key, run]): Entry => {
-        const after = facts.after[run.after];
-        const unsure = after && lastOf.get(run.after) === run && !isSure(after) ? after : undefined;
+        const own = lastOf.get(run.after) === run ? unsures.get(run.after) : undefined;
+        const unsure = own && !isSure(own) ? own : undefined;
+        const limits = unsure ? undefined : limitsAsOne(page, run);
         return {
           key: `check ${key}`,
           at: run.at,
           rank: 1,
-          isQuiet: run.end === 'passed' && !unsure && limitsOf(page, run).length === 0,
-          draw: () => (
+          passed: limits === undefined ? undefined : { run, limits },
+          draw: (isSaid) => (
             <>
-              <CheckLine page={page} run={run} after={after} />
+              <CheckLine page={page} run={run} after={facts.after[run.after]} isSaid={isSaid} />
               {unsure && <UnsureLines page={page} of={unsure} later />}
             </>
           ),
@@ -485,17 +497,22 @@ function UnsureLines({
 function Entries({
   entries,
   more,
+  isLoaded,
   load,
 }: {
   entries: readonly Entry[];
   /** So many further files are not on the page yet. They changed before all others. */
   more: number;
+  /** Some of them were asked for already. The next ones come on a press. */
+  isLoaded: boolean;
   load: () => void;
 }) {
   const days = new Set(entries.flatMap(({ at }) => (at ? say.day(at) : [])));
   const out: ReactNode[] = [];
   let [day, isFirst] = ['', true];
-  const put = ({ key, at, draw }: Entry) => {
+  /** The check behind which a fold stands. Its first file is another one once earlier ones are loaded. */
+  let behind = '';
+  const put = ({ key, at, draw }: Entry, isSaid?: boolean) => {
     const next = at ? say.day(at) : day;
     if (days.size > 1 && next !== day)
       out.push(
@@ -504,7 +521,7 @@ function Entries({
         </p>,
       );
     day = next;
-    out.push(<Fragment key={key}>{draw()}</Fragment>);
+    out.push(<Fragment key={key}>{draw(isSaid)}</Fragment>);
   };
   const flush = (files: readonly Entry[]) => {
     const isKept = ({ file }: Entry, at: number) =>
@@ -520,8 +537,12 @@ function Entries({
     const n = hidden.reduce((sum, { file }) => sum + (file?.files.length ?? 0), further);
     if (n)
       out.push(
-        <div className="sp-further" key={`further ${files[0]?.key}`}>
-          <Line className="is-text" name={say.andMore(n, 'file')}>
+        <div className="sp-further" key={`further ${behind}`}>
+          <Line
+            className="is-text"
+            name={say.andMore(n, 'file')}
+            onOpen={further > 0 && !isLoaded ? load : undefined}
+          >
             {further > 0 && (
               <button type="button" className="sp-press" onClick={load}>
                 {say.andMore(further, 'file')}
@@ -535,43 +556,47 @@ function Entries({
       );
     for (const one of files) if (!hidden.includes(one)) put(one);
   };
-  const flushQuiet = (checks: readonly Entry[]) => {
+  const flushPassed = (checks: readonly Entry[]) => {
     const shown = checks.length > PASSED + 1 ? checks.slice(0, PASSED) : checks;
     const rest = checks.slice(shown.length);
-    for (const one of shown) put(one);
+    const isSaid = checks.length > 1;
+    const limits = isSaid ? limitsOfAll(checks.flatMap(({ passed }) => passed?.run ?? [])) : [];
+    for (const one of shown) put(one, isSaid);
+    behind = shown[0]?.key ?? '';
     if (rest.length)
       out.push(
-        <Line
-          key={`checks ${rest[0]?.key}`}
-          className="is-text"
-          name={say.andMore(rest.length, 'check')}
-        >
+        <Line key={`checks ${behind}`} className="is-text" name={say.andMore(rest.length, 'check')}>
           {rest.map(({ key, draw }) => (
-            <Fragment key={key}>{draw()}</Fragment>
+            <Fragment key={key}>{draw(isSaid)}</Fragment>
           ))}
         </Line>,
       );
+    if (limits.length)
+      out.push(
+        <div className="sp-ln-below" key={`limits ${behind}`}>
+          {limits.map((note) => (
+            <p key={note}>{note}</p>
+          ))}
+        </div>,
+      );
   };
-  // What stands together: changes up to the next check, or checks that passed without a change between.
+  // What stands together: changes up to the next check, or checks that passed without a change
+  // between them and with the same limits.
   let together: Entry[] = [];
-  let isQuiet = false;
+  let same: string | undefined;
   const end = () => {
-    if (isQuiet) flushQuiet(together);
-    else flush(together);
+    if (same === undefined) flush(together);
+    else flushPassed(together);
     together = [];
   };
   for (const entry of entries) {
-    if (entry.rank === 1 && !entry.isQuiet) {
-      end();
-      isQuiet = false;
+    const limits = entry.passed?.limits;
+    if (limits !== same || (entry.rank === 1 && limits === undefined)) end();
+    same = limits;
+    if (entry.rank === 1 && limits === undefined) {
+      behind = entry.key;
       put(entry);
-      continue;
-    }
-    if (Boolean(entry.isQuiet) !== isQuiet) {
-      end();
-      isQuiet = Boolean(entry.isQuiet);
-    }
-    together.push(entry);
+    } else together.push(entry);
   }
   end();
   if (isFirst && more) flush([]);
@@ -682,7 +707,7 @@ export function Record({
   children: ReactNode;
 }) {
   const { facts, state } = page;
-  const { files, more, load } = useFiles(page);
+  const { files, more, isLoaded, load } = useFiles(page);
   const joined = useRef<ReadonlySet<string>>(new Set());
   const all = fileRows(files, joined.current);
   useLayoutEffect(() => {
@@ -750,6 +775,7 @@ export function Record({
           <Entries
             entries={entriesOf(page, all, namesOf(files), absent, load)}
             more={Math.max(0, more - absent.named.length - absent.more)}
+            isLoaded={isLoaded}
             load={load}
           />
           {stashes && <Line className="is-text" name={stashes} />}

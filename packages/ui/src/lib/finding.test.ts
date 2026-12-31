@@ -25,10 +25,8 @@ describe('the finding over the record', () => {
     ['blind', '6 of 7 checks have no result.'],
     ['whichFailed', 'One of the checks failed.'],
     ['withheld', 'Tests, no result recorded.'],
-  ])('of the example %s is what was recorded', (name, text) => {
-    const example = examplePages[name];
-    if (!example) throw new Error(`no example ${name}`);
-    expect(says(example.page).text).toBe(text);
+  ] as const)('of the example %s is what was recorded', (name, text) => {
+    expect(says(examplePages[name].page).text).toBe(text);
   });
 
   it('is red only where something printed that it failed', () => {
@@ -53,6 +51,40 @@ describe('the finding over the record', () => {
       wrote: [{ what: 'npm run generate', times: 1 }],
     }));
     expect(says({ ...page, facts: { ...page.facts, after } }).text).toBe('48 tests passed.');
+  });
+});
+
+describe('the finding over tests that may have run only in part', () => {
+  const { page } = examplePages.passed;
+  const [run] = page.facts.runs;
+  if (!run) throw new Error('the example has no run');
+  const part = { part: true, counts: undefined } as const;
+  const [ofFile, ofName, whole] = [
+    { ...run, ...part, command: 'npx vitest run src/cart.test.ts' },
+    { ...run, ...part, command: 'npm test -- -t cart' },
+    { ...run, command: 'npm test' },
+  ];
+  const lint = { ...run, check: 'eslint', command: 'npx eslint .' };
+  const over = (runs: Run[], after = page.facts.after) =>
+    says({ ...page, facts: { ...page.facts, runs, after } }).text;
+  const none = page.facts.after.map((one) => ({ ...one, held: undefined }));
+
+  it.each([
+    [[ofFile], 'Tests passed in cart.test.ts.'],
+    [[ofName], 'Tests passed, but may have run only in part.'],
+    [[{ ...ofName, counts: { passed: 3 } }], '3 tests passed.'],
+    [[ofFile, ofName], 'All checks passed, but the tests may have run only in part.'],
+    [[lint, ofFile], 'All checks passed, but the tests may have run only in part.'],
+    [[ofFile, whole], 'All checks passed.'],
+  ])('says so where no line does it', (runs, text) => {
+    expect(over(runs, none)).toBe(text);
+  });
+
+  it('names the file of the tests that did not see a change', () => {
+    const changed = [{ path: 'src/a.ts', at: run.at, kind: 'code' as const }];
+    const after = none.map((one) => ({ ...one, changed }));
+    expect(over([ofFile], after)).toBe('1 file changed after the tests in cart.test.ts passed.');
+    expect(over([whole], after)).toBe('1 file changed after the tests passed.');
   });
 });
 

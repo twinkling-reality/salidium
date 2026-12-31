@@ -1,8 +1,8 @@
-import { near, type Piece, pieces } from '@salidium/core/facts';
+import { LABELS, near, type Piece, pieces } from '@salidium/core/facts';
 import type { ChangedFile, SessionPage } from '@salidium/protocol';
 import { createContext, type ReactNode, useContext } from 'react';
-import { turn, useOpened } from './moves.ts';
-import { lead, placeOf, Soft } from './parts.tsx';
+import { isFold, turn, useOpened } from './moves.ts';
+import { Ending, lead, placeOf, Soft } from './parts.tsx';
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const folderOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1);
@@ -60,16 +60,17 @@ export function useNamed(name: string): boolean {
 
 /**
  * The name of a changed file inside of words. A press opens its lines in the record beside the words
- * and another one closes them. The name of a folder leads to its first file. `data-of`: what lights
- * up with it, there and here.
+ * and another one closes them. The name of a folder leads to its files, with each press to the next.
+ * `data-of`: what lights up with it, there and here.
  */
 export function Name({ name }: { name: string }) {
   const quotes = useContext(QuotesContext);
   const places = (quotes && filesAt(quotes, name))?.map(({ path }) => placeOf.file(path)) ?? [];
-  const [first = '', ...others] = places;
-  const isOpen = useOpened((s) => s.places.has(first));
-  if (!first) return <Soft text={name} />;
-  const isOne = others.length === 0;
+  const at = useOpened((s) => places.findIndex((place) => s.places.has(place)));
+  const next = places[(at + 1) % places.length];
+  if (!next) return <Soft text={name} />;
+  const isOne = places.length === 1;
+  const isOpen = isOne && at === 0;
   return (
     <button
       type="button"
@@ -77,13 +78,14 @@ export function Name({ name }: { name: string }) {
       aria-expanded={isOne ? isOpen : undefined}
       data-of={places.join(' ')}
       onClick={({ currentTarget: pressed, detail }) => {
-        const open = isOne && isOpen ? document.getElementById(first) : null;
-        if (open instanceof HTMLDetailsElement) turn(open, false, pressed);
+        const open = isOpen ? document.getElementById(next) : null;
+        if (isFold(open)) turn(open, false, pressed);
         // A press of the keyboard has no place. It goes along, and Esc brings it back.
-        else lead(first, { pressed, stay: detail > 0 });
+        else lead(next, { pressed, stay: detail > 0 });
       }}
     >
       <Soft text={name} />
+      {!isOne && <Ending>{LABELS.toFile}</Ending>}
     </button>
   );
 }

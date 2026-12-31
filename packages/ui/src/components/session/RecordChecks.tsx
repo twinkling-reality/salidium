@@ -1,6 +1,6 @@
 import { copiedFailure, cut, near } from '@salidium/core/facts';
 import type { After, Facts, Run, SessionPage } from '@salidium/protocol';
-import { calledOf, endOf, isUnsure, scopeOf } from '../../lib/checkKind.ts';
+import { calledOf, endOf, hasFailed, scopeOf } from '../../lib/checkKind.ts';
 import { NAMES } from '../names.ts';
 import { Line } from './Line.tsx';
 import { Absent, CopyPress, keyed, Printed, Raw, Soft, Some, say } from './parts.tsx';
@@ -13,6 +13,17 @@ export function limitsOf(page: SessionPage, run: Run): string[] {
   const others = new Set<string>(say.notes(page, { ...run, part: undefined }));
   return all.filter((note) => others.has(note));
 }
+
+/** What limits a check that passed, where it can be said of several at once. Else `undefined`. */
+export function limitsAsOne(page: SessionPage, run: Run): string | undefined {
+  if (run.end !== 'passed') return undefined;
+  const own = limitsOf(page, { ...run, part: undefined, where: undefined });
+  return own.length ? undefined : limitsOf(page, run).join('\n');
+}
+
+/** The same, said once for all of them. */
+export const limitsOfAll = (runs: readonly Run[]): string[] =>
+  say.ofAll(runs.map((run) => (scopeOf(run) ? { ...run, part: undefined } : run)));
 
 /** The tests that failed, with what they printed. */
 function Failed({ page, run }: { page: SessionPage; run: Run }) {
@@ -51,13 +62,24 @@ function Failed({ page, run }: { page: SessionPage; run: Run }) {
 
 /**
  * The last run of a check. A line leads from it to the right: what stands below came later. What
- * failed in it and what limits its result stand below it, and what it printed opens.
+ * failed in it and what limits its result stand below it, and what it printed opens. `isSaid`: what
+ * limits it stands below several of them.
  */
-export function CheckLine({ page, run, after }: { page: SessionPage; run: Run; after?: After }) {
-  const isBad = run.end === 'failed' && !isUnsure(run);
+export function CheckLine({
+  page,
+  run,
+  after,
+  isSaid = false,
+}: {
+  page: SessionPage;
+  run: Run;
+  after?: After;
+  isSaid?: boolean;
+}) {
+  const isBad = hasFailed(run);
   const [again, output] = [say.again(run, say.shown(page)), say.output(run)];
   const text = run.printed?.text;
-  const limits = limitsOf(page, run);
+  const limits = isSaid ? [] : limitsOf(page, run);
   const held = after && say.held(after);
   const end = endOf(run);
   return (
@@ -143,12 +165,40 @@ export function StartedLine({ page, one }: { page: SessionPage; one: Facts['star
   );
 }
 
-type Unsure = Pick<After, 'wrote' | 'perhaps' | 'shared'> & {
+export type Unsure = Pick<After, 'wrote' | 'perhaps' | 'shared'> & {
   less?: Partial<Record<'wrote' | 'perhaps' | 'shared', number>>;
 };
 
 export const isSure = ({ wrote, perhaps, shared = [] }: Unsure) =>
   !wrote.length && !perhaps.length && !shared.length;
+
+/**
+ * What may have changed after a check and before the `next` one. What came after a later check came
+ * after each earlier one too, so of an earlier one only the rest is left.
+ */
+export function unsureBetween(own: Unsure, next?: Unsure): Unsure {
+  if (!next) return own;
+  const less: Unsure['less'] = {};
+  const rest = <T,>(name: 'wrote' | 'perhaps' | 'shared', nameOf: (one: T) => string) => {
+    const [mine, theirs] = [own, next].map((of) => (of[name] ?? []) as T[]) as [T[], T[]];
+    const known = new Set(theirs.map(nameOf));
+    const n = mine.length + (own.less?.[name] ?? 0) - theirs.length - (next.less?.[name] ?? 0);
+    const list = mine.filter((one) => !known.has(nameOf(one))).slice(0, Math.max(0, n));
+    if (n > list.length) less[name] = n - list.length;
+    return list;
+  };
+  const times = new Map(next.wrote.map((one) => [one.what, one.times]));
+  const before = own.wrote.flatMap(({ what, times: n }) => {
+    const later = times.get(what);
+    return later !== undefined && n > later ? [{ what, times: n - later }] : [];
+  });
+  return {
+    wrote: [...rest<Unsure['wrote'][number]>('wrote', ({ what }) => what), ...before],
+    perhaps: rest<string>('perhaps', (path) => path),
+    shared: rest<string>('shared', (path) => path),
+    less,
+  };
+}
 
 /** What may have changed, by name: the record does not say whether it did. */
 export function Unsures({ page, of, later }: { page: SessionPage; of: Unsure; later: boolean }) {

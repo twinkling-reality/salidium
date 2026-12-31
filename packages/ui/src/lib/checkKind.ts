@@ -1,4 +1,4 @@
-import type { Run } from '@salidium/protocol';
+import type { Run, ShortRun } from '@salidium/protocol';
 
 const KINDS: ReadonlyArray<[of: RegExp, kind: string]> = [
   [/\b(?:tsc|vue-tsc|mypy|pyright|type-?check|ty check)\b/i, 'Type check'],
@@ -41,14 +41,35 @@ export function scopeOf({ part, command }: Pick<Run, 'part' | 'command'>): strin
 export const isUnsure = ({ among, amongStep }: Pick<Run, 'among' | 'amongStep'>) =>
   among !== undefined || amongStep !== undefined;
 
+/** Why the numbers that stand at a run may be those of another step of its command. */
+const OF_ANOTHER: ReadonlySet<Run['why']> = new Set<Run['why']>([
+  'result-shared',
+  'failure-shared',
+  'maybe-skipped',
+]);
+
+/** That it failed is recorded: by how it ended, or by the failed tests that it printed before. */
+export const hasFailed = (run: Run | ShortRun): boolean =>
+  !isUnsure(run) &&
+  (run.end === 'failed' ||
+    (run.end === 'unknown' &&
+      Boolean(run.counts?.failed) &&
+      !run.conflict &&
+      !OF_ANOTHER.has(run.why)));
+
+/** It passed, or what it printed shows that all of its tests did. */
+export const hasPassed = ({ end, why, counts }: Run): boolean =>
+  end === 'passed' || (end === 'unknown' && why === 'tests-only' && Boolean(counts?.passed));
+
 /** How one check ended, in the few words of a line. What limits that stands below it. */
 export function endOf(run: Run): string {
-  const { check, end, counts } = run;
+  const { check, counts } = run;
   const called = calledOf(check);
   if (isUnsure(run)) return `${called} may have failed`;
-  if (end === 'unknown') return `${called}, no result recorded`;
-  const n = end === 'failed' ? counts?.failed : counts?.passed;
+  const isBad = hasFailed(run);
+  if (!isBad && !hasPassed(run)) return `${called}, no result recorded`;
+  const n = isBad ? counts?.failed : counts?.passed;
   const what = kindOf(check) === 'Tests' && n ? many(n, 'test') : called;
   const scope = scopeOf(run);
-  return `${what} ${end}${scope ? ` in ${scope}` : ''}`;
+  return `${what} ${isBad ? 'failed' : 'passed'}${scope ? ` in ${scope}` : ''}`;
 }

@@ -14,6 +14,7 @@ export function Line({
   size,
   className = '',
   wide = false,
+  onOpen,
   children,
 }: {
   id?: string;
@@ -24,6 +25,7 @@ export function Line({
   size?: ReactNode;
   className?: string;
   wide?: boolean;
+  onOpen?: () => void;
   children?: ReactNode;
 }) {
   const inside = (
@@ -41,7 +43,11 @@ export function Line({
       </div>
     );
   return (
-    <details className={`sp-ln-of ${wide ? 'is-wide' : ''}`.trim()} id={id}>
+    <details
+      className={`sp-ln-of ${wide ? 'is-wide' : ''}`.trim()}
+      id={id}
+      onToggle={onOpen && (({ currentTarget }) => currentTarget.open && onOpen())}
+    >
       <summary className={own} data-of={of}>
         {inside}
         <Icon name="close" />
