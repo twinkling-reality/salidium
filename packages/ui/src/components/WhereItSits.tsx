@@ -126,7 +126,7 @@ export function WhereItSits({
       />
       <Unplaced title="Outside Git" files={outside.filter(({ path }) => !isNoisePath(path))} />
       {scratch.length > 0 && (
-        <section aria-label="Scratch and memory files">
+        <section aria-label="Scratch Files">
           <Fold
             className="sp-others"
             summary={`${say.many(scratch.length, 'file')} for scratch or memory, outside a Git repository`}
@@ -135,7 +135,7 @@ export function WhereItSits({
           </Fold>
         </section>
       )}
-      <section aria-label="About this map" className="sp-notes">
+      <section aria-label="About This Map" className="sp-notes">
         {links.mapElementsWithheld > 0 && (
           <p className="sp-note">Some names are left out, because they look like secrets.</p>
         )}

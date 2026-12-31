@@ -66,7 +66,7 @@ function Exports({
   };
   const rules = constraints?.constraints ?? [];
   return (
-    <Group title="Take along">
+    <Group title="Export">
       <div className="ex-acts">
         <button
           type="button"
@@ -141,7 +141,7 @@ function Tests({ of, openCode }: { of: AffectedTestsDto; openCode: OpenCode }) {
   return (
     <>
       {uncoveredEntrypoints.length > 0 && (
-        <Group title="Without a test">
+        <Group title="Without A Test">
           <Few list={uncoveredEntrypoints}>
             {({ path, reason, loc }) => (
               <Row
@@ -155,7 +155,7 @@ function Tests({ of, openCode }: { of: AffectedTestsDto; openCode: OpenCode }) {
         </Group>
       )}
       {(tests.length > 0 || suggestedCommand) && (
-        <Group title="Affected tests" testId="review-affected-tests-bar">
+        <Group title="Affected Tests" testId="review-affected-tests-bar">
           <Few list={tests}>
             {(one) => (
               <Row
@@ -207,7 +207,7 @@ function Reached({ of, openCode }: { of: ChangeReviewDto['blastRadius']; openCod
       }));
   if (all.length === 0 && notes.length === 0) return null;
   return (
-    <Group title="Can be affected" testId="review-impact-paths">
+    <Group title="Can Be Affected" testId="review-impact-paths">
       <Few list={all}>
         {({ targetLabel, targetLoc, hops, direction }) => (
           <OpenRow
@@ -292,7 +292,7 @@ export function ChangeReviewPanel({
     <div className="ex-list" data-testid="explorer-review-panel">
       <h2 className="sr-only">{review.dirty ? 'Edits' : 'Clean working tree'}</h2>
       {broken.length > 0 && (
-        <Group title="Broken rules" testId="review-invariant-violations">
+        <Group title="Broken Rules" testId="review-invariant-violations">
           <Few list={broken}>
             {({ ruleId, message, evidence }) => (
               <Row
@@ -311,7 +311,7 @@ export function ChangeReviewPanel({
         </Group>
       )}
       {gone.length > 0 && (
-        <Group title="Gone but still used">
+        <Group title="Gone But Used">
           <Few list={gone}>
             {({ name, path, uses }) => (
               <Row
@@ -325,7 +325,7 @@ export function ChangeReviewPanel({
           </Few>
         </Group>
       )}
-      <Group title="Changed files">
+      <Group title="Changed Files">
         {isClean && (
           <p className="sp-note">
             {review.dirty ? 'No edit that could be read.' : 'Working tree matches committed HEAD.'}
@@ -377,7 +377,7 @@ export function ChangeReviewPanel({
         </Group>
       )}
       {soundnessDeltas.length > 0 && (
-        <Group title="Unsure calls">
+        <Group title="Unsure Calls">
           <Few list={soundnessDeltas}>
             {({ name, path, loc, beforeOpen, afterOpen }) => (
               <Row
@@ -393,7 +393,7 @@ export function ChangeReviewPanel({
       )}
       {(flows.length > 0 || summary.dataflowScope) && (
         <Flows
-          title="Data flows in these edits"
+          title="Data Flows"
           list={flows}
           total={summary.dataflowFindingsCount}
           scope={summary.dataflowScope}
@@ -401,7 +401,7 @@ export function ChangeReviewPanel({
         />
       )}
       {notRead.length > 0 && (
-        <Group title={`Not read to the end (${notRead.length})`} testId="review-not-read">
+        <Group title={`Not Fully Read (${notRead.length})`} testId="review-not-read">
           <Few list={notRead}>
             {({ path, reason }) => (
               <Row

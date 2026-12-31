@@ -1,5 +1,6 @@
 import { LABELS } from '@salidium/core/facts';
 import { lazy, type ReactNode, Suspense } from 'react';
+import { BrandMark } from '../Brand.tsx';
 import { NAMES } from '../names.ts';
 import { Unseen } from '../session/parts.tsx';
 import { SessionsBeside } from '../sessions/SessionsPage.tsx';
@@ -23,8 +24,11 @@ const Sheet = ({ beside, children }: { beside?: ReactNode; children: ReactNode }
  */
 const NotLoaded = () => (
   <Sheet>
+    <header className="sp-hero">
+      <BrandMark size={34} className="sp-hero-mark" decorative />
+      <h1 className="sp-hero-title">Reload Needed</h1>
+    </header>
     <div className="sp-says" role="alert">
-      <h1 className="sp-request">The Explorer was not loaded</h1>
       <p>Salidium may have been updated since this page was opened.</p>
       <button type="button" className="sp-act" onClick={() => window.location.reload()}>
         {NAMES.reload}

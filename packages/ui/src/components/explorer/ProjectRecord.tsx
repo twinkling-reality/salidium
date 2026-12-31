@@ -148,7 +148,7 @@ function OfProject({ project, now }: { project: Project; now: number }) {
       )}
       {view !== 'edits' && <Changed project={project} />}
       {notRead.length > 0 && view !== 'edits' && (
-        <Group title="Not Read" testId="explorer-not-read">
+        <Group title="Not Fully Read" testId="explorer-not-read">
           <Few list={notRead}>
             {({ path, reason }) => (
               <Row

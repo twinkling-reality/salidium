@@ -26,12 +26,12 @@ interface Kind {
 
 /** The kinds of findings: first what a person should look at, then what only describes the code. */
 const KINDS: ReadonlyArray<readonly [category: string, kind: Kind]> = [
-  ['unmatched-contract', { title: 'Unmatched contracts', name: inFile }],
-  ['boundary-test-gap', { title: 'Without a test', name: inFile }],
+  ['unmatched-contract', { title: 'Unmatched Contracts', name: inFile }],
+  ['boundary-test-gap', { title: 'Without A Test', name: inFile }],
   [
     'soundness-hotspot',
     {
-      title: 'Hard to follow',
+      title: 'Hard To Follow',
       name: inFile,
       end: ({ blastRadius }) => `${blastRadius.openSites} unsure`,
     },
@@ -39,12 +39,12 @@ const KINDS: ReadonlyArray<readonly [category: string, kind: Kind]> = [
   [
     'complexity-churn-hub',
     {
-      title: 'Much used and changed',
+      title: 'Hotspots',
       name: ({ path }) => <File path={path} />,
       end: ({ blastRadius }) => many(blastRadius.fanIn, 'use'),
     },
   ],
-  ['extension-point', { title: 'Extension points', name: inFile }],
+  ['extension-point', { title: 'Extension Points', name: inFile }],
 ];
 
 /** Exports that nothing uses. Only the compiler can prove it, so the others say why they are kept. */
@@ -79,7 +79,7 @@ function Unused({
     />
   );
   return (
-    <Group title="Unused exports" testId="unreferenced-exports-summary">
+    <Group title="Unused Exports" testId="unreferenced-exports-summary">
       <Few list={proved}>{lineOf}</Few>
       <p className="sp-note">
         Proved unused: {of.provedUnusedCount}. Withheld: {of.unprovedCount}, because a use can be
@@ -157,7 +157,7 @@ export function DiagnosticsPanel({
       <p className="sp-note">{counts.join(', ')}.</p>
       {dataflow && (
         <Flows
-          title="Boundary dataflow"
+          title="Data Flows"
           list={dataflow.findings}
           total={dataflow.summary.totalFindings}
           scope={dataflow.summary.scope}

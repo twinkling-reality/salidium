@@ -76,7 +76,7 @@ function Difference({ of, openCode }: { of: DriftResponseDto['drift']; openCode:
   ];
   if (lines.length + hotspotShifts.length + highlights.length === 0) return null;
   return (
-    <Group title="Since the one before">
+    <Group title="Since Last Snapshot">
       {highlights.map((one) => (
         <Row key={one} className="is-text" name={one} />
       ))}
@@ -153,7 +153,7 @@ export function History({
     <div className="ex-list" data-testid="explorer-drift-panel">
       <h2 className="sr-only">History</h2>
       {error && <Trouble text={error} again={load} />}
-      <Group title="Changed by" testId="drift-session-attributions">
+      <Group title="Changed By" testId="drift-session-attributions">
         {sessions.length === 0 && (
           <p className="sp-note">No recorded session changed this project yet.</p>
         )}
