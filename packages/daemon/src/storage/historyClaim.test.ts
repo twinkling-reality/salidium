@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -65,6 +65,18 @@ describe('the claim on a history', () => {
       release?.();
     },
   );
+
+  it.skipIf(process.platform === 'win32')('keeps the lock file to this user', () => {
+    const home = newHome();
+    const file = join(home, 'history.lock');
+    const mode = () => statSync(file).mode & 0o777;
+    claimHistory(home)?.();
+    expect(mode()).toBe(0o600);
+    // As a version up to 0.10.2 left it.
+    chmodSync(file, 0o644);
+    claimHistory(home)?.();
+    expect(mode()).toBe(0o600);
+  });
 
   it('ends with a process that is killed', async () => {
     const home = newHome();

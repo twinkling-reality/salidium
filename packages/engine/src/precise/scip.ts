@@ -46,6 +46,7 @@ import {
   safeRelPath,
 } from '@salidium/views';
 import type { OpenSnapshot } from '../repo/snapshot.ts';
+import { READ_NO_LINK } from '../util/private-fs.ts';
 import type {
   PreciseCall,
   PreciseDecl,
@@ -1060,14 +1061,9 @@ export function readScipFileSafe(
     return { ok: false, reason: 'invalid-path', detail: 'SCIP file path is invalid.' };
   }
   const resolved = resolveLimits(limits);
-  const abs = resolve(filePath);
-  const flags =
-    fsConstants.O_RDONLY |
-    (typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0);
-
   let fd = -1;
   try {
-    fd = openSync(abs, flags);
+    fd = openSync(resolve(filePath), READ_NO_LINK);
     const st = fstatSync(fd);
     if (!st.isFile()) {
       return { ok: false, reason: 'not-regular-file', detail: 'SCIP path must be a regular file.' };
@@ -1382,7 +1378,7 @@ function whatTheIndexRead(
     if (excludeReason(path) !== null || overlaySensitiveEntry(path)) continue;
     let fd = -1;
     try {
-      fd = openSync(resolve(root, path), fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+      fd = openSync(resolve(root, path), READ_NO_LINK);
       const st = fstatSync(fd);
       const changedSince =
         options.startedAt !== undefined
@@ -1429,15 +1425,30 @@ export function readScipMadeFrom(
   }
 }
 
-/** Auto-detects `.salidium/index.scip` inside `repoRoot` or cached `<snapshotsRoot>/<repoId>/index.scip`. */
+/** The size of an index file, and 0 when there is none that can be used. */
+function indexFileSize(path: string): number {
+  try {
+    const st = lstatSync(path);
+    return lstatSync(dirname(path)).isDirectory() && st.isFile() ? st.size : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * The index that was imported for a repository, or else the one that lies in it. What somebody
+ * committed does not take the place of what was imported here.
+ */
 export function findRepoScipFile(
   repoRoot: string,
   snapshotsRoot?: string,
   repoId?: string,
 ): DiscoveredRepoScip | null {
-  let cachedPrefix: string | undefined;
+  let pathPrefix: string | undefined;
+  let cachedPath: string | null = null;
   if (snapshotsRoot && repoId && REPO_ID_RE.test(repoId)) {
     try {
+      cachedPath = repoScipPath(snapshotsRoot, repoId);
       const metaPath = repoScipMetaPath(snapshotsRoot, repoId);
       const st = lstatSync(metaPath);
       if (st.isFile() && !st.isSymbolicLink() && st.size <= 32_768) {
@@ -1446,7 +1457,7 @@ export function findRepoScipFile(
           typeof parsed.pathPrefix === 'string' &&
           safeRelPath(parsed.pathPrefix) === parsed.pathPrefix
         ) {
-          cachedPrefix = parsed.pathPrefix;
+          pathPrefix = parsed.pathPrefix;
         }
       }
     } catch {
@@ -1454,43 +1465,14 @@ export function findRepoScipFile(
     }
   }
 
-  // 1. Auto-detect in-repo `.salidium/index.scip` first.
-  try {
-    const absRoot = resolve(repoRoot);
-    const salDir = resolve(absRoot, '.salidium');
-    const dirSt = lstatSync(salDir);
-    if (!dirSt.isSymbolicLink() && dirSt.isDirectory()) {
-      const inRepoPath = resolve(salDir, 'index.scip');
-      const fileSt = lstatSync(inRepoPath);
-      if (!fileSt.isSymbolicLink() && fileSt.isFile() && fileSt.size > 0) {
-        return {
-          filePath: inRepoPath,
-          source: 'in-repo',
-          ...(cachedPrefix ? { pathPrefix: cachedPrefix } : {}),
-        };
-      }
-    }
-  } catch {
-    // No in-repo SCIP index present.
-  }
-
-  // 2. Fallback to imported private cache copy `<snapshotsRoot>/<repoId>/index.scip`.
-  if (snapshotsRoot && repoId && REPO_ID_RE.test(repoId)) {
-    try {
-      const cachedPath = repoScipPath(snapshotsRoot, repoId);
-      const st = lstatSync(cachedPath);
-      if (!st.isSymbolicLink() && st.isFile() && st.size > 0) {
-        return {
-          filePath: cachedPath,
-          source: 'cached',
-          ...(cachedPrefix ? { pathPrefix: cachedPrefix } : {}),
-        };
-      }
-    } catch {
-      // No cached SCIP index present.
-    }
-  }
-
+  const inRepoPath = resolve(repoRoot, SCIP_IN_REPO_REL_PATH);
+  const inRepo = indexFileSize(inRepoPath);
+  const cached = cachedPath ? indexFileSize(cachedPath) : 0;
+  const prefix = pathPrefix ? { pathPrefix } : {};
+  // `scip import --in-repo` puts the same file in both places.
+  if (cachedPath && cached > 0)
+    return { filePath: cachedPath, source: inRepo === cached ? 'in-repo' : 'cached', ...prefix };
+  if (inRepo > 0) return { filePath: inRepoPath, source: 'in-repo', ...prefix };
   return null;
 }
 
@@ -1498,10 +1480,26 @@ export function findRepoScipFile(
 // SCIP -> PreciseFacts compiler-graph projection (soundness-honest)
 // ---------------------------------------------------------------------------
 
-function extractSymbolDisplayName(scipSymbol: string, explicitDisplayName: string): string {
-  if (explicitDisplayName && explicitDisplayName.trim().length > 0) {
-    return explicitDisplayName.trim();
+/**
+ * The name of a symbol. An index can claim any text as a name, and names go to a terminal and to an
+ * agent. So one with spaces or invisible characters counts only when the line of code has it too.
+ */
+function symbolName(
+  scipSymbol: string,
+  displayName: string,
+  lineText: string | undefined,
+  range: readonly number[],
+): string {
+  const inCode = range.length === 3 ? lineText?.slice(range[1], range[2]) : undefined;
+  for (const claimed of [displayName, descriptorName(scipSymbol), inCode]) {
+    const name = claimed?.trim();
+    if (!name || /\p{Cc}/u.test(name)) continue;
+    if (!/[\s\p{C}]/u.test(name) || lineText?.includes(name)) return name;
   }
+  return '';
+}
+
+function descriptorName(scipSymbol: string): string {
   if (!scipSymbol) return '';
   // Global SCIP symbol has 4 space-separated package header fields followed by descriptors.
   // Descriptors end with `().`, `(+disambig).`, `#`, `.`, `/`, `:`, or `[param]`.
@@ -1594,6 +1592,53 @@ function mapScipKindToPreciseKind(
   if (scipSymbol.endsWith('!')) return 'function';
   if (scipSymbol.endsWith('/')) return null;
   return 'function';
+}
+
+/** A symbol defined more often than this says nothing about which one is meant. */
+const MAX_DEFINITIONS = 100;
+
+interface Lines {
+  readonly line: number;
+  readonly endLine: number;
+}
+
+const lineOf = (occ: ScipOccurrence, maxLines: number): number =>
+  Math.max(1, Math.min(maxLines, (occ.range[0] ?? 0) + 1));
+
+/**
+ * For each span the two best of `items` that reach around it: `result[2 * i]` and the one after it
+ * are positions in `items`, which come best first, and `items.length` stands for none. It goes over
+ * the lines once, so a file with thousands of declarations takes no longer than it has to.
+ */
+function aroundEach(items: readonly Lines[], spans: readonly Lines[], lines: number): Int32Array {
+  const none = items.length;
+  const keepTwo = (into: Int32Array, at: number, item: number) => {
+    if (item < (into[at] as number)) {
+      into[at + 1] = into[at] as number;
+      into[at] = item;
+    } else if (item > (into[at] as number) && item < (into[at + 1] as number)) into[at + 1] = item;
+  };
+  const byLine = (list: readonly Lines[]) =>
+    list.map((_, i) => i).sort((a, b) => (list[a] as Lines).line - (list[b] as Lines).line);
+  // A binary indexed tree over the last lines of the items that have started.
+  const tree = new Int32Array((lines + 1) * 2).fill(none);
+  const result = new Int32Array(spans.length * 2).fill(none);
+  const starts = byLine(items);
+  let started = 0;
+  for (const i of byLine(spans)) {
+    const span = spans[i] as Lines;
+    for (; started < starts.length; started++) {
+      const item = starts[started] as number;
+      if ((items[item] as Lines).line > span.line) break;
+      for (let at = (items[item] as Lines).endLine; at > 0; at -= at & -at)
+        keepTwo(tree, at * 2, item);
+    }
+    for (let at = span.endLine; at <= lines; at += at & -at) {
+      keepTwo(result, i * 2, tree[at * 2] as number);
+      keepTwo(result, i * 2, tree[at * 2 + 1] as number);
+    }
+  }
+  return result;
 }
 
 function isCallableKind(kind: PreciseDeclKind): boolean {
@@ -1720,7 +1765,7 @@ export function scipToPreciseFacts(
           existing.enclosingSymbol = s.enclosingSymbol;
         }
         if (s.relationships.length > 0) {
-          existing.relationships = [...existing.relationships, ...s.relationships];
+          for (const one of s.relationships) existing.relationships.push(one);
         }
       }
     }
@@ -1773,7 +1818,8 @@ export function scipToPreciseFacts(
       if (!occ.symbol || occ.symbol.startsWith('local ') || occ.range.length < 3) continue;
 
       const info = symInfoByScip.get(occ.symbol);
-      const name = extractSymbolDisplayName(occ.symbol, info?.displayName ?? '');
+      const startLine = lineOf(occ, maxLines);
+      const name = symbolName(occ.symbol, info?.displayName ?? '', lines[startLine - 1], occ.range);
       if (!name) continue;
       const kind = mapScipKindToPreciseKind(
         info?.kind ?? 0,
@@ -1782,7 +1828,6 @@ export function scipToPreciseFacts(
       );
       if (!kind) continue;
 
-      const startLine = Math.max(1, Math.min(maxLines, (occ.range[0] as number) + 1));
       const rawEnd =
         occ.enclosingRange && occ.enclosingRange.length === 4
           ? (occ.enclosingRange[2] as number) + 1
@@ -1818,54 +1863,27 @@ export function scipToPreciseFacts(
   }
 
   // Pass 2: resolve declaration containers via `enclosingSymbol` or innermost enclosing type span.
-  for (const decl of decls) {
-    const sym = scipByDeclId.get(decl.id);
-    const info = sym ? symInfoByScip.get(sym) : undefined;
-    if (info?.enclosingSymbol) {
-      const encIds = declIdsByScip.get(info.enclosingSymbol);
-      if (encIds && encIds.length > 0 && encIds[0] !== decl.id) {
-        decl.container = encIds[0] as number;
-        continue;
+  const smallestFirst = (a: PreciseDecl, b: PreciseDecl) =>
+    a.endLine - a.line - (b.endLine - b.line) ||
+    Number(isCallableKind(b.kind)) - Number(isCallableKind(a.kind));
+  for (const { path, maxLines } of matchedDocs) {
+    const fileDecls = declsByPath.get(path) ?? [];
+    const types = fileDecls
+      .filter((d) => d.kind === 'class' || d.kind === 'interface')
+      .sort(smallestFirst);
+    const around = aroundEach(types, fileDecls, maxLines);
+    fileDecls.forEach((decl, i) => {
+      const info = symInfoByScip.get(scipByDeclId.get(decl.id) ?? '');
+      const enclosing = info?.enclosingSymbol && declIdsByScip.get(info.enclosingSymbol)?.[0];
+      if (typeof enclosing === 'number' && enclosing !== decl.id) {
+        decl.container = enclosing;
+        return;
       }
-    }
-    const peers = declsByPath.get(decl.path) ?? [];
-    let best: PreciseDecl | null = null;
-    for (const peer of peers) {
-      if (peer.id === decl.id) continue;
-      if (peer.kind !== 'class' && peer.kind !== 'interface') continue;
-      if (peer.line <= decl.line && decl.endLine <= peer.endLine) {
-        if (!best || peer.endLine - peer.line < best.endLine - best.line) {
-          best = peer;
-        }
-      }
-    }
-    if (best) decl.container = best.id;
+      const first = types[around[i * 2] as number];
+      const type = first?.id === decl.id ? types[around[i * 2 + 1] as number] : first;
+      if (type) decl.container = type.id;
+    });
   }
-
-  const findEnclosingCaller = (
-    path: string,
-    line: number,
-    excludeIds?: readonly number[],
-  ): number | null => {
-    const peers = declsByPath.get(path);
-    if (!peers || peers.length === 0) return null;
-    let best: PreciseDecl | null = null;
-    for (const d of peers) {
-      if (excludeIds && excludeIds.includes(d.id) && d.line === line) continue;
-      if (d.line <= line && line <= d.endLine) {
-        if (
-          !best ||
-          d.endLine - d.line < best.endLine - best.line ||
-          (d.endLine - d.line === best.endLine - best.line &&
-            isCallableKind(d.kind) &&
-            !isCallableKind(best.kind))
-        ) {
-          best = d;
-        }
-      }
-    }
-    return best ? best.id : null;
-  };
 
   // Pass 3: extract compiler-proved calls, value references, and unresolved sites.
   const calls: PreciseCall[] = [];
@@ -1881,7 +1899,13 @@ export function scipToPreciseFacts(
   const seenValueKey = new Set<string>();
 
   for (const { path, doc, lines, maxLines } of matchedDocs) {
-    for (const occ of doc.occurrences) {
+    const fileDecls = [...(declsByPath.get(path) ?? [])].sort(smallestFirst);
+    const places = doc.occurrences.map((occ) => {
+      const line = lineOf(occ, maxLines);
+      return { line, endLine: line };
+    });
+    const around = aroundEach(fileDecls, places, maxLines);
+    for (const [i, occ] of doc.occurrences.entries()) {
       if ((occ.symbolRoles & SCIP_SYMBOL_ROLE.Definition) !== 0) continue;
       if ((occ.symbolRoles & SCIP_SYMBOL_ROLE.ForwardDefinition) !== 0) continue;
       if (occ.range.length < 3) continue;
@@ -1891,19 +1915,27 @@ export function scipToPreciseFacts(
         (occ.symbolRoles & (SCIP_SYMBOL_ROLE.ReadAccess | SCIP_SYMBOL_ROLE.WriteAccess)) === 0;
       if (isImportOnly) continue;
 
-      const line = Math.max(1, Math.min(maxLines, (occ.range[0] as number) + 1));
+      const { line } = places[i] as Lines;
+      // The innermost declaration around it, but not the one whose own first line this is.
+      const caller =
+        [around[i * 2] as number, around[i * 2 + 1] as number]
+          .map((at) => fileDecls[at])
+          .find((d) => d && !(d.line === line && scipByDeclId.get(d.id) === occ.symbol))?.id ??
+        null;
       const startCol = occ.range[1] as number;
       const endCol = occ.range.length === 3 ? (occ.range[2] as number) : (occ.range[3] as number);
       const lineText = lines[line - 1];
 
-      if (!occ.symbol || occ.symbol === 'unresolved') {
+      const targetIds = declIdsByScip.get(occ.symbol);
+      const unclear = targetIds !== undefined && targetIds.length > MAX_DEFINITIONS;
+      if (!occ.symbol || occ.symbol === 'unresolved' || unclear) {
         const snippet = lineText ? lineText.slice(startCol, endCol).trim() : '';
         const unresolvedName = snippet || 'unknown';
         calls.push({
           path,
           line,
           name: unresolvedName,
-          caller: findEnclosingCaller(path, line),
+          caller,
           targets: [],
           how: 'unresolved',
         });
@@ -1917,10 +1949,8 @@ export function scipToPreciseFacts(
         continue;
       }
 
-      const targetIds = declIdsByScip.get(occ.symbol);
       if (targetIds && targetIds.length > 0) {
         const primaryTarget = decls[targetIds[0] as number] as PreciseDecl;
-        const caller = findEnclosingCaller(path, line, targetIds);
         const isCallSite = looksLikeCallAtPosition(lineText, endCol);
 
         if (isCallableKind(primaryTarget.kind)) {
@@ -1981,13 +2011,13 @@ export function scipToPreciseFacts(
         // External crate / stdlib / third-party package symbol.
         if (looksLikeCallAtPosition(lineText, endCol)) {
           const extInfo = symInfoByScip.get(occ.symbol);
-          const extName = extractSymbolDisplayName(occ.symbol, extInfo?.displayName ?? '');
+          const extName = symbolName(occ.symbol, extInfo?.displayName ?? '', lineText, occ.range);
           if (extName) {
             calls.push({
               path,
               line,
               name: extName,
-              caller: findEnclosingCaller(path, line),
+              caller,
               targets: [],
               how: 'external',
             });

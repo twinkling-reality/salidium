@@ -133,7 +133,7 @@ function seedSession(id: string, repo: string): void {
       cwd: repo,
       repoRoot: repo,
       title: 'Fixture session',
-      status: 'done',
+      status: 'ended',
       startedAt: now,
       lastEventAt: now,
       counts: {
@@ -142,15 +142,10 @@ function seedSession(id: string, repo: string): void {
         filesChanged: 0,
         linesAdded: 0,
         linesRemoved: 0,
-        checksPassed: 0,
-        checksFailed: 0,
-        errors: 0,
+        reviewOpen: 0,
+        remaining: 0,
       },
-      verdict: 'clean',
-      verification: 'none',
       latestSeq: 1,
-      lastSeenSeq: 0,
-      pinned: false,
     });
   } finally {
     store.close();

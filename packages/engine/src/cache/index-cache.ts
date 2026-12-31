@@ -1,15 +1,17 @@
 /**
- * Persistent tamper-checked binary index cache (`SLIX` v1) for `SymbolIndex` and `SourceLinks`,
+ * Persistent digest-checked binary index cache (`SLIX` v1) for `SymbolIndex` and `SourceLinks`,
  * plus a cross-commit blob-SHA `LinkFileCache` container (`SLLK` v1).
  *
  * Security invariants (fail-closed everywhere):
  * - Written atomically with `openSync(tmp, 'wx', 0o600)` inside `0700` parent dirs, then renamed.
- * - Opened strictly with `O_RDONLY | O_NOFOLLOW` and `fstatSync` verifying regular file and
- *   `(mode & 0o077) === 0` (rejecting symlinks and group/world-readable files).
+ * - Opened without following a link or waiting on a pipe, and used only when it is a regular file of
+ *   this user that nobody else can read, in a folder that nobody else can write.
  * - Keyed by SHA-256 of `INDEX_VERSION + sourceId + commit + rulesVersion + manifestSha256`
  *   (timing-safe compare). The first names the scanners, so an index that an earlier scanner made is
  *   made again, under the same file name.
- * - Integrity-checked by SHA-256 of the full uncompressed payload (timing-safe compare).
+ * - Integrity-checked by SHA-256 of the full uncompressed payload (timing-safe compare). That finds
+ *   damage. It does not find a change by a program of the same user, which can write the digest too
+ *   (`SECURITY.md`, "Security boundary").
  * - Bounded zstd decompression (`maxOutputLength` + `ZSTD_d_windowLogMax: 25`).
  * - Any corruption, truncation, hash mismatch, or schema anomaly fails closed, unlinks the
  *   non-symlink corrupt file, and cleanly rebuilds from the verified snapshot.
@@ -18,7 +20,6 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   closeSync,
   existsSync,
-  constants as fsConstants,
   fstatSync,
   lstatSync,
   openSync,
@@ -48,7 +49,12 @@ import {
   type BuildOptions as SymbolBuildOptions,
   SymbolIndex,
 } from '../symbols/symbols.ts';
-import { ensurePrivateDir } from '../util/private-fs.ts';
+import {
+  ensurePrivateDir,
+  isPrivateFile,
+  isPrivateFolder,
+  READ_NO_LINK,
+} from '../util/private-fs.ts';
 
 export const INDEX_CACHE_FILENAME = 'index-cache.slix';
 
@@ -148,10 +154,9 @@ export function repoLinkBlobCachePath(snapshotsRoot: string, repoId: string): st
 export function computeManifestSha256(snapshot: OpenSnapshot): string {
   const manifestPath = snapshot.dir ? join(snapshot.dir, 'manifest.json') : '';
   if (manifestPath) {
-    const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
     let fd = -1;
     try {
-      fd = openSync(manifestPath, flags);
+      fd = openSync(manifestPath, READ_NO_LINK);
       const st = fstatSync(fd);
       if (st.isFile() && st.size <= MAX_UNCOMPRESSED_BYTES) {
         const bytes = readFileSync(fd);
@@ -296,10 +301,9 @@ function decodeEnvelope(
 ):
   | { readonly ok: true; readonly payload: Buffer; readonly bytesRead: number }
   | { readonly ok: false; readonly reason: IndexCacheMissReason } {
-  const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
   let fd = -1;
   try {
-    fd = openSync(filePath, flags);
+    fd = openSync(filePath, READ_NO_LINK);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === 'ENOENT') return { ok: false, reason: 'missing' };
@@ -315,6 +319,9 @@ function decodeEnvelope(
     }
     if ((st.mode & 0o077) !== 0) {
       if (unlinkCorrupt) unlinkNonSymlink(filePath);
+      return { ok: false, reason: 'permissions' };
+    }
+    if (!isPrivateFile(st) || !isPrivateFolder(dirname(filePath))) {
       return { ok: false, reason: 'permissions' };
     }
     if (st.size < HEADER_BYTES) {
@@ -431,7 +438,7 @@ function deserializeSourceLinks(raw: SerializedSourceLinks): SourceLinks | null 
 }
 
 /**
- * Atomically writes a tamper-checked `SLIX` v1 binary cache for a clean commit-pinned
+ * Atomically writes a digest-checked `SLIX` v1 binary cache for a clean commit-pinned
  * `SymbolIndex` + `SourceLinks` pair (`0600` inside `0700` dir).
  */
 export function saveIndexCache(
@@ -570,8 +577,8 @@ export function saveIndexCache(
 }
 
 /**
- * Loads and cryptographically validates a persisted `SLIX` v1 binary cache. Fails closed on any
- * symlink, permission defect, truncation, hash tamper, key mismatch, or malformed payload.
+ * Loads a persisted `SLIX` v1 binary cache after checking it. Fails closed on any symlink, permission
+ * defect, truncation, wrong digest, key mismatch, or malformed payload.
  */
 export function loadIndexCache(
   cachePath: string,
@@ -694,7 +701,6 @@ export function loadIndexCache(
     declsData,
     sitesData,
     refsData,
-    trustedHashVerified: true,
   });
   const sourceLinks = deserializeSourceLinks(envelope.sourceLinks);
   if (
@@ -743,7 +749,7 @@ export function saveLinkBlobCache(
 }
 
 /**
- * Hydrates a `LinkFileCache` from a tamper-checked `SLLK` v1 cache file. Fail-closed on any
+ * Hydrates a `LinkFileCache` from a digest-checked `SLLK` v1 cache file. Fail-closed on any
  * corruption, permission defect, or symlink.
  */
 export function loadLinkBlobCache(
@@ -770,7 +776,7 @@ export function loadLinkBlobCache(
 }
 
 /**
- * Loads `SymbolIndex` and `SourceLinks` from the tamper-checked `SLIX` v1 disk cache when valid,
+ * Loads `SymbolIndex` and `SourceLinks` from the digest-checked `SLIX` v1 disk cache when valid,
  * or builds them (hydrating the cross-commit blob-SHA `LinkFileCache` first) and atomically
  * writes the refreshed cache back to disk.
  */
