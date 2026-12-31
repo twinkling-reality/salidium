@@ -7,7 +7,7 @@ import { Absent, CopyPress, keyed, Printed, Raw, Soft, Some, say } from './parts
 import { ToStep } from './ToStep.tsx';
 
 /** What limits the result of a run. That it was a part of the tests stands in its line already. */
-export function limitsOf(page: SessionPage, run: Run): string[] {
+function limitsOf(page: SessionPage, run: Run): string[] {
   const all = say.notes(page, run);
   if (!scopeOf(run)) return all;
   const others = new Set<string>(say.notes(page, { ...run, part: undefined }));

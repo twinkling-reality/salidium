@@ -31,7 +31,8 @@
 .sp-track {
   flex: 1;
   min-height: 0;
-  padding: 27px 22px 18px 24px;
+  /* The first line of the finding stands on the line of the title beside it. */
+  padding: 33px 22px 18px 24px;
   overflow: hidden auto;
   overflow-anchor: none;
   scroll-padding: 12px;

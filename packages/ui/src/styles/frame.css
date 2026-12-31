@@ -26,7 +26,8 @@
   font-style: normal;
 }
 
-.sp :where(p, li, dd, h2, h3, h4) {
+/* Not for a `dd`: the engine of the Mac window drew a word between two long paths in both lines. */
+.sp :where(p, li, h2, h3, h4) {
   text-wrap: pretty;
 }
 
@@ -304,7 +305,9 @@
 
 /* Where the colors are the person's own, only a line shows an edge. */
 @media (forced-colors: active) {
-  .sp-pane {
+  .sp-pane,
+  .sp-act,
+  .sp-skip {
     border: 1px solid;
   }
 

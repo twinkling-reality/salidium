@@ -919,6 +919,7 @@ select.ex-field {
   }
 
   .ex-arch-head.is-on,
+  .ex-acts .sp-press[aria-pressed="true"],
   .ex-hit[aria-selected="true"] {
     outline: 2px solid Highlight;
   }

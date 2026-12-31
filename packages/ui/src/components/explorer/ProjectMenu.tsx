@@ -51,7 +51,7 @@ function Choice<T extends string>({
 }
 
 /** How well the index knows the code. */
-export function indexText({
+function indexText({
   preciseStatus,
   compilerBacked,
   compilerBuildComplete,

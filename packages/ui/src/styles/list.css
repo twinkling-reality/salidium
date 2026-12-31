@@ -310,6 +310,11 @@
     outline: 1px solid Highlight;
   }
 
+  /* A border that is not seen elsewhere is seen here, and only one row is open. */
+  .sp-row > a {
+    border-color: Canvas;
+  }
+
   .sp-row > a[aria-current] {
     border-color: Highlight;
   }
