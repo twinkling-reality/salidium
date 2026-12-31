@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { extname, normalize } from "node:path";
+import "./cloudflare-runtime.mjs";
 
 /*
  * The built site, served through its own worker, and a real browser to open it in.
