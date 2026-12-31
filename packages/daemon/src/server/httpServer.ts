@@ -1000,6 +1000,7 @@ export function createHttpServer(deps: HttpServerDeps): Server {
         if (!Number.isInteger(value) || value < least)
           return json(res, 400, { error: `${name} must be a whole number, at least ${least}` });
       }
+      await registry.ready(sessionId);
       switch (true) {
         case rest === '':
         case rest === 'snapshot': {

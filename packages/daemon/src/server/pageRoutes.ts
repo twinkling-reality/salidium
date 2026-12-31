@@ -104,7 +104,9 @@ export class PageRoutes {
     if (!what.startsWith('page') || method !== 'GET') return undefined;
     if (what === 'page') return this.page(sessionId, url.searchParams.get('have'), reader);
     if (!this.registry.summaryOf(sessionId)) return this.notHere(sessionId);
-    return this.pressed(sessionId, what.slice('page/'.length), url.searchParams);
+    return this.registry
+      .ready(sessionId)
+      .then(() => this.pressed(sessionId, what.slice('page/'.length), url.searchParams));
   }
 
   /** Searches all sessions. It ends when its reader goes, as with each letter that is typed. */

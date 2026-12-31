@@ -869,3 +869,67 @@ describe('the rows of the session list and the words for the search', () => {
     store.close();
   });
 });
+
+describe('a session that somebody waits for', () => {
+  const slices = { sliceEvents: 20, now: () => 0 };
+
+  it('is brought up to date in slices while other work runs, and once for all who ask', async () => {
+    const store = createSqliteStore(storePath());
+    const events = seedOldSession(store, 'long', 100);
+    const registry = new SessionRegistry(store);
+    let turns = 0;
+    const work = warmup(store, {
+      ...slices,
+      // Its turn has not come: the cleaning of the whole history is under way.
+      isPaused: () => true,
+      yieldToLoop: async () => {
+        turns += 1;
+      },
+    });
+    registry.bringUp = (id) => work.bringUp(id);
+    const id = 'claude-code:long';
+    await Promise.all([registry.ready(id), registry.ready(id)]);
+    expect(turns).toBeGreaterThanOrEqual(Math.floor(events.length / 20));
+    expect(turns).toBeLessThan((2 * events.length) / 20);
+    const fromStore = vi.spyOn(store, 'eventsAfter');
+    expect(registry.readSession(id)?.state.latestSeq).toBe(events.at(-1)?.seq);
+    expect(fromStore).not.toHaveBeenCalled();
+    await registry.ready(id);
+    expect(fromStore).not.toHaveBeenCalled();
+    registry.close();
+    store.close();
+  });
+
+  it('is begun again when its texts are changed meanwhile, so no old text is kept', async () => {
+    const store = createSqliteStore(storePath());
+    seedOldSession(store, 'long', 100);
+    const id = 'claude-code:long';
+    const saved = vi.spyOn(store, 'saveReplayedSession');
+    let turns = 0;
+    const work: HistoryWarmup = warmup(store, {
+      ...slices,
+      yieldToLoop: async () => {
+        turns += 1;
+        if (turns !== 5) return;
+        expect(saved).not.toHaveBeenCalled();
+        work.outdate(id);
+      },
+    });
+    await work.bringUp(id);
+    expect(turns).toBeGreaterThanOrEqual(5 + 10);
+    expect(saved).toHaveBeenCalledTimes(1);
+    expect(store.pages.isRead(id, REDUCER_VERSION)).toBe(true);
+    store.close();
+  });
+
+  it.each([
+    ['an agent works in it', { isLive: () => true }],
+    ['maintenance runs', { isClosed: () => true }],
+  ])('is left as it is when %s', async (_, options) => {
+    const store = createSqliteStore(storePath());
+    seedOldSession(store, 'one', 3);
+    await warmup(store, options).bringUp('claude-code:one');
+    expect(store.pages.isRead('claude-code:one', REDUCER_VERSION)).toBe(false);
+    store.close();
+  });
+});

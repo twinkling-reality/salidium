@@ -49,7 +49,7 @@ function snapshot(latestSeq: number): SessionSnapshot {
 async function fixture(registry: Partial<SessionRegistry>): Promise<string> {
   let server: Server;
   server = createHttpServer({
-    registry: registry as SessionRegistry,
+    registry: { ready: async () => {}, ...registry } as SessionRegistry,
     hooks: { handle: () => 0 } as unknown as HookIngress,
     token: TOKEN,
     port: () => (server.address() as AddressInfo).port,

@@ -335,6 +335,7 @@ export class SessionPages {
     gone?: AbortSignal,
   ): Promise<SessionPage | 'same' | undefined> {
     for (;;) {
+      await this.registry.ready(sessionId);
       if (gone?.aborted || this.closed) return undefined;
       const seen = this.lookAt(sessionId);
       if (!seen) return undefined;
@@ -595,6 +596,8 @@ export class SessionPages {
       const [next] = this.wanted;
       if (!next || this.closed) return;
       const [id, waiting] = next;
+      await this.registry.ready(id);
+      if (this.closed) return;
       const before = JSON.stringify(this.changes.get(id)?.files);
       const isNew = JSON.stringify(this.readChanges(id).files) !== before;
       this.wanted.delete(id);

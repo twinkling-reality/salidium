@@ -42,6 +42,8 @@ export interface HistoryWarmupOptions {
   words?: Derived;
   /** The record of a session cannot be read. */
   onUnreadable?: (sessionId: string) => void;
+  /** Nothing at all may be written now, not even for somebody who waits. */
+  isClosed?: () => boolean;
   /** Maintenance, or the first reading after the start: no work until it ends. */
   isPaused: () => boolean;
   /** Events replayed between yields to the event loop, and the time one slice may take. */
@@ -63,6 +65,8 @@ const PAGE = 500;
 /** The sessions of so many days come first, for so long at most. */
 const RECENT_DAYS = 14;
 const RECENT_MS = 60_000;
+/** A session that goes on, or is cleaned, while it is read is begun again so many times. */
+const MAX_TRIES = 3;
 
 /**
  * Brings stored sessions up to the current reducer in the background, so the first open of an
@@ -87,10 +91,10 @@ export class HistoryWarmup {
   private readonly opts: Required<
     Omit<
       HistoryWarmupOptions,
-      'yieldToLoop' | 'row' | 'words' | 'onUnreadable' | 'now' | 'reducerVersion'
+      'yieldToLoop' | 'row' | 'words' | 'onUnreadable' | 'isClosed' | 'now' | 'reducerVersion'
     >
   > &
-    Pick<HistoryWarmupOptions, 'yieldToLoop' | 'row' | 'words' | 'onUnreadable'> & {
+    Pick<HistoryWarmupOptions, 'yieldToLoop' | 'row' | 'words' | 'onUnreadable' | 'isClosed'> & {
       now: () => number;
       reducerVersion: string;
     };
@@ -98,6 +102,9 @@ export class HistoryWarmup {
   /** Each session gets one row in each run, and its words once. Work that comes later brings others. */
   private readonly done = { row: new Set<string>(), words: new Set<string>() };
   private waiting: SessionNeedingReplay[] = [];
+  /** Sessions that somebody waits for, and those of them whose texts were changed meanwhile. */
+  private readonly asked = new Map<string, Promise<void>>();
+  private readonly outdated = new Set<string>();
   private stopped = false;
   private running: Promise<void> | undefined;
   private total = 0;
@@ -149,6 +156,48 @@ export class HistoryWarmup {
   async stop(): Promise<void> {
     this.stopped = true;
     await this.running;
+    await Promise.all(this.asked.values());
+  }
+
+  /**
+   * Brings one session up to date before its turn, for somebody who waits for it. In one piece a
+   * long session holds everything else in the daemon for a minute. Resolves also when it could not
+   * be brought up to date, and whoever reads it then replays it and learns why.
+   */
+  bringUp(sessionId: string): Promise<void> {
+    let work = this.asked.get(sessionId);
+    if (!work) {
+      work = this.bring(sessionId)
+        .catch((error) => {
+          this.opts.log.warn('a session was not brought up to date for its reader', {
+            sessionId,
+            err: String(error),
+          });
+        })
+        .finally(() => this.asked.delete(sessionId));
+      this.asked.set(sessionId, work);
+    }
+    return work;
+  }
+
+  /** The texts of a session were changed, so what is read of it now is begun again. */
+  outdate(sessionId: string): void {
+    if (this.asked.has(sessionId)) this.outdated.add(sessionId);
+  }
+
+  private async bring(sessionId: string): Promise<void> {
+    const { store, reducerVersion, isLive } = this.opts;
+    if (!store.saveReplayedSession) return;
+    for (let tries = 0; tries < MAX_TRIES && !this.stopped; tries++) {
+      if (this.opts.isClosed?.() || isLive(sessionId)) return;
+      if (store.pages.isRead(sessionId, reducerVersion)) return;
+      const stored = store.getSession(sessionId);
+      if (!stored) return;
+      this.outdated.delete(sessionId);
+      const { provider, providerSessionId, cwd } = stored;
+      const latestSeq = store.latestSeq(sessionId);
+      await this.warm({ sessionId, provider, providerSessionId, cwd, latestSeq }, true);
+    }
   }
 
   /** Resolves when the work is done or stopped. For tests. */
@@ -341,7 +390,7 @@ export class HistoryWarmup {
   /** Asks for many at once, because the search walks past every session that is done. */
   private next(): SessionNeedingReplay | undefined {
     const isOurs = ({ sessionId }: SessionNeedingReplay) =>
-      !this.failed.has(sessionId) && !this.opts.isLive(sessionId);
+      !this.failed.has(sessionId) && !this.asked.has(sessionId) && !this.opts.isLive(sessionId);
     this.waiting = this.waiting.filter(isOurs);
     for (let limit = this.opts.sessionsAtOnce; this.waiting.length === 0; limit *= 4) {
       const found = this.opts.store.sessionsNeedingReplay?.(this.opts.reducerVersion, limit) ?? [];
@@ -370,8 +419,17 @@ export class HistoryWarmup {
    * Replays one session in slices, then stores it unless it went live or the work stopped. Gives
    * the state that was stored.
    */
-  private async warm(session: SessionNeedingReplay): Promise<RunState | undefined> {
+  private async warm(
+    session: SessionNeedingReplay,
+    isAsked = false,
+  ): Promise<RunState | undefined> {
     const { store, sliceEvents, sliceMs, now } = this.opts;
+    // Checked after every slice: a session someone opened, or work told to stop, is not ours.
+    const isOver = () =>
+      this.stopped ||
+      (isAsked ? this.outdated.has(session.sessionId) : this.opts.isPaused()) ||
+      this.opts.isClosed?.() === true ||
+      this.opts.isLive(session.sessionId);
     const state: RunState = createInitialState({
       sessionId: session.sessionId,
       provider: session.provider as ProviderId,
@@ -402,8 +460,7 @@ export class HistoryWarmup {
           this.isWaiting = true;
           await this.rest(wait);
           this.isWaiting = false;
-          if (this.stopped || this.opts.isPaused() || this.opts.isLive(session.sessionId))
-            return undefined;
+          if (isOver()) return undefined;
           waited = true;
           break;
         }
@@ -421,9 +478,7 @@ export class HistoryWarmup {
       if (reachedEnd) break;
       if (waited) continue;
       await this.yieldToLoop();
-      // Checked after every slice: a session someone opened, or work told to stop, is not ours.
-      if (this.stopped || this.opts.isPaused() || this.opts.isLive(session.sessionId))
-        return undefined;
+      if (isOver()) return undefined;
     }
     for (;;) {
       const saved = this.save(session, state, changes);
@@ -446,6 +501,7 @@ export class HistoryWarmup {
   ): 'saved' | 'left' | number {
     const { store, reducerVersion, now } = this.opts;
     if (this.opts.isLive(session.sessionId)) return 'left';
+    if (this.outdated.has(session.sessionId)) return 'left';
     try {
       // Grew; the next pass redoes it.
       if (store.latestSeq(session.sessionId) !== state.latestSeq) return 'left';

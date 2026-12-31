@@ -1589,6 +1589,7 @@ describe('text stored before a rule existed', () => {
       registry: {
         listSessions: () => [summary],
         summaryOf: (id: string) => (id === summary.id ? summary : undefined),
+        ready: async () => {},
         readSession: (id: string) => (id === summary.id ? { state, summary } : undefined),
         subscribeSummaries: (sub: typeof changed) => {
           changed = sub;

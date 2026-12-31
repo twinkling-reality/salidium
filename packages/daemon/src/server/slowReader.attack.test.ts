@@ -31,6 +31,7 @@ it.each([
     const events = Array.from({ length: EVENTS }, (_, seq) => event(seq, EVENT_BYTES));
     let tell: ((e: StoredEvent[], c: SemanticChange[]) => void) | undefined;
     const registry = {
+      ready: async () => {},
       snapshot: () => ({ seq: events.length - 1 }),
       subscribe: (_id: string, to: typeof tell) => {
         tell = to;

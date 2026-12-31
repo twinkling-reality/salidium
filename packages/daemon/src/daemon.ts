@@ -673,8 +673,12 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     },
     onUnreadable: (sessionId) => registry.setUnreadable(sessionId),
     isPaused: updateHasToWait,
+    isClosed: backgroundWorkIsPaused,
   });
-  if (overrides.historyWarmup !== false) historyWarmup.count();
+  if (overrides.historyWarmup !== false) {
+    historyWarmup.count();
+    registry.bringUp = (sessionId) => historyWarmup.bringUp(sessionId);
+  }
   /** The list says something about the work of the last days before the long work begins. */
   let recentIsRenewed = false;
   // Comes before the rest of the replay above, which would otherwise derive every changed session twice.
@@ -683,7 +687,10 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     log,
     isPaused: () => !recentIsRenewed || updateHasToWait(),
     ...(historyWarmup.progress() ? { renewalTo: REDUCER_VERSION } : {}),
-    release: (sessionId) => registry.release(sessionId),
+    release: (sessionId) => {
+      historyWarmup.outdate(sessionId);
+      return registry.release(sessionId);
+    },
     isQuiet: () => Date.now() - lastRecordedAt > QUIET_BEFORE_REBUILD_MS,
     onChanged: (sessionId) => {
       try {

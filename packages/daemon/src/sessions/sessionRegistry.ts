@@ -187,6 +187,9 @@ export class SessionRegistry {
     | ((state: RunState, signal?: AbortSignal) => Promise<ExplanationAttempt>)
     | undefined;
 
+  /** Reads a stored session anew between other work, see `HistoryWarmup`. Set by the daemon. */
+  bringUp?: (sessionId: string) => Promise<void>;
+
   constructor(
     store: SalidiumStore,
     opts: {
@@ -316,6 +319,15 @@ export class SessionRegistry {
    * one already exists and otherwise replays from the newest checkpoint into a small private cache,
    * without loading, persisting, or touching anything the rest of the daemon can see.
    */
+  /**
+   * Resolves when {@link readSession} of a session is quick. After an update the first reading of a
+   * long session takes as long as a minute, and in one piece nothing else would be answered then.
+   */
+  async ready(sessionId: string): Promise<void> {
+    if (!this.bringUp || this.live.has(sessionId) || this.readCache.has(sessionId)) return;
+    if (!this.pages.isRead(sessionId, REDUCER_VERSION)) await this.bringUp(sessionId);
+  }
+
   /** `keep`: whether the state stays in memory for the next question. */
   readSession(
     sessionId: string,

@@ -182,7 +182,8 @@ export class HistoryCleaning {
     const begun = this.withRenewal(this.begin(store), saved);
     if (!begun || !(await this.whenFree(() => store.saveHistoryCleaning(begun)))) return;
     let record = begun;
-    this.sliceStart = this.opts.now();
+    // The first question comes before any work: nothing may be read here until the start is.
+    this.sliceStart = 0;
     if (record.phase === 'sessions') {
       for (;;) {
         if (record.since === undefined) this.reached = record.afterSession;
