@@ -1,9 +1,11 @@
 import {
   accessSync,
   chmodSync,
+  closeSync,
   constants,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   truncateSync,
   writeFileSync,
@@ -51,7 +53,9 @@ export function holdFile(path: string, waitMs = 0): DatabaseSync | undefined {
 }
 
 function holdLockFile(path: string, waitMs: number): DatabaseSync | undefined {
-  if (existsSync(path)) makeWritable(path);
+  if (existsSync(path)) makeOurs(path);
+  // SQLite would let everybody read it.
+  else closeSync(openSync(path, 'a', 0o600));
   const lock = new DatabaseSync(path, { timeout: waitMs });
   try {
     lock.exec('PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE');
@@ -63,12 +67,15 @@ function holdLockFile(path: string, waitMs: number): DatabaseSync | undefined {
   }
 }
 
-/** SQLite opens a file it may only read for reading, and such a lock keeps nobody out. */
-function makeWritable(path: string): void {
+/**
+ * SQLite opens a file it may only read for reading, and such a lock keeps nobody out. Where the mode
+ * cannot be set, it is enough that the file can be written.
+ */
+function makeOurs(path: string): void {
   try {
-    accessSync(path, constants.W_OK);
-  } catch {
     chmodSync(path, 0o600);
+  } catch {
+    accessSync(path, constants.W_OK);
   }
 }
 
