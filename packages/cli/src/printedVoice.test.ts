@@ -1,4 +1,5 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PAUSE_POLICY } from './pauseOnRun.ts';
@@ -6,29 +7,12 @@ import { PAUSE_POLICY } from './pauseOnRun.ts';
 const packages = join(import.meta.dirname, '..', '..');
 const repository = join(packages, '..');
 
-/*
- * Directories whose contents are not written by hand: dependencies, build output, and the
- * artefacts a test run leaves behind. Walking them is slow and anything found inside is not
- * something a person can fix by editing it.
- */
-const SKIPPED = new Set([
-  '.git',
-  'node_modules',
-  'dist',
-  'bundle',
-  'test-results',
-  'playwright-report',
-  '.next',
-]);
-
-function markdown(dir: string, found: string[] = []): string[] {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (SKIPPED.has(entry.name)) continue;
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) markdown(path, found);
-    else if (entry.name.endsWith('.md')) found.push(path);
-  }
-  return found;
+/** The documents of the repository. What git ignores is somebody's own notes, or built from these. */
+function markdown(): string[] {
+  const list = ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.md'];
+  return execFileSync('git', list, { cwd: repository, encoding: 'utf8' })
+    .split('\0')
+    .filter((path) => path && existsSync(join(repository, path)));
 }
 
 function sources(dir: string, found: string[] = []): string[] {
@@ -144,12 +128,12 @@ describe('what the product prints', () => {
  */
 describe('what the documentation says', () => {
   it('never contains an em dash', () => {
-    const offenders = markdown(repository).flatMap((file) =>
-      readFileSync(file, 'utf8')
+    const files = markdown();
+    expect(files).toContain('docs/using-salidium.md');
+    const offenders = files.flatMap((file) =>
+      readFileSync(join(repository, file), 'utf8')
         .split('\n')
-        .flatMap((line, i) =>
-          line.includes('—') ? [`${file.slice(repository.length + 1)}:${i + 1}`] : [],
-        ),
+        .flatMap((line, i) => (line.includes('—') ? [`${file}:${i + 1}`] : [])),
     );
     expect(offenders).toEqual([]);
   });

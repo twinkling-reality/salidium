@@ -302,6 +302,7 @@ describe('Companion subsystem, HTTP/HTTPS least-privilege realm, and QR encoder'
         listSessions: () => [summary],
         searchSessions: () => ({ sessions: [summary], matched: 1, total: 1, query: '' }),
         summaryOf: (id: string) => (id === sessionId ? summary : undefined),
+        ready: async () => {},
         readSession: (id: string) => (id === sessionId ? { state, summary } : undefined),
         snapshot: (id: string) =>
           id === sessionId
@@ -562,6 +563,7 @@ describe('Companion subsystem, HTTP/HTTPS least-privilege realm, and QR encoder'
       const server = createHttpServer({
         registry: {
           listSessions: () => [summary],
+          ready: async () => {},
           readSession: (id: string) => (id === summary.id ? { state, summary } : undefined),
           snapshot: (id: string) =>
             id === summary.id

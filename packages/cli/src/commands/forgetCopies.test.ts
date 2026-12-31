@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { allowRepository, startDaemon } from '@salidium/daemon';
 import { folderId } from '@salidium/engine';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -87,7 +87,7 @@ function filesWith(...words: string[]): string[] {
       const path = join(dir, entry.name);
       if (entry.isDirectory()) walk(path);
       else if (words.some((word) => path.includes(word) || readFileSync(path).includes(word)))
-        found.push(path.slice(home.length + 1));
+        found.push(relative(home, path));
     }
   };
   if (existsSync(home)) walk(home);

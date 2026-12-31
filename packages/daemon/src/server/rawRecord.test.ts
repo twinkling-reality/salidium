@@ -542,7 +542,8 @@ it('hides in a record what its session hid, and teaches the session nothing', as
   const line = JSON.stringify({
     ...JSON.parse(claude(`It is TOKEN=${known} there`, 'p1')),
     slug: known,
-    gitBranch: `TOKEN=${unknown}`,
+    // Nothing of this field is stored.
+    requestId: `TOKEN=${unknown}`,
   });
   const path = file('s.jsonl', [line]);
   const parser = claudeCodeAdapter.createRecordParser({
@@ -556,7 +557,7 @@ it('hides in a record what its session hid, and teaches the session nothing', as
   registry.flush('claude-code:s');
   const asked = events.find(({ kind }) => kind === 'turn.started');
   const { raw } = (await records.read('claude-code:s', asked?.id ?? '')) ?? {};
-  expect(raw).toMatchObject({ slug: '[SECRET#1]', gitBranch: 'TOKEN=[SECRET#2]' });
+  expect(raw).toMatchObject({ slug: '[SECRET#1]', requestId: 'TOKEN=[SECRET#2]' });
   expect(registry.knownValues('claude-code:s')?.placesIn(known)).toHaveLength(1);
   expect(registry.knownValues('claude-code:s')?.placesIn(unknown)).toEqual([]);
   registry.close();
