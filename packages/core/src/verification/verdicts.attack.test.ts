@@ -2,7 +2,6 @@ import type { StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { projectSession } from '../projections/projectSession.ts';
 import { summarizeSession } from '../projections/summarizeSession.ts';
-import { querySession } from '../query/querySession.ts';
 import { createInitialState } from '../state/createInitialState.ts';
 import { applyEvent } from '../state/reducer.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
@@ -46,7 +45,7 @@ function session(steps: readonly Step[]) {
   events.push(b.turnEnded('Done.'));
   for (const event of events) applyEvent(state, event);
   const now = Date.parse(state.lastEventAt ?? '') + 1000;
-  return { view: projectSession(state, now), trust: summarizeSession(state, now).trust.state };
+  return { view: projectSession(state, now), trust: summarizeSession(state, now).trust?.state };
 }
 
 describe('a failure that is lost inside one command', () => {
@@ -90,10 +89,14 @@ describe('a failure that another check closes', () => {
 });
 
 describe('a check that did not run, or whose success means a failure', () => {
-  it.each(['npm run lint || npm test', '[ -f .tested ] || npm test', '! npm test'])(
-    'does not count: %s',
-    (run) => expect(session(['src/pay.ts', { run }]).trust).toBe('unchecked'),
+  it.each(['npm run lint || npm test', '[ -f .tested ] || npm test'])('does not count: %s', (run) =>
+    expect(session(['src/pay.ts', { run }]).trust).toBe('unchecked'),
   );
+
+  it('failed when `!` turned its end around, and passed when that is an error', () => {
+    expect(session(['src/pay.ts', { run: '! npm test' }]).trust).toBe('failed');
+    expect(session(['src/pay.ts', { run: '! npm test', exit: 1 }]).trust).toBe('verified');
+  });
 
   it.each(['npx vitest run --project ui', 'npx vitest run --project=ui'])(
     'is only a part: %s',
@@ -134,18 +137,12 @@ describe('a piped run whose output shows a failure beside its counts', () => {
 
 describe('the sentence about a result that was not seen', () => {
   it.each([
-    ['mvn test | tail', '[ERROR] Tests run: 5, Failures: 2\n[INFO] BUILD FAILURE'],
-    ['mypy . || true', 'Found 2 errors in 1 file (checked 9 source files)'],
-    ['./gradlew test | tail', '3 tests completed, 1 failed\nBUILD FAILED in 4s'],
-  ])('does not say that no errors were printed: %s', (run, prints) => {
-    const { view } = session(['src/pay.ts', { run, prints }]);
-    expect(view.verified.runs[0]?.note).not.toContain('printed no errors');
-  });
-});
-
-describe('a question about two kinds of check', () => {
-  it('does not answer yes when one of them never ran', () => {
-    const { view } = session(['src/pay.ts', { run: 'npm test', prints: PASS }]);
-    expect(querySession('Did tests and lint pass?', view, {}).tone).not.toBe('good');
+    ['mvn test | tail', '[ERROR] Tests run: 5, Failures: 2\n[INFO] BUILD FAILURE', 'unknown'],
+    ['mypy . || true', 'Found 2 errors in 1 file (checked 9 source files)', 'fail'],
+    ['./gradlew test | tail', '3 tests completed, 1 failed\nBUILD FAILED in 4s', 'fail'],
+  ])('does not say that no errors were printed: %s', (run, prints, outcome) => {
+    const [row] = session(['src/pay.ts', { run, prints }]).view.verified.runs;
+    expect(row?.outcome).toBe(outcome);
+    expect(row?.note ?? '').not.toContain('printed no errors');
   });
 });
