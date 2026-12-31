@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.10.3 - Unreleased
+## 0.10.3 - 2026-12-31
 
 Salidium answers again while it works through a long history. If you have many recorded sessions, 0.10.2
 could stop answering after the update, and its menu bar item and pages with it.
