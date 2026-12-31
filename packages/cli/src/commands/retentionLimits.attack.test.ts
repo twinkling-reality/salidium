@@ -46,7 +46,7 @@ afterAll(() => {
   rmSync(userHome, { recursive: true, force: true });
 });
 
-const start = () =>
+const start = (options: Parameters<typeof startDaemon>[0] = {}) =>
   startDaemon({
     home,
     userHome,
@@ -55,6 +55,7 @@ const start = () =>
     gitEnrichment: false,
     historyDays: 0,
     logLevel: 'silent',
+    ...options,
   });
 function withStore<T>(run: (store: SqliteStore) => T): T {
   const store = new SqliteStore(db);
@@ -177,26 +178,21 @@ describe('history kept against a choice', () => {
     expect(await startOnce()).toBe(30);
   });
 
-  it('applies 30 days that the running daemon was told, with a second daemon on the home', async () => {
+  it('applies 30 days that the running daemon was told, after a second one was refused', async () => {
     await startOnce();
     await runRetentionCommand('forever');
-    const [first, second] = [await start(), await start()];
+    const first = await start();
     try {
+      await expect(start({ historyWaitMs: 0 })).rejects.toThrow(/another Salidium process/);
       const response = await fetch(`http://127.0.0.1:${first.port}/api/operations/config`, {
         method: 'PUT',
         headers: { Authorization: `Bearer ${first.token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ retention: { days: 30 } }),
       });
       expect(response.status).toBe(200);
-      const other = await fetch(`http://127.0.0.1:${second.port}/api/operations/config`, {
-        method: 'PUT',
-        headers: { Authorization: `Bearer ${second.token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ history: { days: 4 } }),
-      });
-      expect(other.status).toBe(200);
+      await expect(start({ historyWaitMs: 0 })).rejects.toThrow(/another Salidium process/);
       expect(policy()).toBe(30);
     } finally {
-      await second.stop();
       await first.stop();
     }
     expect(await startOnce()).toBe(30);

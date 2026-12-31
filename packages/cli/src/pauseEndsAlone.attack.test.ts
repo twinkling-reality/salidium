@@ -89,7 +89,13 @@ describe('a pause a person set ends without a person', () => {
 
   it('stays when a companion display is paired from the menu bar, which says nothing about it', () => {
     // SalidiumMenuBar.swift offers this while paused and runs exactly this, without --no-resume.
-    expect(clearsPauseOnRun('companion', 'pair', ['companion', 'pair', '--json'], 'manual')).toBe(
+    const now = Date.now();
+    const pause = {
+      reason: 'manual' as const,
+      manualFrom: new Date(now - 60_000).toISOString(),
+      expiresAt: new Date(now + 3_600_000).toISOString(),
+    };
+    expect(clearsPauseOnRun('companion', 'pair', ['companion', 'pair', '--json'], pause)).toBe(
       false,
     );
   });
