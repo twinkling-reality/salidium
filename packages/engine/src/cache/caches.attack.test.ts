@@ -506,11 +506,17 @@ describe('compiler checkpoint (SLCP), its SQLite index, and precise.json', () =>
       writeFileSync(s.cp, b, { mode: 0o600 });
       return loadPreciseCheckpoint(s.cp, undefined, { unlinkOnFailure: false });
     };
+    const honest = tryLoad(bytes);
+    if (!honest.ok) throw new Error('the checkpoint does not load as it was written');
     const step = Math.max(1, Math.floor(bytes.length / 150));
     for (let at = 0; at < bytes.length; at += at < 48 ? 1 : step) {
       const copy = Buffer.from(bytes);
       copy[at] = (copy[at] as number) ^ 0xff;
-      expect([at, tryLoad(copy).ok]).toEqual([at, false]);
+      const flipped = tryLoad(copy);
+      // Some bits of compressed data mean nothing. With one of those changed it is still the same text.
+      if (at >= 48 && flipped.ok)
+        expect([at, flipped.sha256Hex, flipped.data]).toEqual([at, honest.sha256Hex, honest.data]);
+      else expect([at, flipped.ok]).toEqual([at, false]);
       expect([at, tryLoad(bytes.subarray(0, at)).ok]).toEqual([at, false]);
     }
     expect(tryLoad(Buffer.concat([bytes, Buffer.from('x')])).ok).toBe(false);
@@ -807,10 +813,12 @@ describe('SCIP indexes', () => {
       scipToPreciseFacts(scip, r.snap);
       return performance.now() - started;
     };
-    time(500, 2_000);
-    const small = Math.min(time(1_000, 4_000), time(1_000, 4_000));
-    const large = Math.min(time(4_000, 16_000), time(4_000, 16_000));
-    // Four times the input: linear work takes about four times as long.
+    // The best of five, and enough work that a busy machine does not decide the result.
+    const best = (defs: number, refs: number) =>
+      Math.min(...Array.from({ length: 5 }, () => time(defs, refs)));
+    const small = best(4_000, 16_000);
+    const large = best(16_000, 64_000);
+    // Four times the input: linear work takes about four times as long, and work on each pair sixteen.
     expect(large / small).toBeLessThan(8);
   });
 
