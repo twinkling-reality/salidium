@@ -113,6 +113,155 @@ private struct Provider {
     }
 }
 
+/*
+ * The page of the window, on glass.
+ *
+ * The material lies behind the whole window and mixes with what is behind it. The page is
+ * transparent and draws its own layers on top, so how dense they are stands in one place, in
+ * `packages/ui/src/styles/tokens.css`. The page learns from two attributes of its root what it
+ * cannot find out itself: `data-window` (it lies below the title bar, with the three buttons at its
+ * left) and `data-glass` (something is behind it). A browser has neither, and draws solid layers.
+ */
+private final class GlassPage: NSView, WKScriptMessageHandler {
+    let page: WKWebView
+    private let material = NSVisualEffectView()
+    private var isFull = false
+    private var watching: [(NotificationCenter, NSObjectProtocol)] = []
+
+    /*
+     * Tells the window what the page looks like, and moves the window with its upper edge, where a
+     * title bar would be. A press on anything that acts belongs to that.
+     */
+    private static let script = """
+    (() => {
+      const tell = (words) => window.webkit.messageHandlers.salidiumWindow.postMessage(words);
+      const root = document.documentElement;
+      const look = () => tell({ look: root.dataset.theme || '' });
+      new MutationObserver(look).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+      look();
+      const acts = 'a, button, input, select, textarea, summary, label, [role="dialog"], [role="menu"]';
+      window.addEventListener('mousedown', (event) => {
+        if (event.button !== 0 || event.clientY >= 52 || event.target.closest(acts)) return;
+        event.preventDefault();
+        tell({ press: event.detail });
+      });
+    })();
+    """
+
+    override init(frame: NSRect) {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .default()
+        page = WKWebView(frame: NSRect(origin: .zero, size: frame.size), configuration: configuration)
+        super.init(frame: frame)
+
+        material.frame = bounds
+        material.autoresizingMask = [.width, .height]
+        material.material = .underWindowBackground
+        material.blendingMode = .behindWindow
+        // It stays as it is when another window is in front, because the page does not change either.
+        material.state = .active
+        addSubview(material)
+
+        page.autoresizingMask = [.width, .height]
+        // WebKit has no public name for a page without a ground of its own.
+        page.setValue(false, forKey: "drawsBackground")
+        addSubview(page)
+
+        // The controller holds its handler, so it gets one that does not hold this view in turn.
+        configuration.userContentController.add(Listener(self), name: "salidiumWindow")
+        tellPage()
+
+        let workspace = NSWorkspace.shared.notificationCenter
+        watch(workspace, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification) { [weak self] in
+            self?.tellPage()
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    deinit { watching.forEach { center, one in center.removeObserver(one) } }
+
+    /// The window gets out of the way of the page: no title, no line below it, no ground of its own.
+    func dress(_ window: NSWindow) {
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        // An empty toolbar gives the window the round corners and the place of the three buttons.
+        window.toolbar = NSToolbar()
+        if #available(macOS 11.0, *) {
+            window.toolbarStyle = .unified
+            window.titlebarSeparatorStyle = .none
+        }
+        // In full screen the toolbar would lie over the page, and the three buttons are away.
+        let center = NotificationCenter.default
+        watch(center, NSWindow.willEnterFullScreenNotification, of: window) { [weak self, weak window] in
+            window?.toolbar?.isVisible = false
+            self?.isFull = true
+            self?.tellPage()
+        }
+        watch(center, NSWindow.willExitFullScreenNotification, of: window) { [weak self, weak window] in
+            window?.toolbar?.isVisible = true
+            self?.isFull = false
+            self?.tellPage()
+        }
+    }
+
+    private func watch(_ center: NotificationCenter, _ name: Notification.Name,
+                       of object: Any? = nil, _ act: @escaping () -> Void) {
+        let one = center.addObserver(forName: name, object: object, queue: .main) { _ in act() }
+        watching.append((center, one))
+    }
+
+    /// Tells the page that is open, and every one that is loaded after it, on what it lies.
+    private func tellPage() {
+        let isSolid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let mark = """
+        document.documentElement.toggleAttribute('data-window', \(!isFull));
+        document.documentElement.toggleAttribute('data-glass', \(!isSolid));
+        """
+        let scripts = page.configuration.userContentController
+        scripts.removeAllUserScripts()
+        for source in [mark, Self.script] {
+            scripts.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart,
+                                               forMainFrameOnly: true))
+        }
+        page.evaluateJavaScript(mark, completionHandler: nil)
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let words = message.body as? [String: Any] else { return }
+        if let look = words["look"] as? String {
+            // Only the glass follows the page. The page itself still follows the system.
+            switch look {
+            case "dark": material.appearance = NSAppearance(named: .darkAqua)
+            case "light": material.appearance = NSAppearance(named: .aqua)
+            default: material.appearance = nil
+            }
+        }
+        guard let presses = words["press"] as? Int, let window = window else { return }
+        if presses == 2 {
+            // What two presses on a title bar do is a choice in System Settings.
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+            case "Minimize": window.performMiniaturize(nil)
+            case "None": break
+            default: window.performZoom(nil)
+            }
+        } else if let event = NSApp.currentEvent,
+                  event.type == .leftMouseDown || event.type == .leftMouseDragged {
+            window.performDrag(with: event)
+        }
+    }
+
+    private final class Listener: NSObject, WKScriptMessageHandler {
+        private weak var view: GlassPage?
+        init(_ view: GlassPage) { self.view = view }
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            view?.userContentController(controller, didReceive: message)
+        }
+    }
+}
+
 /// Whether a command has ended for the reader, shared by the ways it can end.
 private final class Ending {
     var reached = false
@@ -1287,15 +1436,15 @@ private final class AppDelegate: NSObject,
             return
         }
 
-        let webConfiguration = WKWebViewConfiguration()
-        webConfiguration.websiteDataStore = .default()
-        let createdWebView = WKWebView(frame: .zero, configuration: webConfiguration)
+        let defaultFrame = NSRect(x: 0, y: 0, width: 1280, height: 820)
+        let glass = GlassPage(frame: defaultFrame)
+        let createdWebView = glass.page
         createdWebView.navigationDelegate = self
         createdWebView.uiDelegate = self
         createdWebView.allowsBackForwardNavigationGestures = true
 
-        let defaultFrame = NSRect(x: 0, y: 0, width: 1280, height: 820)
-        let styleMask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
+        let styleMask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable,
+                                             .fullSizeContentView]
         let createdWindow = NSWindow(contentRect: defaultFrame,
                                      styleMask: styleMask,
                                      backing: .buffered,
@@ -1310,7 +1459,8 @@ private final class AppDelegate: NSObject,
         }
         createdWindow.setFrameAutosaveName("SalidiumMainWindow")
         createdWindow.delegate = self
-        createdWindow.contentView = createdWebView
+        createdWindow.contentView = glass
+        glass.dress(createdWindow)
 
         mainWindow = createdWindow
         webView = createdWebView
