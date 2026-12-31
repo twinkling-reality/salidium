@@ -16,12 +16,14 @@
  */
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
+import type { LookupAddress } from 'node:dns';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import {
   closeSync,
   lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -30,7 +32,7 @@ import {
 } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
-import { isIP } from 'node:net';
+import { BlockList, isIP } from 'node:net';
 import { dirname, join, relative } from 'node:path';
 import { createGunzip } from 'node:zlib';
 import {
@@ -56,6 +58,7 @@ import { gitVersion } from '../repo/git.ts';
 import { gitProgram } from '../repo/gitProgram.ts';
 import {
   buildSnapshot,
+  dropOldCopies,
   type Manifest,
   type ManifestFile,
   type OpenSnapshot,
@@ -251,39 +254,69 @@ const SAFE_GIT_REF_RE = /^[A-Za-z0-9._/-]{1,120}$/;
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f]/;
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
-/** Checks whether an IPv4 or IPv6 literal belongs to a private, loopback, link-local, or metadata range. */
+/** What the public internet does not route, from the IANA registries of special addresses. */
+const NOT_PUBLIC = new BlockList();
+for (const [network, bits] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10], // CGNAT
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16], // link-local & cloud metadata 169.254.169.254
+  ['172.16.0.0', 12],
+  ['192.0.0.0', 24],
+  ['192.0.2.0', 24], // documentation
+  ['192.88.99.0', 24], // 6to4 relays
+  ['192.168.0.0', 16],
+  ['198.18.0.0', 15], // benchmarks
+  ['198.51.100.0', 24], // documentation
+  ['203.0.113.0', 24], // documentation
+  ['224.0.0.0', 3], // multicast & reserved
+] as const)
+  NOT_PUBLIC.addSubnet(network, bits, 'ipv4');
+for (const [network, bits] of [
+  ['2001::', 23], // protocols, with Teredo tunnels
+  ['2001:db8::', 32], // documentation
+  ['3fff::', 20], // documentation
+] as const)
+  NOT_PUBLIC.addSubnet(network, bits, 'ipv6');
+
+/** The eight numbers of an address that `isIP` takes for IPv6. */
+function ipv6Groups(ip: string): number[] {
+  const hex = ip
+    .replace(/%.*$/, '')
+    .replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_all, ...bytes: string[]) => {
+      const [a = 0, b = 0, c = 0, d = 0] = bytes.map(Number);
+      return `${(a * 256 + b).toString(16)}:${(c * 256 + d).toString(16)}`;
+    });
+  const [head = [], tail = []] = hex
+    .split('::')
+    .map((half) => (half === '' ? [] : half.split(':').map((group) => Number.parseInt(group, 16))));
+  return [...head, ...new Array<number>(8 - head.length - tail.length).fill(0), ...tail];
+}
+
+/** What stands before an IPv4 address in its IPv6 forms: compatible, mapped, translated and NAT64. */
+const BEFORE_IPV4 = new Set(['0:0:0:0:0:0', '0:0:0:0:0:ffff', '0:0:0:0:ffff:0', '64:ff9b:0:0:0:0']);
+
+/** The IPv4 address that an IPv6 address leads to, if it is one of those forms or a 6to4 tunnel. */
+function ipv4Inside(groups: readonly number[]): string | null {
+  const v4 = (high = 0, low = 0) => [high >> 8, high & 255, low >> 8, low & 255].join('.');
+  if (groups[0] === 0x2002) return v4(groups[1], groups[2]);
+  const before = groups.slice(0, 6).map((group) => group.toString(16));
+  return BEFORE_IPV4.has(before.join(':')) ? v4(groups[6], groups[7]) : null;
+}
+
+/** Checks whether an IPv4 or IPv6 literal belongs to a range that is not a public address. */
 export function isPrivateOrReservedIp(ipRaw: string): boolean {
   const ip = ipRaw.replace(/^\[|\]$/g, '').toLowerCase();
-  const ver = isIP(ip);
-  if (ver === 4) {
-    const parts = ip.split('.').map(Number);
-    const [a = 0, b = 0] = parts;
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true; // link-local & cloud metadata 169.254.169.254
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
-    if (a >= 224) return true; // multicast & reserved
-    return false;
-  }
-  if (ver === 6) {
-    if (ip === '::' || ip === '::1') return true;
-    if (ip.startsWith('fc') || ip.startsWith('fd')) return true; // ULA fc00::/7
-    if (
-      ip.startsWith('fe8') ||
-      ip.startsWith('fe9') ||
-      ip.startsWith('fea') ||
-      ip.startsWith('feb')
-    )
-      return true; // fe80::/10
-    if (ip.startsWith('ff')) return true; // multicast
-    if (ip.startsWith('::ffff:')) {
-      const mapped = ip.slice(7);
-      if (isIP(mapped) === 4) return isPrivateOrReservedIp(mapped);
-    }
-    return false;
-  }
-  return false;
+  const version = isIP(ip);
+  if (version === 0) return false;
+  if (version === 4) return NOT_PUBLIC.check(ip, 'ipv4');
+  const groups = ipv6Groups(ip);
+  const inside = ipv4Inside(groups);
+  if (inside !== null) return NOT_PUBLIC.check(inside, 'ipv4');
+  // Public addresses are all in 2000::/3. Private, link-local and multicast ones are outside.
+  if (((groups[0] ?? 0) & 0xe000) !== 0x2000) return true;
+  return NOT_PUBLIC.check(ip.replace(/%.*$/, ''), 'ipv6');
 }
 
 /**
@@ -354,15 +387,20 @@ export function validateRemoteUrl(rawUrl: string, options: ValidateRemoteUrlOpti
   return url;
 }
 
-async function assertPublicDns(hostname: string, allowLoopbackForTests: boolean): Promise<void> {
-  if (allowLoopbackForTests && hostname === '127.0.0.1') return;
-  if (isIP(hostname) !== 0) {
+/** The addresses of a host, all of them public. Whoever connects takes these and does not ask again. */
+async function publicAddresses(
+  hostname: string,
+  allowLoopbackForTests: boolean,
+): Promise<LookupAddress[]> {
+  const literal = { address: hostname, family: isIP(hostname) };
+  if (allowLoopbackForTests && hostname === '127.0.0.1') return [literal];
+  if (literal.family !== 0) {
     if (isPrivateOrReservedIp(hostname)) {
       throw new RemoteSnapshotError('ssrf-blocked', 'Resolved IP address is private or reserved');
     }
-    return;
+    return [literal];
   }
-  let records: Array<{ address: string }>;
+  let records: LookupAddress[];
   try {
     records = await dnsLookup(hostname, { all: true, verbatim: true });
   } catch {
@@ -379,16 +417,20 @@ async function assertPublicDns(hostname: string, allowLoopbackForTests: boolean)
       );
     }
   }
+  return records;
 }
 
 async function fetchBoundedBytes(
   rawUrl: string,
   limits: RemoteSnapshotLimits,
   urlOptions: ValidateRemoteUrlOptions,
+  /** `address` only follows the redirects, and leaves the body empty. */
+  want: 'body' | 'address' = 'body',
   redirectsLeft = limits.maxRedirects,
 ): Promise<{ finalUrl: string; body: Buffer }> {
   const url = validateRemoteUrl(rawUrl, urlOptions);
-  await assertPublicDns(url.hostname, urlOptions.allowLoopbackForTests === true);
+  const addresses = await publicAddresses(url.hostname, urlOptions.allowLoopbackForTests === true);
+  const [first] = addresses as [LookupAddress];
 
   return new Promise((resolvePromise, rejectPromise) => {
     let settled = false;
@@ -405,6 +447,8 @@ async function fetchBoundedBytes(
       url,
       {
         method: 'GET',
+        lookup: (_hostname, { all }, callback) =>
+          all ? callback(null, addresses) : callback(null, first.address, first.family),
         headers: {
           'User-Agent': 'salidium-live-remote-snapshot/1.2',
           Accept:
@@ -432,11 +476,15 @@ async function fetchBoundedBytes(
               new RemoteSnapshotError('invalid-url', 'Redirect Location header is invalid'),
             );
           }
-          fetchBoundedBytes(nextUrl, limits, urlOptions, redirectsLeft - 1).then(
+          fetchBoundedBytes(nextUrl, limits, urlOptions, want, redirectsLeft - 1).then(
             (val) => done(null, val),
             (err) => done(err as Error),
           );
           return;
+        }
+        if (want === 'address') {
+          res.destroy();
+          return done(null, { finalUrl: url.toString(), body: Buffer.alloc(0) });
         }
         if (status < 200 || status >= 300) {
           res.resume();
@@ -650,6 +698,10 @@ export function parseTarBounded(tar: Buffer, maxEntries: number): ParsedTarEntry
   let paxSize: number | null = null;
   let gnuLongName: string | null = null;
   let zeroBlocks = 0;
+  /** Headers that only describe the next entry. Each entry has one of them at most, as a rule. */
+  let describing = 0;
+  const tooMany = () =>
+    new RemoteSnapshotError('too-many-entries', `Archive exceeds maxEntries (${maxEntries})`);
 
   while (offset + 512 <= tar.length) {
     if (isZeroBlock(tar, offset)) {
@@ -691,6 +743,8 @@ export function parseTarBounded(tar: Buffer, maxEntries: number): ParsedTarEntry
     const payload = tar.subarray(dataStart, Math.min(dataEnd, tar.length));
     offset = dataStart + paddedBlocks;
 
+    if ('xgLK'.includes(typeflag) && ++describing > maxEntries) throw tooMany();
+
     // PAX per-file extended header (`x`) or global (`g`).
     if (typeflag === 'x') {
       const pax = parsePaxRecords(payload);
@@ -720,12 +774,7 @@ export function parseTarBounded(tar: Buffer, maxEntries: number): ParsedTarEntry
     gnuLongName = null;
 
     entries.push({ rawPath, typeflag, size, content: payload });
-    if (entries.length > maxEntries) {
-      throw new RemoteSnapshotError(
-        'too-many-entries',
-        `Archive exceeds maxEntries (${maxEntries})`,
-      );
-    }
+    if (entries.length > maxEntries) throw tooMany();
   }
 
   return entries;
@@ -848,7 +897,7 @@ export async function ingestTarballToSnapshot(
   ensurePrivateDir(repoSnapDir);
   const finalDir = join(repoSnapDir, commit);
 
-  const tempDir = join(repoSnapDir, `.tmp-${commit}-${randomBytes(6).toString('hex')}`);
+  const tempDir = join(repoSnapDir, `.tmp-${randomBytes(8).toString('hex')}`);
   const filesDir = join(tempDir, 'files');
   makePrivateDir(tempDir);
   makePrivateDir(filesDir);
@@ -1007,6 +1056,7 @@ export async function ingestTarballToSnapshot(
 
     rmSync(finalDir, { recursive: true, force: true });
     renameSync(tempDir, finalDir);
+    dropOldCopies(repoSnapDir, finalDir);
 
     const opened = openSnapshot(finalDir);
     return {
@@ -1057,9 +1107,62 @@ export interface FetchRemoteSnapshotOptions {
   allowLocalBareRepoForTests?: boolean;
 }
 
-function runSandboxedGit(cwd: string, args: string[], timeoutMs: number): Promise<string> {
+const PACK_LOOK_MS = 100;
+
+/** The size of what git has downloaded, or is downloading, into a repository. */
+function packBytes(gitDir: string): number {
+  const dir = join(gitDir, 'objects', 'pack');
+  let bytes = 0;
+  try {
+    for (const name of readdirSync(dir)) {
+      if (!/^tmp_pack_|\.pack$/.test(name)) continue;
+      bytes += lstatSync(join(dir, name), { throwIfNoEntry: false })?.size ?? 0;
+    }
+  } catch (error) {
+    // What cannot be measured is not let through.
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return Number.POSITIVE_INFINITY;
+  }
+  return bytes;
+}
+
+/**
+ * Where a repository is after the redirects of its address, each of them checked like the address
+ * itself. Git would follow them unchecked, so it is given this one and follows none.
+ */
+async function repositoryAddress(
+  url: URL,
+  limits: RemoteSnapshotLimits,
+  urlOptions: ValidateRemoteUrlOptions,
+): Promise<URL> {
+  const page = '/info/refs';
+  const asked = new URL(url);
+  asked.pathname = `${url.pathname.replace(/\/+$/, '')}${page}`;
+  asked.search = '?service=git-upload-pack';
+  const { finalUrl } = await fetchBoundedBytes(asked.toString(), limits, urlOptions, 'address');
+  if (finalUrl === asked.toString()) return url;
+  const found = new URL(finalUrl);
+  if (!found.pathname.endsWith(page)) {
+    throw new RemoteSnapshotError(
+      'http-failed',
+      'This address leads to a page and not to a repository',
+    );
+  }
+  found.pathname = found.pathname.slice(0, -page.length);
+  found.search = '';
+  return found;
+}
+
+function runSandboxedGit(
+  cwd: string,
+  args: string[],
+  timeoutMs: number,
+  /** Git has no limit for what it downloads, so it is stopped once it has written more than this. */
+  maxPackBytes = Number.POSITIVE_INFINITY,
+): Promise<string> {
   return new Promise((resolvePromise, rejectPromise) => {
-    execFile(
+    const gitDir = join(cwd, '.git');
+    const tooLarge = () => packBytes(gitDir) > maxPackBytes;
+    const child = execFile(
       gitProgram(cwd),
       [
         '--no-pager',
@@ -1094,6 +1197,16 @@ function runSandboxedGit(cwd: string, args: string[], timeoutMs: number): Promis
         windowsHide: true,
       },
       (error, stdout) => {
+        clearInterval(look);
+        if (Number.isFinite(maxPackBytes) && tooLarge()) {
+          rejectPromise(
+            new RemoteSnapshotError(
+              'compressed-limit-exceeded',
+              `Remote repository exceeded maxCompressedBytes (${maxPackBytes})`,
+            ),
+          );
+          return;
+        }
         if (error) {
           const isTimeout = (error as { killed?: boolean }).killed === true;
           rejectPromise(
@@ -1109,6 +1222,9 @@ function runSandboxedGit(cwd: string, args: string[], timeoutMs: number): Promis
         resolvePromise(String(stdout).trim());
       },
     );
+    const look = Number.isFinite(maxPackBytes)
+      ? setInterval(() => tooLarge() && child.kill(), PACK_LOOK_MS)
+      : undefined;
   });
 }
 
@@ -1156,20 +1272,32 @@ export async function fetchRemoteSnapshot(
     originUrl = 'https://oss-test.local/fixture';
     protocolFlags = ['-c', 'protocol.file.allow=always', '-c', 'protocol.ext.allow=never'];
   } else {
-    const validated = validateRemoteUrl(options.url, {
+    const urlOptions: ValidateRemoteUrlOptions = {
       allowedHosts: options.allowedHosts,
       allowLoopbackForTests: options.allowLoopbackForTests,
-    });
-    await assertPublicDns(validated.hostname, options.allowLoopbackForTests === true);
-    fetchTarget = validated.toString();
+    };
+    const validated = validateRemoteUrl(options.url, urlOptions);
+    const target = await repositoryAddress(validated, limits, urlOptions);
+    const addresses = await publicAddresses(
+      target.hostname,
+      options.allowLoopbackForTests === true,
+    );
+    const port = target.port || (target.protocol === 'https:' ? '443' : '80');
+    const pinned = addresses.map(({ address, family }) =>
+      family === 6 ? `[${address}]` : address,
+    );
+    fetchTarget = target.toString();
     originUrl = validated.toString();
     protocolFlags = [
       '-c',
+      'http.followRedirects=false',
+      // Git before 2.37 does not know this one, and asks for the address again.
+      '-c',
+      `http.curloptResolve=${target.hostname}:${port}:${pinned.join(',')}`,
+      '-c',
       'protocol.allow=never',
       '-c',
-      validated.protocol === 'https:'
-        ? 'protocol.https.allow=always'
-        : 'protocol.http.allow=always',
+      target.protocol === 'https:' ? 'protocol.https.allow=always' : 'protocol.http.allow=always',
       '-c',
       'protocol.file.allow=never',
       '-c',
@@ -1199,6 +1327,9 @@ export async function fetchRemoteSnapshot(
       workRepoDir,
       [
         ...protocolFlags,
+        // One pack, however few objects: its size is what the limit is held against.
+        '-c',
+        'fetch.unpackLimit=1',
         'fetch',
         '--quiet',
         '--depth=1',
@@ -1208,6 +1339,7 @@ export async function fetchRemoteSnapshot(
         ref,
       ],
       limits.timeoutMs,
+      limits.maxCompressedBytes,
     );
 
     // Immediately lock transport to `protocol.allow=never` and verify zero hooks or remote URLs remain.

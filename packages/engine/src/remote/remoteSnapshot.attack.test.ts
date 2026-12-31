@@ -6,7 +6,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import dns from 'node:dns';
+import dns, { type LookupAddress } from 'node:dns';
 import dnsPromises from 'node:dns/promises';
 import {
   existsSync,
@@ -17,11 +17,12 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer, type RequestListener, type Server } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
-import { createServer as createTcpServer } from 'node:net';
+import { type LookupFunction, Socket, type TcpNetConnectOpts } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -197,6 +198,13 @@ describe('remote URL and address checks', () => {
       'fec0::1',
     ].filter((ip) => !isPrivateOrReservedIp(ip));
     expect(missed).toEqual([]);
+    // A network without IPv4 gives every IPv4 host such an address, so the public ones stay open.
+    const refused = [
+      '64:ff9b::8c52:7904',
+      '::ffff:140.82.121.4',
+      '2a00:1450:4001:80b::200e',
+    ].filter(isPrivateOrReservedIp);
+    expect(refused).toEqual([]);
   });
 
   it('ATK-NET-04: reserved IPv4 ranges outside the common private ones count as reserved', () => {
@@ -211,6 +219,8 @@ describe('remote URL and address checks', () => {
       '255.255.255.255',
     ].filter((ip) => !isPrivateOrReservedIp(ip));
     expect(missed).toEqual([]);
+    const refused = ['192.0.1.1', '198.17.0.1', '198.20.0.1', '203.0.112.1', '223.255.255.255'];
+    expect(refused.filter(isPrivateOrReservedIp)).toEqual([]);
   });
 
   it('ATK-NET-05: IP literals and extra ports never pass the host allowlist', () => {
@@ -225,14 +235,17 @@ describe('remote URL and address checks', () => {
   });
 
   it('ATK-NET-06: the address that was checked is the address that gets connected (DNS rebinding)', async () => {
-    let connections = 0;
-    const tcp = createTcpServer((socket) => {
-      connections++;
-      socket.destroy();
-    });
-    await new Promise<void>((resolve) => tcp.listen(0, '127.0.0.1', resolve));
-    closers.push(() => new Promise<void>((resolve) => tcp.close(() => resolve())));
-    const port = (tcp.address() as { port: number }).port;
+    // The connection stops where it knows its address, so nothing goes to the public one.
+    const connects: string[] = [];
+    const realConnect = Socket.prototype.connect;
+    Socket.prototype.connect = function (this: Socket, options: TcpNetConnectOpts) {
+      const ask = options.lookup ?? (dns.lookup as unknown as LookupFunction);
+      ask(options.host as string, { all: true }, (_error, found) => {
+        connects.push(...(found as LookupAddress[]).map(({ address }) => address));
+        setImmediate(() => this.destroy(new Error('stopped by the test')));
+      });
+      return this;
+    } as typeof realConnect;
 
     const realPromise = dnsPromises.lookup;
     const realCallback = dns.lookup;
@@ -250,17 +263,18 @@ describe('remote URL and address checks', () => {
     try {
       await errorCode(
         fetchRemoteSnapshot({
-          url: `https://github.com:${port}/a/b.tar.gz`,
+          url: 'https://github.com/a/b.tar.gz',
           snapshotsRoot: join(makeTempDir(), 'remote'),
           limits: { timeoutMs: 3_000 },
         }),
       );
     } finally {
+      Socket.prototype.connect = realConnect;
       dnsPromises.lookup = realPromise;
       dns.lookup = realCallback;
       syncBuiltinESMExports();
     }
-    expect(connections).toBe(0);
+    expect(connects).toEqual(['140.82.121.4']);
   });
 });
 
@@ -583,8 +597,11 @@ describe('snapshot storage and git mode', () => {
         tar([{ name: 'top/a.ts', body: `export const v = ${i};\n` }]),
       );
       repoId = snap.repoId;
+      // One of the last half hour stays: another program can be reading it.
+      const anHourAgo = new Date(Date.now() - 3_600_000);
+      utimesSync(snap.snapshot.dir, anHourAgo, anHourAgo);
     }
-    expect(readdirSync(join(root, repoId)).length).toBeLessThan(rounds);
+    expect(readdirSync(join(root, repoId)).length).toBeLessThanOrEqual(3);
   });
 
   function makeOrigin(files: Record<string, string | Buffer>): string {
