@@ -41,7 +41,6 @@ const failed = answer('API Error: overloaded', { isApiErrorMessage: true });
 function turnAfter(events: ReturnType<typeof read>) {
   const state = createInitialState({
     sessionId: ID,
-    providerSessionId: SESSION,
     provider: 'claude-code',
     providerSessionId: SESSION,
   });
