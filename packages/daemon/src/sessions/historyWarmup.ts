@@ -77,9 +77,9 @@ const MAX_TRIES = 3;
  * and stop all timed out behind it. This replays the same way an interface load does, newest
  * activity first, in slices that yield to the event loop, so no slice holds it for more than about
  * `sliceMs`. When a session is done it writes what that load would have written, the checkpoint,
- * the rewritten change log and the row the list shows, and drops the session's checkpoints from older
- * reducers, in one transaction. It never creates a coordinator, so it neither marks a session as loaded for
- * retention nor schedules an explanation.
+ * the rewritten change log and the row the list shows, and drops the session's checkpoints from
+ * older reducers, in one transaction. It never creates a coordinator, so it neither marks a session
+ * as loaded for retention nor schedules an explanation.
  *
  * Progress is durable without a separate cursor: a session that has a checkpoint at the current
  * version is done, so after a restart the work continues with what remains. A session the person
@@ -192,6 +192,10 @@ export class HistoryWarmup {
     return this.asked.size > 0;
   }
 
+  private hasToWait(): boolean {
+    return this.opts.isPaused() || this.isAsked();
+  }
+
   /** The texts of a session were changed, so what is read of it now is begun again. */
   outdate(sessionId: string): void {
     if (this.asked.has(sessionId)) this.outdated.add(sessionId);
@@ -250,7 +254,7 @@ export class HistoryWarmup {
       return until !== undefined && now() >= until;
     };
     while (!this.stopped) {
-      if (this.opts.isPaused()) {
+      if (this.hasToWait()) {
         await this.rest(this.opts.pausePollMs);
         continue;
       }
@@ -293,9 +297,9 @@ export class HistoryWarmup {
 
   /** Comes first and whole, because none is written before the last one of the others is dropped. */
   private async dropOther(): Promise<void> {
-    const { words, isPaused, pausePollMs, log } = this.opts;
+    const { words, pausePollMs, log } = this.opts;
     while (words?.dropOther && !this.stopped) {
-      let wait = isPaused() ? pausePollMs : undefined;
+      let wait = this.hasToWait() ? pausePollMs : undefined;
       try {
         if (!wait && words.dropOther()) return;
       } catch (error) {
@@ -317,12 +321,12 @@ export class HistoryWarmup {
     isOver: () => boolean,
     since?: string,
   ): Promise<void> {
-    const { store, reducerVersion, isPaused, pausePollMs, sessionsAtOnce } = this.opts;
+    const { store, reducerVersion, pausePollMs, sessionsAtOnce } = this.opts;
     if (!this.opts[kind]) return;
     const done = this.done[kind];
     let ids: string[] = [];
     for (let limit = sessionsAtOnce; !this.stopped; ) {
-      if (isPaused()) {
+      if (this.hasToWait()) {
         await this.rest(pausePollMs);
         continue;
       }
@@ -506,6 +510,7 @@ export class HistoryWarmup {
       if (typeof saved !== 'number') return saved === 'saved' ? state : undefined;
       this.isWaiting = true;
       await this.rest(saved);
+      this.isWaiting = false;
       if (this.stopped) return undefined;
     }
   }

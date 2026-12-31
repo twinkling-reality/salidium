@@ -946,6 +946,43 @@ describe('a session that somebody waits for', () => {
     store.close();
   });
 
+  it('comes before short ones in the background too, and is found by its words after that', async () => {
+    const store = createSqliteStore(storePath());
+    for (const id of ['long', 'short', 'shorter'])
+      seedOldSession(store, id, id === 'long' ? 100 : 3);
+    const saved = vi.spyOn(store, 'saveReplayedSession');
+    const words = vi.fn();
+    const work = warmup(store, { ...slices, pausePollMs: 1, words: { make: words } });
+    const ready = work.bringUp('claude-code:long');
+    work.start();
+    await work.settled();
+    await ready;
+    expect(saved.mock.calls[0]?.[0].id).toBe('claude-code:long');
+    expect(words.mock.calls.map(([state]) => state.id ?? state.sessionId).sort()).toEqual([
+      'claude-code:long',
+      'claude-code:short',
+      'claude-code:shorter',
+    ]);
+    store.close();
+  });
+
+  it('waits for a program that holds the store, and does not say so any more after that', async () => {
+    const store = createSqliteStore(storePath());
+    seedOldSession(store, 'one', 3);
+    seedOldSession(store, 'two', 3);
+    vi.spyOn(store, 'saveReplayedSession').mockImplementationOnce(() => {
+      throw Object.assign(new Error('database is locked'), { errcode: 5 });
+    });
+    const work = warmup(store);
+    work.count();
+    const ready = work.bringUp('claude-code:one');
+    await expect.poll(() => work.progress()?.state, { interval: 1 }).toBe('paused');
+    await ready;
+    expect(store.pages.isRead('claude-code:one', REDUCER_VERSION)).toBe(true);
+    expect(work.progress()?.state).toBe('running');
+    store.close();
+  });
+
   it('is left as it is when an agent works in it', async () => {
     const store = createSqliteStore(storePath());
     seedOldSession(store, 'one', 3);

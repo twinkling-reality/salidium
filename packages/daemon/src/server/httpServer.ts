@@ -1031,6 +1031,7 @@ export function createHttpServer(deps: HttpServerDeps): Server {
               sessionId,
               query: new URLSearchParams(),
             });
+            if (!stillPermitted(res)) return void res.destroy();
             if ('body' in linksResult) {
               links = linksResult.body as unknown as CanvasLinksInput;
             }
@@ -1116,6 +1117,7 @@ export function createHttpServer(deps: HttpServerDeps): Server {
         }
         case rest === 'links' && deps.sessionLinks !== undefined: {
           const result = await deps.sessionLinks({ sessionId, query: url.searchParams });
+          if (!stillPermitted(res)) return void res.destroy();
           if ('body' in result) return json(res, 200, result.body);
           // Not found reads as it does on every other session route.
           return json(res, result.status, {

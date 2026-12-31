@@ -221,25 +221,27 @@ export function createConsumerRoutes(deps: ConsumerRouteDeps) {
     }
 
     const credential = authenticate(req);
-    if (!credential) {
-      res.setHeader('WWW-Authenticate', 'Bearer realm="salidium-consumer"');
-      return fail(
-        res,
-        401,
-        'unauthorized',
-        'a consumer credential is required; create one with `salidium consumer create <label>`',
-      );
-    }
+    if (!credential) return unauthorized(res);
 
     if (path === `${CONSUMER_BASE_PATH}/sessions`) return list(res, url);
     if (path === `${CONSUMER_BASE_PATH}/sessions/lookup`) return lookup(res, url);
     if (path === `${CONSUMER_BASE_PATH}/feed`) return feed(res, credential);
     const report = /^\/consumer\/v1\/sessions\/([^/]+)\/report$/.exec(path);
     if (report?.[1]) {
-      sessionReport(res, report[1]).catch((error) => broken(res, url, error));
+      sessionReport(res, report[1], credential).catch((error) => broken(res, url, error));
       return undefined;
     }
     return fail(res, 404, 'not-found', 'no such consumer endpoint');
+  }
+
+  function unauthorized(res: ServerResponse): undefined {
+    res.setHeader('WWW-Authenticate', 'Bearer realm="salidium-consumer"');
+    return fail(
+      res,
+      401,
+      'unauthorized',
+      'a consumer credential is required; create one with `salidium consumer create <label>`',
+    );
   }
 
   function authenticate(req: IncomingMessage): ConsumerCredential | undefined {
@@ -309,7 +311,11 @@ export function createConsumerRoutes(deps: ConsumerRouteDeps) {
     return checked(SessionLookupSchema, body, session.id) ? json(res, 200, body) : unservable(res);
   }
 
-  async function sessionReport(res: ServerResponse, encoded: string): Promise<undefined> {
+  async function sessionReport(
+    res: ServerResponse,
+    encoded: string,
+    credential: ConsumerCredential,
+  ): Promise<undefined> {
     let sessionId: string;
     try {
       sessionId = decodeURIComponent(encoded);
@@ -317,6 +323,8 @@ export function createConsumerRoutes(deps: ConsumerRouteDeps) {
       return fail(res, 400, 'bad-request', 'the session id is not valid percent-encoding');
     }
     await registry.ready(sessionId);
+    // That can take a while, in which a person can take the credential back.
+    if (!credentials.stillValid(credential.id)) return unauthorized(res);
     const read = registry.readSession(sessionId);
     const at = now();
     if (!read || !isUserSession(read.summary) || !entryOf(read.summary, at))

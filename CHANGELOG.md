@@ -13,14 +13,16 @@ more in the background, and the private copies of repositories are made once mor
 
 - The status, for which the menu bar asks every few seconds, no longer reads recorded sessions. Until the
   checks of Palate and the captures of Noru are counted, it leaves them out. `salidium setup --json` gives
-  `null` for the checks of Palate, which it does not count, and no longer 0.
+  `null` for the checks of Palate, which it does not count, and no longer 0. It leaves the captures of Noru
+  out when it finds none on the disk, because it does not look into sessions.
 - A long session from before an update is read in small pieces when you open it. You wait for that one, and
-  other requests are answered meanwhile. While storage is optimized, it is read after that. On a full disk
+  other requests are answered meanwhile. Work in the background waits for it. While storage is optimized, it is read after that. On a full disk
   it is still read in one piece.
 - The page of a very long session is made faster. For one with 100,000 entries it took a quarter of the time.
 - On a Mac the service runs at the standard class. macOS held back the disk reads of a background job for
   seconds while other programs worked. Run `service install` once to get this.
 - Going over older history takes about a fifth less processor time.
+- Salidium no longer ends when an explanation is to be written and no file descriptor is free.
 
 ### Security
 
@@ -36,6 +38,10 @@ more in the background, and the private copies of repositories are made once mor
   your terminal. They print them spelled out, for example as `\u001b`.
 - `verify --run-tests` and `scip build` end a program at its time limit even if it ignores the request, with
   what it started. What moved itself to another process group can stay, and on Windows all of it can.
+- The first Ctrl+C gives a test runner two seconds to end, also under `npx`, and the next one ends it at
+  once.
+- A request that waits for a long session is refused when you revoke its credential meanwhile, or remove the
+  paired device that asked.
 - A test runner that could not be started for lack of memory or processes no longer counts as a failed test.
 - `storage forget` says so when another program still reads the Explorer's records and the deleted words are
   still in the file. It also deletes the result that `verify --session` stored under the agent's own id.

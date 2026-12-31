@@ -913,8 +913,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
    * partial snapshot.
    *
    * A record whose usage is identical to the one just emitted is dropped. That is not an
-   * optimisation the reducer needs, because replacing is idempotent. It is a volume decision. What makes the drop safe is
-   * one layer up: `TranscriptTailer` only ever hands a parser byte 0. A file whose size and inode
+   * optimisation the reducer needs, because replacing is idempotent. It is a volume decision. What
+   * makes the drop safe is one layer up: `TranscriptTailer` only ever hands a parser byte 0. A file whose size and inode
    * still match its cursor is skipped without being parsed at all, and every other path resets the
    * offset to zero and builds a fresh parser, so this slot is always continuous from the file's
    * first record and a re-ingest regenerates exactly the ids the store already holds. Resume a

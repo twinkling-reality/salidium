@@ -9,7 +9,7 @@ import {
   type RouteResult,
   type SessionLinksHandler,
 } from '@salidium/project-map';
-import type { ConsumerCredentialVerifier } from '../consumer/credentials.ts';
+import type { ConsumerCredential, ConsumerCredentialVerifier } from '../consumer/credentials.ts';
 import type { Logger } from '../logging/logger.ts';
 import type { DaemonProjectMapService } from './service.ts';
 
@@ -75,14 +75,8 @@ export function createProjectMapRoutes(deps: ProjectMapRouteDeps) {
       res.setHeader('Allow', 'GET');
       return fail(res, 'method-not-allowed', 'the project map is read-only');
     }
-    if (!authenticate(req)) {
-      res.setHeader('WWW-Authenticate', 'Bearer realm="salidium-consumer"');
-      return fail(
-        res,
-        'unauthorized',
-        'a consumer credential is required; create one with `salidium consumer create <label>`',
-      );
-    }
+    const credential = authenticate(req);
+    if (!credential) return unauthorized(res);
     const path = url.pathname;
     if (path === `${PROJECT_MAP_BASE_PATH}/repositories`) return repositories(res);
     if (path === `${PROJECT_MAP_BASE_PATH}/maps`) return map(res, url);
@@ -94,15 +88,27 @@ export function createProjectMapRoutes(deps: ProjectMapRouteDeps) {
       } catch {
         return fail(res, 'bad-request', 'the session id is not valid percent-encoding');
       }
-      return write(res, await deps.sessionLinks({ sessionId, query: url.searchParams }));
+      const result = await deps.sessionLinks({ sessionId, query: url.searchParams });
+      // It can have waited for old sessions, while a person took the credential back.
+      if (!credentials.stillValid(credential.id)) return unauthorized(res);
+      return write(res, result);
     }
     return fail(res, 'not-found', 'no such project map endpoint');
   }
 
-  function authenticate(req: IncomingMessage): boolean {
+  function unauthorized(res: ServerResponse): void {
+    res.setHeader('WWW-Authenticate', 'Bearer realm="salidium-consumer"');
+    fail(
+      res,
+      'unauthorized',
+      'a consumer credential is required; create one with `salidium consumer create <label>`',
+    );
+  }
+
+  function authenticate(req: IncomingMessage): ConsumerCredential | undefined {
     const header = req.headers.authorization;
-    if (!header?.startsWith('Bearer ')) return false;
-    return credentials.verify(header.slice(7)) !== undefined;
+    if (!header?.startsWith('Bearer ')) return undefined;
+    return credentials.verify(header.slice(7));
   }
 
   function repositories(res: ServerResponse): void {

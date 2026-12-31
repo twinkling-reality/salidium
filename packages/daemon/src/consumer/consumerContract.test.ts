@@ -844,6 +844,21 @@ describe('consumer change feed', () => {
     expect((await get('/consumer/v1/sessions')).status).toBe(200);
   });
 
+  it.each([
+    ['report', `/consumer/v1/sessions/${encodeURIComponent(WORKING_ID)}/report`],
+    ['links', `/project-map/v0/sessions/${encodeURIComponent(WORKING_ID)}/links`],
+  ])('gives no %s to a credential that is revoked while the session is read', async (_, path) => {
+    const { credential, token: doomed } = createConsumerCredential(home, 'to revoke');
+    expect((await get(path, doomed)).status).toBe(200);
+    vi.spyOn(daemon.registry, 'ready').mockImplementationOnce(async () => {
+      revokeConsumerCredential(home, credential.id);
+    });
+    const { status, body } = await get(path, doomed);
+    expect(status).toBe(401);
+    expect(JSON.stringify(body)).not.toContain('evidence');
+    expect((await get(path)).status).toBe(200);
+  });
+
   it('ends the oldest feeds of a tool that opens more and more, and no other', async () => {
     const { token: many } = createConsumerCredential(home, 'a tool that forgets its feeds');
     const feeds: Awaited<ReturnType<typeof openFeed>>[] = [];

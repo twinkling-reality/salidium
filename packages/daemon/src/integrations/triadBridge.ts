@@ -147,14 +147,18 @@ function fileMatchesPattern(filePath: string, pattern: RegExp): boolean {
   }
 }
 
-function countCaptureBundlesInDir(dirPath: string): number {
-  try {
-    if (!existsSync(dirPath)) return 0;
-    const entries = readdirSync(dirPath);
-    return entries.filter((name) => /^capture_/i.test(name)).length;
-  } catch {
-    return 0;
+/** Nothing when one of the folders is there and cannot be read. */
+function countCaptureBundles(folders: string[]): number | undefined {
+  let count = 0;
+  for (const folder of folders) {
+    try {
+      count += readdirSync(folder).filter((name) => /^capture_/i.test(name)).length;
+    } catch (error) {
+      if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
+        return undefined;
+    }
   }
+  return count;
 }
 
 export class TriadBridge {
@@ -296,10 +300,14 @@ export class TriadBridge {
     const mcpConfigured = configuredIn.includes('claude-code') || configuredIn.includes('codex');
     const installed = Boolean(foundAppPath) || noruDirExists || appSupportExists || mcpConfigured;
 
-    const diskCaptures =
-      countCaptureBundlesInDir(this.noruHome) +
-      countCaptureBundlesInDir(join(this.noruHome, 'captures')) +
-      countCaptureBundlesInDir(join(appSupportNoru, 'captures'));
+    const onDisk = countCaptureBundles([
+      this.noruHome,
+      join(this.noruHome, 'captures'),
+      join(appSupportNoru, 'captures'),
+    ]);
+    // `salidium setup` knows no sessions, so it names the captures on the disk, and never says none.
+    const inSessions =
+      sessionVisualCapturesCount ?? (this.recordedChecks || !onDisk ? undefined : 0);
 
     return {
       installed,
@@ -309,9 +317,9 @@ export class TriadBridge {
       appPath: foundAppPath,
       homeDir: this.noruHome,
       configuredIn,
-      ...(sessionVisualCapturesCount === undefined
+      ...(inSessions === undefined || onDisk === undefined
         ? {}
-        : { visualCapturesCount: sessionVisualCapturesCount + diskCaptures }),
+        : { visualCapturesCount: inSessions + onDisk }),
     };
   }
 
@@ -407,9 +415,7 @@ export class TriadBridge {
     const checkedAtIso = new Date(currentTime).toISOString();
     const recorded = this.recordedChecks?.();
     const checksCount = options.designChecksCount ?? recorded?.designChecks ?? null;
-    // Where nobody records sessions, as in `salidium setup`, the captures are those on the disk.
-    const capturesCount =
-      options.visualCapturesCount ?? (this.recordedChecks ? recorded?.visualCaptures : 0);
+    const capturesCount = options.visualCapturesCount ?? recorded?.visualCaptures;
 
     const [seorak, palate, noru] = await Promise.all([
       this.probeSeorak(checkedAtIso),

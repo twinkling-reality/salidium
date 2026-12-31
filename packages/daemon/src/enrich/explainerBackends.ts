@@ -150,12 +150,13 @@ export function startHelper(call: HelperCall): Helper {
     const timer = setTimeout(() => settle({ how: 'time' }), call.timeoutMs);
     call.signal?.addEventListener('abort', cancel, { once: true });
     if (call.signal?.aborted) cancel();
-    child.stdout.setEncoding('utf8').on('data', (data: string) => {
+    // Without a free file descriptor there are no streams, and the error follows as an event.
+    child.stdout?.setEncoding('utf8').on('data', (data: string) => {
       outBytes += Buffer.byteLength(data);
       if (outBytes > call.maxOutputBytes) settle({ how: 'too much' });
       else out += data;
     });
-    child.stderr.setEncoding('utf8').on('data', (data: string) => {
+    child.stderr?.setEncoding('utf8').on('data', (data: string) => {
       // The end says what went wrong; what comes before it can be the whole prompt.
       err = (err + data).slice(-MAX_FAILURE_TEXT);
     });
@@ -169,8 +170,8 @@ export function startHelper(call: HelperCall): Helper {
         void gone
           .then(() => sleep(100))
           .then(() => {
-            child.stdout.destroy();
-            child.stderr.destroy();
+            child.stdout?.destroy();
+            child.stderr?.destroy();
           });
       };
       // Its last words can lie in the pipe when it is known that it ended.
@@ -180,8 +181,8 @@ export function startHelper(call: HelperCall): Helper {
     });
     child.on('close', (code) => settle({ how: 'exit', code, out, err }));
     // A helper that ends before it has read everything says why with its exit code.
-    child.stdin.on('error', () => {});
-    child.stdin.end(call.input);
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(call.input);
   });
   return { end, gone };
 }

@@ -8,6 +8,8 @@ import { endGroup, signalGroup } from '@salidium/adapter-kit';
 
 /** A program that left its group can hold the output open for as long as it likes. */
 const OUTPUT_WAIT_MS = 1_000;
+/** npx passes on a Ctrl+C that the terminal sent here too. Two so close together are one press. */
+const ONE_PRESS_MS = 500;
 
 export interface ProgramEnd {
   /** Null when it did not start, or a signal ended it. */
@@ -70,6 +72,8 @@ export async function runProgram(
     // Some reasons are thrown, and others come as an event below.
     return notStarted(error as NodeJS.ErrnoException);
   }
+  if (child.pid === undefined)
+    return notStarted(await new Promise((done) => child.once('error', done)));
 
   let ending: Promise<void> | undefined;
   const endAll = (): Promise<void> => {
@@ -82,8 +86,7 @@ export async function runProgram(
   const printed = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
   for (const name of ['stdout', 'stderr'] as const) {
     let bytes = 0;
-    // Without a free file descriptor there is no output, and the error follows as an event.
-    child[name]?.on('data', (part: Buffer) => {
+    child[name].on('data', (part: Buffer) => {
       bytes += part.length;
       if (bytes <= options.maxBytes) {
         printed[name].push(part);
@@ -98,12 +101,15 @@ export async function runProgram(
     void endAll();
   }, options.timeoutMs);
 
-  let isLeaving = false;
+  let leftAt: number | undefined;
   const passOn = (signal: NodeJS.Signals): void => {
-    // A person who presses Ctrl+C again does not want to wait any longer.
-    signalGroup(child, isLeaving ? 'SIGKILL' : signal);
-    if (isLeaving) return;
-    isLeaving = true;
+    if (leftAt !== undefined) {
+      // A person who presses Ctrl+C again does not want to wait any longer.
+      if (performance.now() - leftAt > ONE_PRESS_MS) signalGroup(child, 'SIGKILL');
+      return;
+    }
+    leftAt = performance.now();
+    signalGroup(child, signal);
     void endAll().then(() => {
       leaveSignals();
       // Without another listener this process ends by the signal, as it would have without this one.
