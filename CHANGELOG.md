@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.10.3 - Unreleased
+
+Salidium answers again while it works through a long history. If you have many recorded sessions, 0.10.2
+could stop answering after the update, and its menu bar item and pages with it.
+
+**To update,** run `npx salidium@latest` once, or `npx salidium@latest service install` if Salidium
+starts when you log in to your Mac. The rules for secrets changed, so stored history is gone over once
+more in the background, and the private copies of repositories are made once more.
+
+### Answers
+
+- The status, for which the menu bar asks every few seconds, no longer reads recorded sessions. Until the
+  checks of Palate and the captures of Noru are counted, it says that it does not know them.
+- A long session from before an update is read in small pieces when you open it. You wait for that one, and
+  everything else goes on. The page of a very long session is made several times faster.
+- On a Mac the service runs at the standard class. As a background job, macOS held its disk reads back for
+  seconds while other programs worked. Run `service install` once to get this.
+- Going over older history takes about a fifth less time.
+
+### Security
+
+- Remote repositories: Salidium connects only to the public addresses that it checked, follows no redirect
+  that it did not check, and applies the limit for downloads to git too. A VPN or proxy that answers with
+  addresses from 198.18.0.0/15 is refused.
+- A stored index that other users of the computer could have written is made again, and a damaged one can no
+  longer point outside its repository. The SCIP index that you imported is used before one that lies in the
+  repository.
+- More key shapes of AWS and Stripe are hidden in code, and secrets in the names of branches.
+- Names and code of a repository can no longer send control characters to your terminal. Salidium prints
+  them as `\u001b`.
+- `verify --run-tests` and `scip build` end a program at its time limit even if it ignores the request, with
+  everything that it started. On Windows, what it started can stay.
+- `storage forget` says so when another program still reads the Explorer's records and the deleted words are
+  still in the file. It also deletes the result that `verify --session` stored under the agent's own id.
+
+### Hooks and MCP
+
+- `hook install` and `hook uninstall` keep hooks that you added beside those of Salidium, and leave settings
+  alone that they cannot read.
+- `hook install` no longer switches on a git hook that you had switched off. `hook status` shows one that is.
+- The MCP server answers a request that failed with its own id and the reason.
+- `uninstall-hooks` says when the guardrail is still installed, and how to remove it.
+
+### Explorer
+
+- Looking at an old session no longer adds its repository to the list, and a relative path is refused.
+- One very long word in a file no longer stops Salidium from answering.
+
 ## 0.10.2 - 2026-12-30
 
 A security release. It also repairs checks that passed without having looked, and answers about code

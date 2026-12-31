@@ -177,9 +177,11 @@ export function notCommitted(
     const since = isPassing ? way.taken.at(-1) : (first?.next ?? way.taken.at(-1));
     // A script that has the name of the file in its words did something with it.
     const name = nameOf(file.path);
-    const isNamed =
-      first && scripts.some((one) => one.words.includes(name) && isBefore(first, one));
-    const isProven = (since ?? 0) > lastWrong && !way.isUnsure && !way.isReopened && !isNamed;
+    const isNamed = () =>
+      first !== undefined &&
+      scripts.some((one) => isBefore(first, one) && one.words.includes(name));
+    // The scripts come last: a long session has thousands of files and as many scripts.
+    const isProven = (since ?? 0) > lastWrong && !way.isUnsure && !way.isReopened && !isNamed();
     if (way.isLater) {
       if (isPassing && isProven) went += 1;
       else if (isPassing) mayHaveGone += 1;

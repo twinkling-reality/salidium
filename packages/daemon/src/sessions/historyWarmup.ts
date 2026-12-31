@@ -61,7 +61,7 @@ export interface HistoryWarmupOptions {
   reducerVersion?: string;
 }
 
-const PAGE = 500;
+const PAGE = 200;
 /** The sessions of so many days come first, for so long at most. */
 const RECENT_DAYS = 14;
 const RECENT_MS = 60_000;
@@ -471,9 +471,11 @@ export class HistoryWarmup {
         for (const event of page) {
           const derived = applyEvent(state, event);
           if (derived.length) changes.push(...derived);
+          cursor = event.seq;
+          inSlice += 1;
+          // One command can take as long as hundreds of others. What is left of the page is read again.
+          if (now() - sliceStart >= sliceMs) break;
         }
-        cursor = page[page.length - 1]?.seq ?? cursor;
-        inSlice += page.length;
       }
       if (reachedEnd) break;
       if (waited) continue;
