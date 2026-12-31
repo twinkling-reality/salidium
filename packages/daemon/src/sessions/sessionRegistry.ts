@@ -75,7 +75,7 @@ export type RemovalSubscriber = (sessionId: string) => void;
 /**
  * Salidium's own enrichment calls are real agent sessions and appear in the transcript like any
  * other. The title check covers a summary persisted before its first turn arrived, when the flag
- * is not set yet. Every path that emits a summary must use this — the list and the stream both.
+ * is not set yet. Every path that emits a summary must use this: the list and the stream both.
  */
 export function isUserSession(s: SessionSummary): boolean {
   return !isOwnSummary(s);
@@ -186,6 +186,9 @@ export class SessionRegistry {
   private readonly explainSession:
     | ((state: RunState, signal?: AbortSignal) => Promise<ExplanationAttempt>)
     | undefined;
+
+  /** Reads a stored session anew between other work, see `HistoryWarmup`. Set by the daemon. */
+  bringUp?: (sessionId: string) => Promise<void>;
 
   constructor(
     store: SalidiumStore,
@@ -307,6 +310,15 @@ export class SessionRegistry {
   }
 
   /**
+   * Resolves when {@link readSession} of a session is quick. After an update the first reading of a
+   * long session takes as long as a minute, and in one piece nothing else would be answered then.
+   */
+  async ready(sessionId: string): Promise<void> {
+    if (!this.bringUp || this.live.has(sessionId) || this.readCache.has(sessionId)) return;
+    if (!this.pages.isRead(sessionId, REDUCER_VERSION)) await this.bringUp(sessionId);
+  }
+
+  /**
    * A session's current state and summary for a reader that must change nothing.
    *
    * `get` and `snapshot` load a coordinator, which writes a checkpoint on a cold load, keeps the
@@ -315,8 +327,9 @@ export class SessionRegistry {
    * reads would decide which sessions retention may remove. This path uses a live coordinator when
    * one already exists and otherwise replays from the newest checkpoint into a small private cache,
    * without loading, persisting, or touching anything the rest of the daemon can see.
+   *
+   * `keep`: whether the state stays in memory for the next question.
    */
-  /** `keep`: whether the state stays in memory for the next question. */
   readSession(
     sessionId: string,
     { keep = true }: { keep?: boolean } = {},
@@ -639,7 +652,7 @@ export class SessionRegistry {
    * The live coordinators are an overlay here rather than an extra source: a row the store returned
    * is replaced by its live summary, but a live session the query did not find is not added. That
    * is a deliberate narrowing. A coordinator upserts its summary inside every flush on a 40 ms
-   * timer, and the four searched fields — title, repo, cwd, provider session id — are fixed after
+   * timer, and the four searched fields (title, repo, cwd, provider session id) are fixed after
    * the first record, so the only session the store can be missing is one under 40 ms old, which
    * the summary stream pushes to the panel within 100 ms anyway. The alternative, unioning
    * live-only matches in and incrementing `matched`, makes the number a sum of two sources, and
@@ -686,13 +699,13 @@ export class SessionRegistry {
    *
    * Read from the store, which folds per response in SQL. It was summed from the coordinators the
    * daemon happened to be holding, on the reasoning that they had already collapsed their own
-   * events — true, but `this.live` starts empty on every start and is evicted after 60 s idle, so
+   * events. That is true, but `this.live` starts empty on every start and is evicted after 60 s idle, so
    * the figure was `undefined` on essentially every read and reset on restart. For a number whose
    * whole job is to say what the explainer has cost so far, the only reading that answers the
    * question is the one over everything recorded.
    *
-   * The claim that stood here — that `--no-session-persistence` means the explainer writes no
-   * transcript to read — is not true. The flag is passed (`explainerBackends.ts`), and Claude Code
+   * The claim that stood here, that `--no-session-persistence` means the explainer writes no
+   * transcript to read, is not true. The flag is passed (`explainerBackends.ts`), and Claude Code
    * can write a transcript anyway; some of those sessions also carry usage records.
    *
    * Still undefined rather than a row of zeroes when nothing was observed, so the surface can omit

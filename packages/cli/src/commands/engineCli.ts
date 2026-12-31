@@ -88,6 +88,7 @@ import {
   notSearchedLines,
   parseAttachedRepoArg,
   parseLocSpec,
+  plainIo,
   resolveVerifiedRepoRoot,
   rulesNotSeenBut,
   sayPreciseNotes,
@@ -118,11 +119,6 @@ export interface EngineCliOptions {
   readonly noOpen?: boolean;
   readonly io?: EngineCliIo;
 }
-
-const DEFAULT_IO: EngineCliIo = {
-  out: (text) => process.stdout.write(text),
-  err: (text) => process.stderr.write(text),
-};
 
 const VALID_DIAG_CATEGORIES = new Set<DiagnosticCategory>([
   'extension-point',
@@ -282,7 +278,7 @@ function refused(
 ): boolean {
   const wrong = wrongGateFlag(command, argv);
   if (wrong === undefined) return false;
-  const io = options.io ?? DEFAULT_IO;
+  const io = plainIo(options.io);
   if (options.json || argv.includes('--json')) writeJson(io, { ok: false, error: wrong });
   else io.err(`${wrong}\n`);
   return true;
@@ -320,7 +316,7 @@ export async function runReviewCommand(
 ): Promise<number> {
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
-  const io = options.io ?? DEFAULT_IO;
+  const io = plainIo(options.io);
   if (refused('review', argv, options)) return 2;
   const rawFormat = getFlagValue(argv, '--format')?.toLowerCase();
   const format: 'text' | 'json' | 'markdown' | 'sarif' =
@@ -648,7 +644,7 @@ export async function runDiagnosticsCommand(
   if (refused('diagnostics', argv, options)) return 2;
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
-  const io = options.io ?? DEFAULT_IO;
+  const io = plainIo(options.io);
   const json = options.json ?? argv.includes('--json');
 
   const pos = positionalArgs(argv);
@@ -815,7 +811,7 @@ export async function runGraphCommand(
   if (refused('graph', argv, options)) return 2;
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
-  const io = options.io ?? DEFAULT_IO;
+  const io = plainIo(options.io);
   const json = options.json ?? argv.includes('--json');
 
   const pos = positionalArgs(argv);
@@ -1162,7 +1158,7 @@ export async function runPackCommand(
   if (refused('pack', argv, options)) return 2;
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
-  const io = options.io ?? DEFAULT_IO;
+  const io = plainIo(options.io);
   const json = options.json ?? argv.includes('--json');
 
   const pos = positionalArgs(argv);
@@ -1267,7 +1263,7 @@ export async function runCatalogCommand(
   if (refused('catalog', argv, options)) return 2;
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
-  const io = options.io ?? DEFAULT_IO;
+  const io = plainIo(options.io);
   const json = options.json ?? argv.includes('--json');
 
   const pos = positionalArgs(argv);
@@ -1458,7 +1454,7 @@ export async function runCompareCommand(
   if (refused('compare', argv, options)) return 2;
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
-  const io = options.io ?? DEFAULT_IO;
+  const io = plainIo(options.io);
   const json = options.json ?? argv.includes('--json');
 
   const pos = positionalArgs(argv);
@@ -1576,7 +1572,7 @@ export async function runTourCommand(
   if (refused('tour', argv, options)) return 2;
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
-  const io = options.io ?? DEFAULT_IO;
+  const io = plainIo(options.io);
   const json = options.json ?? argv.includes('--json');
 
   if (argv.includes('--list-curated')) {
@@ -1714,7 +1710,7 @@ export async function runInvariantsCommand(
 ): Promise<number> {
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
-  const io = options.io ?? DEFAULT_IO;
+  const io = plainIo(options.io);
   if (refused('invariants', argv, options)) return 2;
   const rawFormat = getFlagValue(argv, '--format')?.toLowerCase();
   const format: 'text' | 'json' | 'sarif' =
@@ -2023,7 +2019,7 @@ export async function runCheckpointCommand(
   if (refused('checkpoint', argv, options)) return 2;
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
-  const io = options.io ?? DEFAULT_IO;
+  const io = plainIo(options.io);
   const json = options.json ?? argv.includes('--json');
 
   const pos = positionalArgs(argv);
@@ -2234,7 +2230,7 @@ export async function runScipCommand(
   if (refused('scip', argv, options)) return 2;
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
-  const io = options.io ?? DEFAULT_IO;
+  const io = plainIo(options.io);
   const json = Boolean(options.json || argv.includes('--json'));
   const pos = positionalArgs(argv);
   const sub = pos[1] ?? '';
@@ -2396,7 +2392,7 @@ export async function runTestsCommand(
   if (refused('tests', argv, options)) return 2;
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
-  const io = options.io ?? DEFAULT_IO;
+  const io = plainIo(options.io);
   const json = Boolean(options.json || argv.includes('--json'));
   const pos = positionalArgs(argv);
   const target = pos[1] ? resolve(cwd, pos[1]) : cwd;

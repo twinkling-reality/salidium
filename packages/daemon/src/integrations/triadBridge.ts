@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import type { RecordedChecks } from '../sessions/recentChecks.ts';
 
 export const DEFAULT_SEORAK_URL = 'http://127.0.0.1:4317';
 export const DEFAULT_TRIAD_CACHE_TTL_MS = 10_000;
@@ -27,7 +28,8 @@ export interface PalateTriadStatus {
   mcpConfigured: boolean;
   homeDir: string;
   configuredIn: string[];
-  designChecksCount: number;
+  /** Null while the recorded sessions are not counted. */
+  designChecksCount: number | null;
   tasteProfileFound: boolean;
 }
 
@@ -39,7 +41,8 @@ export interface NoruTriadStatus {
   appPath: string | null;
   homeDir: string;
   configuredIn: string[];
-  visualCapturesCount: number;
+  /** Missing while the recorded sessions are not counted. */
+  visualCapturesCount?: number;
 }
 
 export interface TriadStatus {
@@ -61,8 +64,8 @@ export interface TriadBridgeOptions {
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
   now?: () => number;
-  designChecksCount?: () => number;
-  visualCapturesCount?: () => number;
+  /** What the recorded sessions hold. Nothing while they are not counted. */
+  recordedChecks?: () => RecordedChecks | undefined;
 }
 
 export interface GetTriadStatusOptions {
@@ -144,14 +147,18 @@ function fileMatchesPattern(filePath: string, pattern: RegExp): boolean {
   }
 }
 
-function countCaptureBundlesInDir(dirPath: string): number {
-  try {
-    if (!existsSync(dirPath)) return 0;
-    const entries = readdirSync(dirPath);
-    return entries.filter((name) => /^capture_/i.test(name)).length;
-  } catch {
-    return 0;
+/** Nothing when one of the folders is there and cannot be read. */
+function countCaptureBundles(folders: string[]): number | undefined {
+  let count = 0;
+  for (const folder of folders) {
+    try {
+      count += readdirSync(folder).filter((name) => /^capture_/i.test(name)).length;
+    } catch (error) {
+      if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
+        return undefined;
+    }
   }
+  return count;
 }
 
 export class TriadBridge {
@@ -165,8 +172,7 @@ export class TriadBridge {
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
-  private readonly defaultDesignChecksCount: (() => number) | undefined;
-  private readonly defaultVisualCapturesCount: (() => number) | undefined;
+  private readonly recordedChecks: (() => RecordedChecks | undefined) | undefined;
 
   private cachedStatus: TriadStatus | null = null;
   private cachedAt = 0;
@@ -190,8 +196,7 @@ export class TriadBridge {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TRIAD_TIMEOUT_MS;
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.now = options.now ?? Date.now;
-    this.defaultDesignChecksCount = options.designChecksCount;
-    this.defaultVisualCapturesCount = options.visualCapturesCount;
+    this.recordedChecks = options.recordedChecks;
   }
 
   private async fetchJsonWithTimeout(url: string): Promise<{ ok: boolean; body: unknown }> {
@@ -215,7 +220,7 @@ export class TriadBridge {
     }
   }
 
-  private discoverPalate(designChecksCount: number): PalateTriadStatus {
+  private discoverPalate(designChecksCount: number | null): PalateTriadStatus {
     const palateDirExists = existsSync(this.palateHome);
     const tasteProfileFound =
       existsSync(join(this.palateHome, 'taste.json')) ||
@@ -256,7 +261,7 @@ export class TriadBridge {
     };
   }
 
-  private discoverNoru(sessionVisualCapturesCount: number): NoruTriadStatus {
+  private discoverNoru(sessionVisualCapturesCount: number | undefined): NoruTriadStatus {
     let foundAppPath: string | null = null;
     for (const candidate of this.noruAppPaths) {
       if (existsSync(candidate)) {
@@ -295,10 +300,14 @@ export class TriadBridge {
     const mcpConfigured = configuredIn.includes('claude-code') || configuredIn.includes('codex');
     const installed = Boolean(foundAppPath) || noruDirExists || appSupportExists || mcpConfigured;
 
-    const diskCaptures =
-      countCaptureBundlesInDir(this.noruHome) +
-      countCaptureBundlesInDir(join(this.noruHome, 'captures')) +
-      countCaptureBundlesInDir(join(appSupportNoru, 'captures'));
+    const onDisk = countCaptureBundles([
+      this.noruHome,
+      join(this.noruHome, 'captures'),
+      join(appSupportNoru, 'captures'),
+    ]);
+    // `salidium setup` knows no sessions, so it names the captures on the disk, and never says none.
+    const inSessions =
+      sessionVisualCapturesCount ?? (this.recordedChecks || !onDisk ? undefined : 0);
 
     return {
       installed,
@@ -308,7 +317,9 @@ export class TriadBridge {
       appPath: foundAppPath,
       homeDir: this.noruHome,
       configuredIn,
-      visualCapturesCount: sessionVisualCapturesCount + diskCaptures,
+      ...(inSessions === undefined || onDisk === undefined
+        ? {}
+        : { visualCapturesCount: inSessions + onDisk }),
     };
   }
 
@@ -402,8 +413,9 @@ export class TriadBridge {
     }
 
     const checkedAtIso = new Date(currentTime).toISOString();
-    const checksCount = options.designChecksCount ?? this.defaultDesignChecksCount?.() ?? 0;
-    const capturesCount = options.visualCapturesCount ?? this.defaultVisualCapturesCount?.() ?? 0;
+    const recorded = this.recordedChecks?.();
+    const checksCount = options.designChecksCount ?? recorded?.designChecks ?? null;
+    const capturesCount = options.visualCapturesCount ?? recorded?.visualCaptures;
 
     const [seorak, palate, noru] = await Promise.all([
       this.probeSeorak(checkedAtIso),

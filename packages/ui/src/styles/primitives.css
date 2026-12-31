@@ -3,7 +3,7 @@
  *
  * This file is the only place a button, chip or popover is described. Component
  * stylesheets compose these classes; they do not redeclare a height, a corner radius, a hover fill
- * or a transition of their own. That rule is the whole point of the file — the previous build had
+ * or a transition of their own. That rule is the whole point of the file: the previous build had
  * four button-ish things (`.btn`, `.icon-btn`, `.btn-quiet`, `.chip`) each with its own padding
  * and its own idea of a hover, and a row of them never quite lined up.
  *
@@ -51,7 +51,7 @@
  * One button. Variants change its colour, never its box, so any two sit level on a toolbar.
  *  (default)   quiet chrome: no border, fill on hover
  *  .is-on      currently active, e.g. a panel this button opened
- *  .btn-icon   square, glyph only — for controls whose meaning is carried by the icon
+ *  .btn-icon   square, glyph only, for controls whose meaning is carried by the icon
  */
 .btn {
   display: inline-flex;

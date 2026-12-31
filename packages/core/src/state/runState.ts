@@ -437,7 +437,7 @@ export interface Claim {
   text: string;
   /**
    * How sure the classifier is that this is a claim of that kind, 0..1. Below `CLAIM_THRESHOLD`
-   * the kind is `other` and nothing may state it under a heading — see `classifyAgentMessage.ts`.
+   * the kind is `other` and nothing may state it under a heading: see `classifyAgentMessage.ts`.
    */
   confidence: number;
   /** Which signal decided the kind. Carried so the drill-through can say why, and tests can too. */
@@ -453,7 +453,7 @@ export interface ReviewItem {
   rule: string;
   severity: ReviewSeverity;
   /**
-   * What kind of thing this is, with nothing instance-specific in it — "Recursive force delete",
+   * What kind of thing this is, with nothing instance-specific in it: "Recursive force delete",
    * "Waiting for your permission". Twenty occurrences of a rule share one label, which is what
    * lets a reader be told the kind once and the count once instead of the kind twenty times.
    */
@@ -637,7 +637,7 @@ export interface Counters {
  *
  * Not folded into `Counters`, which is a flat bag of event tallies that only ever increments.
  * These four have to be revised downwards, because one API response's usage arrives several times
- * — see `agent.usage` — so the running per-lane total it last contributed has to sit beside them.
+ * (see `agent.usage`), so the running per-lane total it last contributed has to sit beside them.
  */
 export interface UsageState {
   /** Distinct API responses seen, not records: the denominator for a per-call figure. */

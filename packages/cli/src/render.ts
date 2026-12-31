@@ -32,7 +32,7 @@ const H = '─';
  * as the several characters it occupies and none of the columns it draws in.
  *
  * The newline goes with the rest, and that is the point rather than an oversight: several of these
- * lines are pushed whole instead of through `wrap` — a plan item is one — so a newline inside one
+ * lines are pushed whole instead of through `wrap` (a plan item is one), so a newline inside one
  * becomes a line of its own in the output, free of any prefix or box, and able to read as anything
  * at all, including a passing check. `wrap` splits its paragraphs before cleaning them, so real
  * multi-line text still wraps. They become spaces rather than nothing, so a word is not joined to
@@ -46,6 +46,21 @@ const CONTROL = /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu;
 /** One line of text from a session, safe to print on a terminal. */
 export function plainLine(text: string): string {
   return text.replace(CONTROL, ' ');
+}
+
+/**
+ * Text with several lines, such as code of a repository, safe to print on a terminal. What a
+ * terminal would act on is spelled out, so a reader sees that it is there. JSON means the same
+ * with that spelling, so an answer in JSON can go through here too.
+ */
+export function plainText(text: string): string {
+  return text
+    .replaceAll('\r\n', '\n')
+    .replace(CONTROL, (sign) =>
+      sign === '\n' || sign === '\t'
+        ? sign
+        : `\\u${sign.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    );
 }
 
 /** Letters and signs that a terminal draws two columns wide. */

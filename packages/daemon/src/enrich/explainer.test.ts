@@ -11,8 +11,8 @@ import {
 
 /**
  * The generated explanation is the one part of Salidium that is not observed or derived, and the
- * architecture makes it three promises. Two of them are checked by reading the code; the third —
- * **failure is silent** — is a runtime guarantee that nothing tested, and it is the one that
+ * architecture makes it three promises. Two of them are checked by reading the code; the third,
+ * **failure is silent**, is a runtime guarantee that nothing tested, and it is the one that
  * matters most, because the ways this call fails are the ordinary ones: no `claude` on PATH, a
  * timeout, a model that returns prose instead of JSON, a model that returns JSON of the wrong
  * shape. Every one of those must leave the deterministic view exactly as it was.

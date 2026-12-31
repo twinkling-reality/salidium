@@ -7,7 +7,7 @@ import { defineConfig } from 'vite';
 /**
  * Dev-server proxy to the running daemon, so `pnpm --filter @salidium/ui dev` shows local sessions
  * with hot reload instead of needing a full build for every visual change. The daemon rejects a
- * cross-origin `Origin`, so the header is stripped on the way through — the request has already
+ * cross-origin `Origin`, so the header is stripped on the way through: the request has already
  * crossed into a loopback-only process by then, and the bearer token still gates it.
  */
 function daemon(): { port: number; token: string } | undefined {

@@ -1,7 +1,7 @@
 /**
  * Put text on the clipboard, or say that it could not be.
  *
- * Loopback is a secure context and the permission is granted, so this normally just works — but
+ * Loopback is a secure context and the permission is granted, so this normally just works, but
  * `writeText` rejects with `NotAllowedError` whenever the document does not hold focus, which is a
  * state a real window gets into too. A control that silently does nothing is the worst of the
  * options, so the refusal is reported and the caller can select the text instead and let the

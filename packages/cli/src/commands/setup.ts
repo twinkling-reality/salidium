@@ -130,15 +130,16 @@ function otherTools({ seorak, palate, noru }: TriadStatus): string[] {
     lines.push(line('Seorak', `installed in ${seorak.homeDir}`, 'not running'));
   if (palate.detected)
     lines.push(line('Palate', setUpIn(palate) || `installed in ${palate.homeDir}`));
-  if (noru.detected)
+  if (noru.detected) {
+    const captures = noru.visualCapturesCount ?? 0;
     lines.push(
       line(
         'Noru',
         setUpIn(noru) || `installed in ${noru.appPath ?? noru.homeDir}`,
-        noru.visualCapturesCount > 0 &&
-          `${noru.visualCapturesCount} ${noru.visualCapturesCount === 1 ? 'capture' : 'captures'}`,
+        captures > 0 && `${captures} ${captures === 1 ? 'capture' : 'captures'}`,
       ),
     );
+  }
   return lines;
 }
 

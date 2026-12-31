@@ -33,6 +33,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { claudeCodeConfigDir } from '@salidium/adapter-claude-code';
 import { defaultCodexHome } from '@salidium/adapter-codex';
 import { resolveTrustedExecutable } from '@salidium/adapter-kit';
@@ -40,7 +41,12 @@ import { readSettingsText, writeSettingsText } from '@salidium/daemon';
 import { gitProgram, gitSync, resolveGitRefToCommit } from '@salidium/engine';
 import { runAgentGuard } from './agentGuard.ts';
 import type { EngineCliIo } from './engineCli.ts';
-import { collectScrubRoots, resolveVerifiedRepoRoot, scrubPayload } from './engineRuntime.ts';
+import {
+  collectScrubRoots,
+  plainIo,
+  resolveVerifiedRepoRoot,
+  scrubPayload,
+} from './engineRuntime.ts';
 import { GATE_FIRED, runGitHookGate } from './hookRun.ts';
 import { salidiumHome } from './shared.ts';
 
@@ -178,21 +184,41 @@ export function buildAgentGuardrailTemplates(
   ];
 }
 
-function isManagedGuardrailEntry(entry: unknown): boolean {
-  if (!entry || typeof entry !== 'object') return false;
-  const obj = entry as Record<string, unknown>;
-  if (obj.salidiumManaged === true) return true;
-  if (obj.marker === AGENT_HOOK_MARKER_PRE || obj.marker === AGENT_HOOK_MARKER_POST) return true;
-  if (Array.isArray(obj.hooks)) {
-    return obj.hooks.some(
-      (h) =>
-        Boolean(h && typeof h === 'object') &&
-        ((h as Record<string, unknown>).salidiumManaged === true ||
-          (h as Record<string, unknown>).marker === AGENT_HOOK_MARKER_PRE ||
-          (h as Record<string, unknown>).marker === AGENT_HOOK_MARKER_POST),
-    );
-  }
-  return false;
+function isMarkedAsOurs(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const { salidiumManaged, marker } = value as Record<string, unknown>;
+  return (
+    salidiumManaged === true ||
+    marker === AGENT_HOOK_MARKER_PRE ||
+    marker === AGENT_HOOK_MARKER_POST
+  );
+}
+
+/**
+ * The hook groups of one event without the hooks of Salidium. A person can have added a hook of
+ * their own to the group that Salidium made, and that one stays.
+ */
+function withoutOwnHooks(groups: readonly unknown[]): unknown[] {
+  return groups.flatMap((group) => {
+    const all = (group as { hooks?: unknown } | null)?.hooks;
+    const hooks = Array.isArray(all) ? all : [];
+    const others = hooks.filter((hook) => !isMarkedAsOurs(hook));
+    if (!isMarkedAsOurs(group) && others.length === hooks.length) return [group];
+    if (others.length === 0) return [];
+    const { salidiumManaged: _, marker: __, ...rest } = group as Record<string, unknown>;
+    return [{ ...rest, hooks: others }];
+  });
+}
+
+/** What keeps a hook from being added without a loss: the settings hold something else there. */
+function wrongHooksType(hooks: unknown): string | null {
+  if (hooks === undefined || hooks === null) return null;
+  if (typeof hooks !== 'object' || Array.isArray(hooks))
+    return 'its hooks is not an object, so it was not changed';
+  const groups = (hooks as Record<string, unknown>).PreToolUse;
+  return groups === undefined || groups === null || Array.isArray(groups)
+    ? null
+    : 'its hooks.PreToolUse is not a list, so it was not changed';
 }
 
 function checkGuardrailWritable(configPath: string, existed: boolean): string | null {
@@ -358,6 +384,18 @@ export function installAgentGuardrailHooks(
     }
 
     const beforeStr = existed ? JSON.stringify(parsed, null, 2) : '';
+    const wrongType = uninstall ? null : wrongHooksType(parsed.hooks);
+    if (wrongType) {
+      allOk = false;
+      entries.push({
+        target,
+        configPath,
+        status: 'refused',
+        reason: wrongType,
+        hooksInstalled: [],
+      });
+      continue;
+    }
     const hooksObj: Record<string, unknown> =
       parsed.hooks && typeof parsed.hooks === 'object' && !Array.isArray(parsed.hooks)
         ? { ...(parsed.hooks as Record<string, unknown>) }
@@ -379,8 +417,8 @@ export function installAgentGuardrailHooks(
       for (const ev of ['PreToolUse', 'PostToolUse'] as const) {
         const cur = hooksObj[ev];
         if (!Array.isArray(cur)) continue;
-        const filtered = cur.filter((item) => !isManagedGuardrailEntry(item));
-        if (filtered.length !== cur.length) {
+        const filtered = withoutOwnHooks(cur);
+        if (!isDeepStrictEqual(filtered, cur)) {
           removedAny = true;
           if (filtered.length === 0) delete hooksObj[ev];
           else hooksObj[ev] = filtered;
@@ -445,13 +483,13 @@ export function installAgentGuardrailHooks(
     }
 
     if (Array.isArray(hooksObj.PostToolUse)) {
-      const others = hooksObj.PostToolUse.filter((item) => !isManagedGuardrailEntry(item));
+      const others = withoutOwnHooks(hooksObj.PostToolUse);
       if (others.length === 0) delete hooksObj.PostToolUse;
       else hooksObj.PostToolUse = others;
     }
     for (const tpl of templates) {
       const existingList = Array.isArray(hooksObj[tpl.event])
-        ? (hooksObj[tpl.event] as unknown[]).filter((item) => !isManagedGuardrailEntry(item))
+        ? withoutOwnHooks(hooksObj[tpl.event] as unknown[])
         : [];
       const managedBlock = {
         matcher: tpl.matcher,
@@ -571,6 +609,8 @@ interface HooksPlace {
   readonly dir: string;
   /** `shared`: outside the repository. `tracked`: among its files, so that others get it too. */
   readonly kind: 'own' | 'shared' | 'tracked';
+  /** Whether what starts the hooks in it, Husky 9 and later, takes one that is not executable too. */
+  readonly startsAny: boolean;
 }
 
 /** Where a hook goes so that git, or the Husky that git starts, runs it. */
@@ -578,14 +618,26 @@ function hooksPlace(repoRoot: string): HooksPlace {
   let dir = resolveGitHooksDir(repoRoot);
   // Husky 9 and later writes the files in this folder anew on every install, and starts the file of
   // the same name in the folder above.
-  if (basename(dir) === '_' && existsSync(join(dir, 'h'))) dir = dirname(dir);
+  const startsAny = basename(dir) === '_' && existsSync(join(dir, 'h'));
+  if (startsAny) dir = dirname(dir);
   let there = dir;
   while (!existsSync(there) && dirname(there) !== there) there = dirname(there);
   const real = join(realpathSync(there), relative(there, dir));
   const within = (folder: string) => real === folder || real.startsWith(`${folder}${sep}`);
   const common = gitSync(repoRoot, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
-  if (common && within(realpathSync(common))) return { dir, kind: 'own' };
-  return { dir, kind: within(realpathSync(repoRoot)) ? 'tracked' : 'shared' };
+  if (common && within(realpathSync(common))) return { dir, kind: 'own', startsAny };
+  return { dir, kind: within(realpathSync(repoRoot)) ? 'tracked' : 'shared', startsAny };
+}
+
+/** git leaves out a hook that is not executable. Taking that away is how a person switches one off. */
+function isSwitchedOff(path: string, { startsAny }: HooksPlace): boolean {
+  if (startsAny) return false;
+  try {
+    accessSync(path, fsConstants.X_OK);
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 function resolveGitHooksDir(repoRoot: string): string {
@@ -710,26 +762,18 @@ function withGateBlock(text: string, block: string): string {
   return [...lines.slice(0, at), block, ...lines.slice(at)].join('\n');
 }
 
-function countOccurrences(text: string, needle: string): number {
-  let count = 0;
-  let offset = 0;
-  while (true) {
-    const idx = text.indexOf(needle, offset);
-    if (idx < 0) return count;
-    count++;
-    offset = idx + needle.length;
-  }
+/** Where a marker is a line of its own. In the middle of one it is something a person wrote. */
+function placesOf(marker: string, text: string): number[] {
+  return [...text.matchAll(new RegExp(`^${marker}$`, 'gm'))].map(({ index }) => index);
 }
 
 function hasUnmatchedMarker(existing: string): boolean {
-  const norm = existing.replace(/\r\n/g, '\n');
-  const startCount = countOccurrences(norm, MARKER_START);
-  const endCount = countOccurrences(norm, MARKER_END);
-  if (startCount !== endCount || startCount > 1) return true;
-  if (startCount === 0) return false;
-  const startIdx = norm.indexOf(MARKER_START);
-  const endIdx = norm.indexOf(MARKER_END);
-  return endIdx <= startIdx;
+  const starts = placesOf(MARKER_START, existing);
+  const ends = placesOf(MARKER_END, existing);
+  if (starts.length !== ends.length || starts.length > 1) return true;
+  const [start = 0] = starts;
+  const [end = 1] = ends;
+  return end <= start;
 }
 
 function upsertManagedBlock(existing: string, block: string): { next: string; changed: boolean } {
@@ -741,14 +785,17 @@ function upsertManagedBlock(existing: string, block: string): { next: string; ch
   return { next, changed: next !== norm };
 }
 
+const holdsNothing = (hook: string): boolean =>
+  ['', '#!/bin/sh', '#!/usr/bin/env sh'].includes(hook.trim());
+
 function removeManagedBlock(existing: string): {
   next: string;
   changed: boolean;
   removeFile: boolean;
 } {
   const norm = existing.replace(/\r\n/g, '\n');
-  const startIdx = norm.indexOf(MARKER_START);
-  const endIdx = norm.indexOf(MARKER_END);
+  const [startIdx = -1] = placesOf(MARKER_START, norm);
+  const [endIdx = -1] = placesOf(MARKER_END, norm);
   if (startIdx < 0 || endIdx <= startIdx) {
     return { next: norm, changed: false, removeFile: false };
   }
@@ -756,9 +803,7 @@ function removeManagedBlock(existing: string): {
   const after = norm.slice(endIdx + MARKER_END.length).replace(/^\n/, '');
   // Nothing below it: this is where older versions added it, with an empty line in front.
   const next = after.trim() === '' ? `${before.trimEnd()}\n` : `${before}${after}`;
-  if (['', '#!/bin/sh', '#!/usr/bin/env sh'].includes(next.trim())) {
-    return { next: '', changed: true, removeFile: true };
-  }
+  if (holdsNothing(next)) return { next: '', changed: true, removeFile: true };
   return { next, changed: true, removeFile: false };
 }
 
@@ -825,7 +870,8 @@ export function installGitHooks(options: HookInstallOptions): HookInstallReport 
   const hooks = options.hooks && options.hooks.length > 0 ? options.hooks : ['pre-commit' as const];
   const failOnRisk = options.failOnRisk ?? null;
 
-  const { dir: hooksDir, kind } = hooksPlace(options.repoRoot);
+  const place = hooksPlace(options.repoRoot);
+  const { dir: hooksDir, kind } = place;
   if (kind === 'shared' && !uninstall && !options.sharedHooks) {
     return {
       ok: false,
@@ -882,7 +928,7 @@ export function installGitHooks(options: HookInstallOptions): HookInstallReport 
       }
       existed = true;
       // As it was, for the other people who use the file.
-      mode = (st.mode & 0o777) | 0o100;
+      mode = st.mode & 0o777;
     } catch {
       existed = false;
     }
@@ -942,15 +988,33 @@ export function installGitHooks(options: HookInstallOptions): HookInstallReport 
       });
       continue;
     }
+    const wasOff = existed && isSwitchedOff(hookPath, place);
+    if (wasOff) {
+      if (!holdsNothing(removeManagedBlock(existingContent).next)) {
+        allOk = false;
+        entries.push({
+          hook,
+          status: 'refused',
+          reason:
+            'the hook that is there is switched off: it is not executable, so git does not start it, and the check would not run. Make it executable or take it away, then run this again',
+          path: hookPath,
+        });
+        continue;
+      }
+      mode |= 0o100;
+    }
     const effectiveRisk = failOnRisk ?? (hook === 'pre-push' ? 'high' : null);
     const block = buildGateBlock(hook, effectiveRisk);
     const merged = upsertManagedBlock(existingContent, block);
-    if (!merged.changed && existed) {
+    if (!merged.changed && existed && !wasOff) {
       entries.push({ hook, status: 'unchanged', path: hookPath });
       continue;
     }
+    const switched = dryRun ? 'would be' : 'is';
+    const on = wasOff ? { reason: `it was switched off, and ${switched} switched on again` } : {};
     if (dryRun) {
-      entries.push({ hook, status: existed ? 'would-update' : 'would-create', path: hookPath });
+      const status = existed ? 'would-update' : 'would-create';
+      entries.push({ hook, status, ...on, path: hookPath });
       continue;
     }
     const err = atomicWriteHookFile(hookPath, merged.next, mode);
@@ -959,7 +1023,7 @@ export function installGitHooks(options: HookInstallOptions): HookInstallReport 
       entries.push({ hook, status: 'refused', reason: err, path: hookPath });
       continue;
     }
-    entries.push({ hook, status: existed ? 'updated' : 'created', path: hookPath });
+    entries.push({ hook, status: existed ? 'updated' : 'created', ...on, path: hookPath });
   }
 
   return { ok: allOk, dryRun, uninstall, failOnRisk, entries, place: kind };
@@ -967,7 +1031,8 @@ export function installGitHooks(options: HookInstallOptions): HookInstallReport 
 
 export interface GitHookState {
   readonly hook: GitHookKind;
-  readonly state: 'installed' | 'older' | 'not installed';
+  /** `switched off`: the lines are there, and git does not start the file. */
+  readonly state: 'installed' | 'older' | 'switched off' | 'not installed';
   readonly path: string;
   /** What puts the present lines in the place of older ones. */
   readonly renew?: string;
@@ -980,7 +1045,8 @@ export interface GitHookState {
  * the folder and not the commit or the push. It stays until `hook install` runs again.
  */
 export function gitHookStates(repoRoot: string): GitHookState[] {
-  const { dir } = hooksPlace(repoRoot);
+  const place = hooksPlace(repoRoot);
+  const { dir } = place;
   return ALL_GIT_HOOKS.map((hook) => {
     const path = join(dir, hook);
     let text = '';
@@ -989,9 +1055,11 @@ export function gitHookStates(repoRoot: string): GitHookState[] {
     } catch {
       // There is none.
     }
-    const start = text.indexOf(MARKER_START);
+    const [start = -1] = placesOf(MARKER_START, text);
     if (start < 0) return { hook, state: 'not installed', path };
-    const own = text.slice(start, text.indexOf(MARKER_END, start));
+    if (isSwitchedOff(path, place)) return { hook, state: 'switched off', path };
+    const [end] = placesOf(MARKER_END, text).filter((at) => at > start);
+    const own = text.slice(start, end);
     if (own.includes('salidium hook run ')) return { hook, state: 'installed', path };
     const risk = /--fail-on-risk=(?:medium|high)/.exec(own)?.[0];
     const asks = /salidium (review [^|\n]*)\|\|/.exec(own)?.[1]?.trim();
@@ -1160,10 +1228,7 @@ export function runHookCommand(
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
   const env = options.env ?? process.env;
-  const io: EngineCliIo = options.io ?? {
-    out: (s) => process.stdout.write(s),
-    err: (s) => process.stderr.write(s),
-  };
+  const io = plainIo(options.io);
   const json = Boolean(options.json || argv.includes('--json'));
   const dryRun = argv.includes('--dry-run');
   const fail = (msg: string, code = 2): number => {
@@ -1243,8 +1308,12 @@ export function runHookCommand(
     }
     io.out('Salidium git hooks:\n');
     for (const { hook, state, path, renew } of hooks) {
-      const older = renew ? ` text, which looks at your folder. Renew it with \`${renew}\`` : '';
-      io.out(`  - ${hook}: ${state}${older} [${path}]\n`);
+      const more = renew
+        ? ` text, which looks at your folder. Renew it with \`${renew}\``
+        : state === 'switched off'
+          ? ', because the file is not executable, so git does not start it'
+          : '';
+      io.out(`  - ${hook}: ${state}${more} [${path}]\n`);
     }
     io.out(missing);
     return 0;

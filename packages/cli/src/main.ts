@@ -86,6 +86,7 @@ import { runConsumerCommand } from './consumerCommand.ts';
 import { explanationMode } from './explanationMode.ts';
 import { nearestCommands } from './nearestCommands.ts';
 import { clearsPauseOnRun, startsDaemon } from './pauseOnRun.ts';
+import { plainText } from './render.ts';
 import { namedSession } from './showSession.ts';
 
 const HELP = `salidium: see each session of Claude Code and Codex on one page, instead of a transcript to scroll.
@@ -554,7 +555,7 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     /*
-     * One command, because the two-command form is what everything here tells you to type — this
+     * One command, because the two-command form is what everything here tells you to type: this
      * CLI printed it after `reingest`, and the docs printed it twice.
      *
      * It waits for the old process to be gone before starting the next, which the shell cannot do
@@ -583,7 +584,7 @@ async function main(argv: string[]): Promise<number> {
       /*
        * And it opens the UI, because a restart is the one thing that guarantees the page you have
        * is broken. The token is rotated on every start, so the tab you were reading signs itself
-       * out the moment this command runs — leaving you to fish the new one out of `daemon.json`.
+       * out the moment this command runs, leaving you to fish the new one out of `daemon.json`.
        * `restart` is `stop` followed by what bare `salidium` does, which is what it is asked for.
        *
        * `--no-open` for a script, which wants the daemon and not a browser window.
@@ -792,7 +793,7 @@ main(process.argv.slice(2)).then(
     process.stderr.write(
       isTimeout(err)
         ? NOT_IN_TIME
-        : (noFolder(err) ?? `${err instanceof Error ? err.message : String(err)}\n`),
+        : (noFolder(err) ?? `${plainText(err instanceof Error ? err.message : String(err))}\n`),
     );
     process.exitCode = 1;
   },

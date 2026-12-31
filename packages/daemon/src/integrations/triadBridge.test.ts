@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -151,6 +151,8 @@ describe('TriadBridge (Seorak + Palate + Noru Flow loopback integration)', () =>
       expect(first.seorak.rateLimitHeadroomPct).toBe(84);
       expect(first.seorak.lineSurvivalPct).toBe(91.5);
       expect(first.noru.installed).toBe(false);
+      // Nobody counted the sessions here, which is not the same as none.
+      expect(first.palate.designChecksCount).toBeNull();
       expect(healthCalls).toBe(1);
       expect(summaryCalls).toBe(1);
 
@@ -169,28 +171,53 @@ describe('TriadBridge (Seorak + Palate + Noru Flow loopback integration)', () =>
     }
   });
 
-  it('evaluates default designChecksCount and visualCapturesCount callbacks from session state', async () => {
+  it('asks for what the recorded sessions hold each time, and says when nobody knows', async () => {
     const userHome = makeTempDir();
-    let dynamicChecks = 2;
-    let dynamicCaptures = 5;
+    let recorded: { designChecks: number; visualCaptures: number } | undefined = {
+      designChecks: 2,
+      visualCaptures: 5,
+    };
 
     const bridge = new TriadBridge({
       userHome,
       noruAppPaths: [],
       seorakUrl: 'http://127.0.0.1:59999',
       timeoutMs: 50,
-      designChecksCount: () => dynamicChecks,
-      visualCapturesCount: () => dynamicCaptures,
+      recordedChecks: () => recorded,
     });
 
     const first = await bridge.getStatus({ force: true });
     expect(first.palate.designChecksCount).toBe(2);
     expect(first.noru.visualCapturesCount).toBe(5);
 
-    dynamicChecks = 7;
-    dynamicCaptures = 9;
+    recorded = { designChecks: 7, visualCaptures: 9 };
     const second = await bridge.getStatus({ force: true });
     expect(second.palate.designChecksCount).toBe(7);
     expect(second.noru.visualCapturesCount).toBe(9);
+
+    recorded = undefined;
+    const third = await bridge.getStatus({ force: true });
+    expect(third.palate.designChecksCount).toBeNull();
+    expect(third.noru.visualCapturesCount).toBeUndefined();
+  });
+
+  it('says nothing of captures that it cannot count', async () => {
+    const userHome = makeTempDir();
+    const captures = join(userHome, '.noru', 'captures');
+    mkdirSync(join(captures, 'capture_1'), { recursive: true });
+    const options = { userHome, noruAppPaths: [], seorakUrl: 'http://127.0.0.1:59999' };
+    const count = async (more: Partial<ConstructorParameters<typeof TriadBridge>[0]> = {}) =>
+      (await new TriadBridge({ ...options, timeoutMs: 50, ...more }).getStatus()).noru
+        .visualCapturesCount;
+    const recordedChecks = () => ({ designChecks: 0, visualCaptures: 4 });
+    expect([await count(), await count({ recordedChecks })]).toEqual([1, 5]);
+
+    // Without the sessions, none on the disk is not none at all.
+    rmSync(join(captures, 'capture_1'), { recursive: true });
+    expect([await count(), await count({ recordedChecks })]).toEqual([undefined, 4]);
+
+    rmSync(captures, { recursive: true });
+    symlinkSync(captures, captures);
+    expect([await count(), await count({ recordedChecks })]).toEqual([undefined, undefined]);
   });
 });

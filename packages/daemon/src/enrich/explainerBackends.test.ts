@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -264,6 +265,28 @@ describe('built-in backend invocations', () => {
     }
     // The daemon has no handler for these, so it would end here.
     expect(uncaught.map(String)).toEqual([]);
+  });
+
+  it('says that a helper did not start when there is no free file descriptor', () => {
+    // Its own process, because everything else in this one needs file descriptors too.
+    const code = `
+      import { openSync } from 'node:fs';
+      import { startHelper } from ${JSON.stringify(new URL('./explainerBackends.ts', import.meta.url).href)};
+      try { for (;;) openSync('/dev/null'); } catch {}
+      const call = { command: '/bin/cat', args: [], cwd: '/', environment: {}, input: 'a', timeoutMs: 9000, maxOutputBytes: 99 };
+      const end = await startHelper(call).end;
+      process._rawDebug(end.how, end.error.code);`;
+    const { stderr } = spawnSync(
+      '/bin/sh',
+      [
+        '-c',
+        'ulimit -n 128; exec "$0" --no-warnings --input-type=module -e "$1"',
+        process.execPath,
+        code,
+      ],
+      { encoding: 'utf8' },
+    );
+    expect(stderr).toBe('not started EMFILE\n');
   });
 
   it('leaves nothing running after a call that answered', async () => {

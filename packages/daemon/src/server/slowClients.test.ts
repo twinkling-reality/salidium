@@ -36,7 +36,7 @@ afterEach(async () => {
 
 async function serve(registry: Partial<SessionRegistry> = {}): Promise<number> {
   server = createHttpServer({
-    registry: registry as SessionRegistry,
+    registry: { ready: async () => {}, ...registry } as SessionRegistry,
     hooks: { handle: () => 0 } as unknown as HookIngress,
     token: TOKEN,
     port: () => (server.address() as AddressInfo).port,

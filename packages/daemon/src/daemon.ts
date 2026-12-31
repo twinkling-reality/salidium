@@ -142,6 +142,7 @@ import { createHttpServer, type HttpServerDeps } from './server/httpServer.ts';
 import { RawRecords } from './server/rawRecord.ts';
 import { HistoryCleaning } from './sessions/historyCleaning.ts';
 import { HistoryWarmup } from './sessions/historyWarmup.ts';
+import { RecentChecks } from './sessions/recentChecks.ts';
 import { FULL_DISK_POLL_MS } from './sessions/rest.ts';
 import { effectiveCadence } from './sessions/sessionCoordinator.ts';
 import { SessionPages } from './sessions/sessionPage.ts';
@@ -268,7 +269,7 @@ const VERSION: string = (() => {
  * running daemon. The compatibility type remains for the older explainer API surface.
  *
  * Not in `daemon.json`'s directory config either. `DaemonConfig` is resolved from flags and the
- * environment on each start — it describes how this process was launched, and a stop the reader
+ * environment on each start: it describes how this process was launched, and a stop the reader
  * picked in a browser is not that.
  */
 export interface StoredSettings {
@@ -444,7 +445,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   /*
    * The stop is read once, here, and the environment is folded into it once, here. Everything
    * downstream is handed a single answer to "when does the explainer run", so there is no second
-   * place that can decide differently — which is how the env escape and a stored preference would
+   * place that can decide differently, which is how the env escape and a stored preference would
    * otherwise drift apart.
    */
   const stored = readSettings(config.home, (reason) =>
@@ -672,17 +673,24 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     },
     onUnreadable: (sessionId) => registry.setUnreadable(sessionId),
     isPaused: updateHasToWait,
+    isClosed: backgroundWorkIsPaused,
   });
-  if (overrides.historyWarmup !== false) historyWarmup.count();
+  if (overrides.historyWarmup !== false) {
+    historyWarmup.count();
+    registry.bringUp = (sessionId) => historyWarmup.bringUp(sessionId);
+  }
   /** The list says something about the work of the last days before the long work begins. */
   let recentIsRenewed = false;
   // Comes before the rest of the replay above, which would otherwise derive every changed session twice.
   const historyCleaning = new HistoryCleaning({
     store,
     log,
-    isPaused: () => !recentIsRenewed || updateHasToWait(),
+    isPaused: () => !recentIsRenewed || updateHasToWait() || historyWarmup.isAsked(),
     ...(historyWarmup.progress() ? { renewalTo: REDUCER_VERSION } : {}),
-    release: (sessionId) => registry.release(sessionId),
+    release: (sessionId) => {
+      historyWarmup.outdate(sessionId);
+      return registry.release(sessionId);
+    },
     isQuiet: () => Date.now() - lastRecordedAt > QUIET_BEFORE_REBUILD_MS,
     onChanged: (sessionId) => {
       try {
@@ -1006,28 +1014,10 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   );
   const companionAuth = new CompanionCredentialVerifier(config.home, (reason) => log.warn(reason));
   const companionConfig = companionConfigReader(config.home);
-  const scanRecentSessionVerifications = () => {
-    let designChecks = 0;
-    let visualCaptures = 0;
-    for (const summary of registry.listSessions().slice(0, 32)) {
-      const state = registry.peek(summary.id)?.state ?? registry.readSession(summary.id)?.state;
-      if (!state) continue;
-      for (const v of state.verifications) {
-        const isNoru =
-          v.runner === 'noru' || v.command.startsWith('noru:') || v.visualObservation !== undefined;
-        if (isNoru) {
-          visualCaptures += 1;
-        } else if (v.method === 'design') {
-          designChecks += 1;
-        }
-      }
-    }
-    return { designChecks, visualCaptures };
-  };
+  const recentChecks = new RecentChecks({ registry, store, log, isPaused: backgroundWorkIsPaused });
   const triadBridge = new TriadBridge({
     userHome: config.userHome,
-    designChecksCount: () => scanRecentSessionVerifications().designChecks,
-    visualCapturesCount: () => scanRecentSessionVerifications().visualCaptures,
+    recordedChecks: () => recentChecks.counts(),
   });
   const consumer = createConsumerRoutes({
     registry,
@@ -1561,6 +1551,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     await closed;
     pages.close();
     words.close();
+    recentChecks.close();
     registry.close();
     // Whatever Salidium started ends with it.
     await endHelpers();

@@ -13,6 +13,7 @@ import {
   existsSync,
   constants as fsConstants,
   fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -26,6 +27,7 @@ import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import type { OpenSnapshot } from '../repo/snapshot.ts';
+import { isPrivateFile } from '../util/private-fs.ts';
 import { keepWorkerHeapLimits } from '../worker-heap.ts';
 import { PRECISE_CHECKPOINT_FILE } from './checkpoint.ts';
 import { sourceGaps } from './coverage.ts';
@@ -184,9 +186,10 @@ export async function loadOrBuildPrecise(
     heapMb: Math.max(256, Math.ceil((maxBytes * 16) / 1_048_576)),
   };
   const cached = join(snapshot.dir, PRECISE_CACHE);
-  if (existsSync(cached)) {
-    const r = await loadPacked(cached, snapshot, load);
-    if (r.ok)
+  const there = lstatSync(cached, { throwIfNoEntry: false });
+  if (there) {
+    const r = isPrivateFile(there) ? await loadPacked(cached, snapshot, load) : null;
+    if (r?.ok)
       return { index: new PreciseIndex(r.packed, { gaps }), failure: null, reused: true, ms: ms() };
     rmSync(cached, { force: true });
   }

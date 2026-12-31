@@ -1,6 +1,6 @@
 import type { SessionView } from '@salidium/core';
 import { describe, expect, it } from 'vitest';
-import { renderBriefReport } from './render.ts';
+import { plainText, renderBriefReport } from './render.ts';
 
 /**
  * The terminal renderer prints text an agent wrote, or text an agent read somewhere and repeated.
@@ -266,5 +266,21 @@ describe('the short report of --brief', () => {
     const checked = shown({}, [{ ...RUN, seq: 6 }]);
     expect(checked).toContain('Out of date: a check ran after it was written.');
     expect(checked).not.toContain('Now:');
+  });
+});
+
+describe('text of a repository on a terminal', () => {
+  const ch = String.fromCharCode;
+
+  it('spells out what a terminal would act on, and keeps lines and tabs', () => {
+    const code = `if (a) {\r\n\t// ${ch(0x1b)}[2J${ch(0x202e)}${ch(0x9b)}31m\r}\n`;
+    expect(plainText(code)).toBe('if (a) {\n\t// \\u001b[2J\\u202e\\u009b31m\\u000d}\n');
+  });
+
+  it('leaves the meaning of JSON as it is', () => {
+    const value = { name: `a${ch(0x9b)}b${ch(0x2066)}c${ch(7)}`, text: 'one\r\n\ttwo' };
+    const printed = plainText(JSON.stringify(value, null, 2));
+    expect(printed).toMatch(/^[ -~\n]*$/);
+    expect(JSON.parse(printed)).toEqual(value);
   });
 });

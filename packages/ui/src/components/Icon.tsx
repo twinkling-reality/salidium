@@ -93,7 +93,7 @@ const PATHS: Record<IconName, React.ReactNode> = {
       <path d="M5.5 7.5h5M5.5 10h3.5" />
     </>
   ),
-  /* A lens over a list: find the one you are after. Not the funnel — that one chooses kinds. */
+  /* A lens over a list: find the one you are after. Not the funnel: that one chooses kinds. */
   search: (
     <>
       <circle cx="7.2" cy="7.2" r="4.2" />

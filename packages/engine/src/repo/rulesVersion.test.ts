@@ -58,7 +58,7 @@ describe('the version of the rules', () => {
     expect({
       version: views.SNAPSHOT_RULES_VERSION,
       files: hash.digest('hex').slice(0, 16),
-    }).toEqual({ version: '2026-12-29.8', files: 'c99592a073e81d24' });
+    }).toEqual({ version: '2026-12-30.1', files: '03074bb5befdfb43' });
     expect(RULES_VERSION).toContain(views.SNAPSHOT_RULES_VERSION);
   });
 });

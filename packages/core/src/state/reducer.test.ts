@@ -139,7 +139,7 @@ describe('reducer: unverified claim and destructive commands', () => {
     expect(rules).toContain('claim-without-evidence');
     expect(rules).toContain('destructive:rm-rf');
     // The quoted excerpt must show the segment that tripped the rule, not the head of the
-    // command — `cd <long path> && rm -rf x` otherwise reads as "recursive force delete: cd …".
+    // command: `cd <long path> && rm -rf x` otherwise reads as "recursive force delete: cd …".
     const destructive = state.review.find((r) => r.rule === 'destructive:rm-rf');
     expect(destructive?.summary).toContain('rm -rf');
     expect(rules).toContain('changes-unverified');

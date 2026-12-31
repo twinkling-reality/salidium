@@ -950,7 +950,7 @@ export function fingerprintRepo(
   const rawBranch = gitSync(realRoot, ['symbolic-ref', '--short', 'HEAD'], 4_000);
   const branch =
     rawBranch && rawBranch.length > 0 && rawBranch.length <= 120
-      ? rawBranch.replace(UNSAFE_TEXT_RE, '')
+      ? redact(rawBranch.replace(UNSAFE_TEXT_RE, '')).text
       : headCommit
         ? 'HEAD'
         : null;

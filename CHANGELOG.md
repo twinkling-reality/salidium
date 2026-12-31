@@ -1,5 +1,66 @@
 # Changelog
 
+## 0.10.3 - Unreleased
+
+Salidium answers again while it works through a long history. If you have many recorded sessions, 0.10.2
+could stop answering after the update, and its menu bar item and pages with it.
+
+**To update,** run `npx salidium@latest` once, or `npx salidium@latest service install` if Salidium
+starts when you log in to your Mac. The rules for secrets changed, so stored history is gone over once
+more in the background, and the private copies of repositories are made once more.
+
+### Answers
+
+- The status, for which the menu bar asks every few seconds, no longer reads recorded sessions. Until the
+  checks of Palate and the captures of Noru are counted, it leaves them out. `salidium setup --json` gives
+  `null` for the checks of Palate, which it does not count, and no longer 0. It leaves the captures of Noru
+  out when it finds none on the disk, because it does not look into sessions.
+- A long session from before an update is read in small pieces when you open it. You wait for that one, and
+  other requests are answered meanwhile. Work in the background waits for it. While storage is optimized, it is read after that. On a full disk
+  it is still read in one piece.
+- The page of a very long session is made faster. For one with 100,000 entries it took a quarter of the time.
+- On a Mac the service runs at the standard class. macOS held back the disk reads of a background job for
+  seconds while other programs worked. Run `service install` once to get this.
+- Going over older history takes about a fifth less processor time.
+- Salidium no longer ends when an explanation is to be written and no file descriptor is free.
+
+### Security
+
+- Remote repositories: Salidium connects only to the public addresses that it checked, follows no redirect
+  that it did not check, and applies the limit for downloads to git too. With `--mode git` this needs git
+  2.37 or newer: an older one looks the address up again by itself. A VPN or proxy that answers with
+  addresses from 198.18.0.0/15 is refused.
+- A stored index that other users of the computer could have written is made again, and a damaged one can no
+  longer point outside its repository. The SCIP index that you imported is used before one that lies in the
+  repository.
+- More key shapes of AWS and Stripe are hidden in code, and secrets in the names of branches.
+- The commands that work with a repository no longer pass control characters in its names and code on to
+  your terminal. They print them spelled out, for example as `\u001b`.
+- `verify --run-tests` and `scip build` end a program at its time limit even if it ignores the request, with
+  what it started. What moved itself to another process group can stay, and on Windows all of it can.
+- The first Ctrl+C gives a test runner two seconds to end, also under `npx`, and the next one ends it at
+  once.
+- A request that waits for a long session is refused when you revoke its credential meanwhile, or remove the
+  paired device that asked.
+- A test runner that could not be started for lack of memory or processes no longer counts as a failed test.
+- `storage forget` says so when another program still reads the Explorer's records and the deleted words are
+  still in the file. It also deletes the result that `verify --session` stored under the agent's own id.
+
+### Hooks and MCP
+
+- `hook install` and `hook uninstall` keep hooks that you added beside those of Salidium, and leave settings
+  alone that they cannot read.
+- `hook install` no longer switches on a git hook of your own that you had switched off. One that holds only
+  the lines of Salidium is switched on again, and the command says so. `hook status` shows a hook that git
+  does not start as `switched off`.
+- The MCP server answers a request that failed with its own id and the reason.
+- `uninstall-hooks` says when the guardrail is still installed, and how to remove it.
+
+### Explorer
+
+- Looking at an old session no longer adds its repository to the list, and a relative path is refused.
+- One very long word in a file no longer stops Salidium from answering.
+
 ## 0.10.2 - 2026-12-30
 
 A security release. It also repairs checks that passed without having looked, and answers about code

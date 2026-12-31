@@ -1,10 +1,11 @@
 /**
- * @salidium/adapter-kit — the contract every provider adapter implements, plus small helpers
+ * @salidium/adapter-kit: the contract every provider adapter implements, plus small helpers
  * shared by adapters (excerpts, hunk line counting, tool titles). Adapters are pure parsers:
  * they turn provider records and hook payloads into canonical events and never touch I/O.
  * The daemon owns file watching, tailing, HTTP ingress, and persistence.
  */
 export { textId, toldApart } from '@salidium/core';
+export { endGroup, signalGroup } from './processGroup.ts';
 export type {
   HookedCall,
   HookParseContext,

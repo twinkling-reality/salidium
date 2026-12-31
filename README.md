@@ -64,7 +64,7 @@ selection, and coding-agent guardrails:
 | `salidium scip build . --lang=auto` | Build and validate a local SCIP index with an indexer you installed (`rust-analyzer`, `scip-python`, `scip-go`, `scip-typescript`). `--precise` uses it. |
 | `salidium mcp install all --with-guardrails --dry-run` | Preview idempotent local stdio MCP registration and an opt-in guardrail that checks each edit of Claude Code and Codex. |
 
-- **Fast repeated runs:** tamper-checked binary caches (`SLIX` symbol index, `SLLK` link cache) keep
+- **Fast repeated runs:** digest-checked binary caches (`SLIX` symbol index, `SLLK` link cache) keep
   repeated CLI runs and large PR diffs fast.
 - **Uses are found by name:** Salidium looks for calls by the name of a function and the imports
   around it. It can miss a call that is made in another way, and it says so. The compiler index for
@@ -88,15 +88,17 @@ selection, and coding-agent guardrails:
 - `packages/ui`: React interface with the list of sessions, the page of a session, and the `#/explore` comprehension workspace.
 - `packages/cli` (`salidium`): self-contained bundled CLI with zero runtime dependencies.
 
-Engine binary caches (`SLIX`, `SLLK`) use `O_NOFOLLOW`, SHA-256 verification, and fail-closed
-rebuild on tampering, and so does the `.zst` container of a compiler index. SQLite stores (`salidium.db`, `drift.db`,
+Engine binary caches (`SLIX`, `SLLK`) use `O_NOFOLLOW` and SHA-256 verification, and are made again when a
+file is damaged or open to other users. So is the `.zst` container of a compiler index. This does not
+protect against a program that runs under your own account. SQLite stores (`salidium.db`, `drift.db`,
 `catalog.db`, and `.idx.sqlite`) use `0700` when creating missing private directories and `0600` on
 writable opens (skipped for `salidium.db` in `readOnly` and `concurrentWriter` modes); engine SQLite
 stores check for symlinks with `lstatSync` before open, and `.idx.sqlite` verifies metadata SHA-256
 fields matching its `.zst` container. `salidium.db` does not use `O_NOFOLLOW` or a cryptographic
 integrity check on open (`PRAGMA integrity_check` runs during `compact()` and optimization).
 Sensitive files (`.env`, private keys, credentials) are excluded before indexing, raw host filesystem
-paths are scrubbed from HTTP, MCP, and SARIF outputs, and portfolio comparisons enforce fail-closed
+paths are scrubbed from HTTP, MCP, and SARIF outputs of the engine (the session tools of the MCP server
+name the folder of the repository they were started in), and portfolio comparisons enforce fail-closed
 `TrustZone` and `ndaLock` isolation: a repository keeps the narrowest zone it was given, and a locked
 one appears in no list, search or comparison of another. See
 [Trust zones and the NDA lock](docs/using-salidium.md#trust-zones-and-the-nda-lock).

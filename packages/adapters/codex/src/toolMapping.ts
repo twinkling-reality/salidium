@@ -147,7 +147,7 @@ export interface ParsedExecOutput {
  *                            or "…\nProcess running with session ID N\n…" while still running
  *  - code-mode `exec`:       "Script completed|failed|terminated\nWall time X seconds\nOutput:\n…"
  *                            or "Script running with cell ID N\n…" while still running
- * The last one reports *script* status, not a shell exit code — but the script's own printed
+ * The last one reports *script* status, not a shell exit code, but the script's own printed
  * output usually carries `exec_command`'s result object, which does; see `decodeChunkResults`.
  */
 export function parseExecOutput(output: string): ParsedExecOutput {
@@ -327,7 +327,7 @@ export function leftRunning(output: string): RunningHandle[] {
  * the shell tool with a warning line, the code-mode result object with an inline `…N tokens
  * truncated…` marker inside the text it kept.
  *
- * A bare `Original token count: N` used to count as a marker and is not one — the unified-exec
+ * A bare `Original token count: N` used to count as a marker and is not one: the unified-exec
  * header prints it on every result, truncated or not. It appears in the real warning too
  * (`Warning: truncated output (original token count: N)`), which is what made it look
  * load-bearing.
@@ -355,7 +355,7 @@ interface ChunkResults {
  *
  * A cell may run several commands and print several objects, separated by whatever the script
  * wrote between them, so they are found by brace matching rather than by line. One still running
- * makes the whole cell unfinished — a sibling's exit code must not be read as the cell's verdict.
+ * makes the whole cell unfinished: a sibling's exit code must not be read as the cell's verdict.
  */
 function decodeChunkResults(body: string): ChunkResults | undefined {
   const found: Array<{ exit_code?: number; session_id?: number | string; output?: string }> = [];
@@ -388,7 +388,7 @@ function decodeChunkResults(body: string): ChunkResults | undefined {
   if (!codes.length) return { body: text, truncated };
   // One cell can run several commands, and a verification is about exactly one of them. All
   // zero means the one we classified passed, whichever it was; a single result is its own. A
-  // mixed cell says something failed without saying which, so it says nothing here — the
+  // mixed cell says something failed without saying which, so it says nothing here: the
   // summary in the output can still decide, and inventing an attribution is the failure mode
   // this whole layer exists to avoid.
   if (codes.length === 1 || codes.every((c) => c === 0))

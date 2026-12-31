@@ -909,7 +909,7 @@ the limit while it runs.
 | `salidium map allow <repository>` / `list` / `revoke <repository>` | Choose which repositories Salidium may map (experimental). |
 | `salidium map show <repository> [commit]` | Print a summary of a repository's map at a commit. |
 | `salidium review [path]` | Run structural change review over working-tree edits or `--base <ref> [--head <ref>]`, emit `--format text\|json\|markdown\|sarif` (with a SARIF rule for each kind of data flow), enforce CI gates (`--fail-on-invariant`, `--fail-on-risk medium\|high`), attach cross-service `--repo <path>`, or use a SCIP index with `--precise` (see [Names, SCIP and the compiler index](#names-scip-and-the-compiler-index)). |
-| `salidium verify [path]` | Run unified deterministic verification combining `ChangeReview`, `InvariantRegistry`, the search for data flows, and `AffectedTests` over working-tree edits, `--base <ref> [--head <ref>]`, or `--patch <file>`. Supports `--fail-on-invariant`, `--fail-on-dataflow`, `--fail-on-risk=medium\|high`, `--precise`, `--session=<id>`, and opt-in `--run-tests` (executes only `provedTests` via a strict local runner allowlist: `vitest`, `node --test`, `cargo test`, `pytest`, `go test`, using `execFile` with zero shell interpolation, and records verified outcomes in `session_attributions`). |
+| `salidium verify [path]` | Run unified deterministic verification combining `ChangeReview`, `InvariantRegistry`, the search for data flows, and `AffectedTests` over working-tree edits, `--base <ref> [--head <ref>]`, or `--patch <file>`. Supports `--fail-on-invariant`, `--fail-on-dataflow`, `--fail-on-risk=medium\|high`, `--precise`, `--session=<id>`, and opt-in `--run-tests` (executes only `provedTests` via a strict local runner allowlist: `vitest`, `node --test`, `cargo test`, `pytest`, `go test`, started without a shell, and records verified outcomes in `session_attributions`). |
 | `salidium invariants [init\|check\|drift]` | Bootstrap `.salidium/invariants.json` from deterministic baselines, enforce architectural rules in CI (`--format sarif`), and record or inspect longitudinal coupling and soundness drift (`drift --record`). |
 | `salidium checkpoint [build\|inspect\|export\|import]` | Build, inspect, export and restore a stored compiler index (`SLCP`). The compiler index is not part of the npm package yet, so `build` says that there is nothing to build. |
 | `salidium scip [build\|import\|inspect] [arg] [path]` | Detect local SCIP indexers (`rust-analyzer scip`, `scip-python`, `scip-go`, `scip-typescript`) and start the one that fits. For Rust the indexer runs the build scripts of the project, so use it only in a repository you trust (`scip build [--lang=rust\|python\|go\|ts\|auto] [--timeout-ms=N] [--no-in-repo] [--json]`), validate generated or imported binary indexes through `scip.ts`, and atomically install `.salidium/index.scip` (auto-detected by `--precise`). |
@@ -1019,8 +1019,10 @@ each file on its own with vitest, `node --test`, pytest, `go test` or `cargo tes
 `incomplete` when code changed and no test ran, when a runner is missing or found nothing to run, and when
 tests were skipped or left out for time. The result names the test that failed. With `--session`, a
 session gets `passed` only when these tests ran and passed. A file that node ran without a test in it
-is no test. Comments, dot files, how CI runs and the scripts in `package.json` need no test, unless one is
-linked to them or other code uses them.
+is no test. A test runs with your rights, like any program you start, and what it leaves running is ended
+with it. What moved itself to another process group can stay, and on Windows all of it can. Comments, dot
+files, how CI runs and the scripts in `package.json` need no test, unless one is linked to them or other
+code uses them.
 
 `salidium verify --patch` and the tool `check_patch` take what `git diff` writes, with new, deleted, renamed
 and empty files, changes of mode and names in quotes. A binary file, a link or a submodule in a patch is
@@ -1170,6 +1172,9 @@ Git stops when a rule in `.salidium/invariants.json` is broken, and with `--fail
 - `hook install` names the file it wrote. If `core.hooksPath` names a folder outside the repository,
   every repository that uses the folder would get the check, so it writes there only with
   `--shared-hooks`.
+- Git does not start a hook that is not executable, and `salidium hook status` shows it as `switched off`.
+  `hook install` leaves such a hook as it is and says so. When the file holds only the lines of Salidium, it
+  is switched on again.
 - Hooks from version 0.10.1 and earlier look at your folder and not at the commit or the push. `salidium
   hook status` names them, and `salidium hook install` renews them.
 

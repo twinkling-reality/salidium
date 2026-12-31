@@ -12,7 +12,7 @@ import { claudeCodeAdapter } from './claudeCodeAdapter.ts';
  * `agent.usage`, from the `usage` object on assistant records. These synthetic records preserve
  * Claude Code's shape: one record per
  * content block, the whole response's usage repeated on each, and the figures still growing on the
- * early ones — which is the only reason any of this is more complicated than reading a number.
+ * early ones, which is the only reason any of this is more complicated than reading a number.
  */
 
 const PID = 'usage-transcript';

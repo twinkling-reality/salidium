@@ -519,13 +519,15 @@ describe('time', () => {
       'a.b(',
       '"--password"), a.b(',
     ]) {
+      // Processor time, because other work on the machine is no fault of the rules.
       const time = (n: number): number => {
         const text = one.repeat(Math.ceil(n / one.length));
         let best = Infinity;
         for (let i = 0; i < 3; i++) {
-          const from = performance.now();
+          const from = process.cpuUsage();
           redact(text, { data: i === 1 });
-          best = Math.min(best, performance.now() - from);
+          const { user, system } = process.cpuUsage(from);
+          best = Math.min(best, (user + system) / 1000);
         }
         return best;
       };

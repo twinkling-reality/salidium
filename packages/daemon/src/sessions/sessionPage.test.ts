@@ -952,6 +952,15 @@ describe('other sessions of the same project', () => {
     expect(after[0]).toMatchObject({ less: { others: 35 }, otherSum: { sessions: 40 } });
   });
 
+  it('goes on when it cannot be told whether a session was read', async () => {
+    changesIn(other(1), 40, HOME, mail);
+    registry.release(other(1));
+    vi.spyOn(registry, 'ready').mockRejectedValue(new Error('database disk image is malformed'));
+    pages.page(A);
+    await pages.settled();
+    expect(must(pages.page(A)).facts.uncompared).toBe(1);
+  });
+
   it('goes on with the others when a page cannot be announced', async () => {
     const B = 'claude-code:b';
     registry.ingest(B, [

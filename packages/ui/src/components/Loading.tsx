@@ -9,7 +9,7 @@
  * only found by grepping for the ellipsis after the other six were done.
  *
  * Drawn rather than imported, for the reason the icon set is: the orb strokes with `currentColor`,
- * so it takes the colour of whatever holds it — muted in the side panel, secondary in a drawer
+ * so it takes the colour of whatever holds it: muted in the side panel, secondary in a drawer
  * head, the danger tone inside a failure. `thinking-orbs` was the obvious alternative and is a
  * good component (MIT, no dependencies, and it honours `data-theme` before `prefers-color-scheme`,
  * which is exactly this app's own resolution order). It draws to a canvas, though, and a canvas

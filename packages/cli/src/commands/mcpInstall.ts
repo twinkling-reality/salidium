@@ -24,6 +24,7 @@ import {
   setCodexServer,
 } from './codexConfig.ts';
 import type { EngineCliIo } from './engineCli.ts';
+import { plainIo } from './engineRuntime.ts';
 import {
   AGENT_GUARD_HEADING,
   type AgentGuardrailInstallReport,
@@ -353,10 +354,7 @@ export function runMcpInstallCommand(
     readonly env?: NodeJS.ProcessEnv;
   } = {},
 ): number {
-  const io: EngineCliIo = options.io ?? {
-    out: (s) => process.stdout.write(s),
-    err: (s) => process.stderr.write(s),
-  };
+  const io = plainIo(options.io);
   const json = Boolean(options.json || argv.includes('--json'));
   const boolFlags = new Set([
     '--dry-run',

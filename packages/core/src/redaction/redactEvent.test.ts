@@ -844,3 +844,34 @@ describe('a command nested so deep that reading it throws', () => {
     });
   });
 });
+
+describe('the name of a branch', () => {
+  const stored = (fields: object) =>
+    redactEvent(
+      {
+        id: 'e1',
+        sessionId: 'claude-code:s1',
+        ts: '2026-12-30T10:00:00.000Z',
+        tsSource: 'provider',
+        source: { provider: 'claude-code', channel: 'transcript' },
+        ...fields,
+      } as CanonicalEvent,
+      createRedactor(),
+    ).event;
+  const token = `ghp_${'a1B2c3D4e5'.repeat(4).slice(0, 36)}`;
+
+  it.each([
+    ['session.started', { cwd: '/repo', gitBranch: `fix/${token}` }],
+    ['session.updated', { gitBranch: `fix/${token}` }],
+    ['git.snapshot', { root: '/repo', branch: `fix/${token}` }],
+  ])('leaves a secret out of %s', (kind, rest) => {
+    expect(JSON.stringify(stored({ kind, ...rest }))).not.toContain(token);
+  });
+
+  it.each(['fix/token-refresh', 'feature/api-key=rotation', 'user/pass-through-auth', 'main'])(
+    'stays as it is without one: %s',
+    (gitBranch) => {
+      expect(stored({ kind: 'session.updated', gitBranch })).toMatchObject({ gitBranch });
+    },
+  );
+});

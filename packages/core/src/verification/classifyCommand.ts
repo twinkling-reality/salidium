@@ -1081,7 +1081,7 @@ interface CommandSegment {
 /**
  * Splits a compound command into its segments, on the masked copy so that a separator inside a
  * quoted string does not start one. `pgrep -af 'node --test|playwright test'` is one command that
- * looks for two runners, not three commands — split naively it produces a segment whose command
+ * looks for two runners, not three commands: split naively it produces a segment whose command
  * word is `playwright test`, and the classifier then reports the pipeline as a test run and reads
  * its exit code as the verdict. That can assert a passing test suite for a `pgrep`.
  *

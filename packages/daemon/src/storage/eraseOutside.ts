@@ -65,6 +65,10 @@ export function eraseOutsideStore(
   return erased;
 }
 
+/** The id that the agent itself gives a session. */
+const ownId = (sessionId: string): string =>
+  parseSessionId(sessionId)?.providerSessionId ?? sessionId;
+
 /** Only the Explorer's row, for a session whose text was cleaned and not forgotten. */
 export function eraseExplorerRecord(home: string, sessionId: string): void {
   eraseExplorerRows(join(home, 'engine', 'drift', 'drift.db'), [sessionId]);
@@ -84,25 +88,32 @@ export function eraseExplorerRows(
       db
         .prepare("SELECT 1 AS yes FROM sqlite_master WHERE type = 'table' AND name = ?")
         .get(name) !== undefined;
+    // `verify --session` keeps the id as the agent gives it when Salidium knows no such session yet.
+    const ids =
+      forgotten === 'all' || column !== 'session_id'
+        ? forgotten
+        : [...forgotten, ...forgotten.map(ownId)];
     let removed = 0;
     let sawTable = false;
     for (const table of ['session_attributions', 'drift_snapshots'] as const) {
       if (!hasTable(table)) continue;
       sawTable = true;
       removed +=
-        forgotten === 'all'
+        ids === 'all'
           ? Number(db.prepare(`DELETE FROM ${table}`).run().changes)
           : Number(
               db
                 .prepare(`DELETE FROM ${table} WHERE ${column} IN (SELECT value FROM json_each(?))`)
-                .run(JSON.stringify(forgotten)).changes,
+                .run(JSON.stringify(ids)).changes,
             );
     }
     if (!sawTable) return 0;
     // This small database was written without overwriting what it deletes, so it is rebuilt.
     if (removed > 0 || forgotten === 'all') {
       db.exec('VACUUM');
-      db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      // It throws nothing when a program still reads what was there. The words then stay in the file.
+      const { busy } = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() ?? {};
+      if (busy) throw new NotRemovedError([{ path, error: { code: 'EBUSY' } }]);
     }
     return removed;
   } finally {
@@ -122,10 +133,7 @@ function eraseSetAside(
   cutoffMs: number,
 ): void {
   if (!existsSync(pending)) return;
-  const names =
-    forgotten === 'all'
-      ? []
-      : forgotten.map((id) => Buffer.from(parseSessionId(id)?.providerSessionId ?? id));
+  const names = forgotten === 'all' ? [] : forgotten.map((id) => Buffer.from(ownId(id)));
   const failures: { path: string; error: unknown }[] = [];
   for (const file of readdirSync(pending)) {
     const quarantined = file.endsWith('.oversized') || file.endsWith(UNATTRIBUTED_SUFFIX);

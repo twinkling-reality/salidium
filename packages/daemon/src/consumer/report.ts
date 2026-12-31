@@ -18,7 +18,7 @@ import type {
   VerificationRow,
   WaitingState,
 } from '@salidium/core';
-import { clip, createRedactor, ownEntry, WORKING_STALE_MS } from '@salidium/core';
+import { clip, createRedactor, OWN_PLACEHOLDER, ownEntry, WORKING_STALE_MS } from '@salidium/core';
 import type { Epistemic, SessionSummary, ToolKind } from '@salidium/protocol';
 import { explanationIsCurrent } from '../sessions/sessionCoordinator.ts';
 
@@ -233,14 +233,15 @@ function statement(line: Line | undefined, text: ConsumerText): Statement | null
 
 /**
  * An observed identifier in a nullable field crosses whole or not at all. One the redactor would
- * change, because it holds something credential-shaped, is null rather than altered, so it never
+ * change, because it holds something credential-shaped, or changed before it was stored, is null
+ * rather than altered, so it never
  * names a different path or branch, and two fields naming the same repository never seem to
  * differ because one was redacted. Too long is null too, because a clipped one names something
  * else.
  */
 function identifier(value: string | undefined, max: number, text: ConsumerText): string | null {
   if (value === undefined || value.length > max) return null;
-  return text.exact(value) === value ? value : null;
+  return !OWN_PLACEHOLDER.test(value) && text.exact(value) === value ? value : null;
 }
 
 const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;

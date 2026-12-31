@@ -1081,7 +1081,7 @@ const IN_USE_MS = 30 * 60_000;
  * Every commit that was asked about leaves a full copy. The last ones stay, because the next build starts
  * from them. An older one goes, with what was deleted from the code since, and is built again when needed.
  */
-function dropOldCopies(repoDir: string, used: string): void {
+export function dropOldCopies(repoDir: string, used: string): void {
   const now = Date.now();
   try {
     // The time of the folder says when it was last used, also to another process.
@@ -2033,7 +2033,7 @@ export function openSnapshot(dir: string): OpenSnapshot {
     manifest,
     read(path: string): SnapshotFile | null {
       const entry = typeof path === 'string' ? byPath.get(path) : undefined;
-      if (!entry) return null;
+      if (!entry || excludeReason(entry.path) === 'invalid-path') return null;
       const full = join(filesDir, ...entry.path.split('/'));
       try {
         const stat = lstatSync(full);

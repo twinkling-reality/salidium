@@ -182,7 +182,9 @@ export class HistoryCleaning {
     const begun = this.withRenewal(this.begin(store), saved);
     if (!begun || !(await this.whenFree(() => store.saveHistoryCleaning(begun)))) return;
     let record = begun;
-    this.sliceStart = this.opts.now();
+    // Whether this has to wait is asked before the first session is read, because at the start what
+    // agents did meanwhile is read first.
+    this.sliceStart = 0;
     if (record.phase === 'sessions') {
       for (;;) {
         if (record.since === undefined) this.reached = record.afterSession;
@@ -580,10 +582,10 @@ export class HistoryCleaning {
 
   /** Lets other work run when the slice is used up, and waits out a pause. False when stopped. */
   private async breathe(): Promise<boolean> {
-    if (this.opts.now() - this.sliceStart > this.opts.sliceMs) {
-      await (this.opts.yieldToLoop?.() ?? new Promise<void>((resolve) => setImmediate(resolve)));
-      this.sliceStart = this.opts.now();
-    }
+    if (this.opts.now() - this.sliceStart <= this.opts.sliceMs) return !this.stopped;
+    await (this.opts.yieldToLoop?.() ?? new Promise<void>((resolve) => setImmediate(resolve)));
+    this.sliceStart = this.opts.now();
+    // Asked once in each slice, because the answer stands in a file.
     while (!this.stopped && this.opts.isPaused()) {
       await this.rest(this.opts.pausePollMs);
       this.sliceStart = this.opts.now();

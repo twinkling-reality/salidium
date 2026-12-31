@@ -113,7 +113,8 @@ function resolveSessionStatus(
 }
 
 export interface SessionLinksDeps {
-  registry: Pick<SessionRegistry, 'readSession'> & Partial<Pick<SessionRegistry, 'listSessions'>>;
+  registry: Pick<SessionRegistry, 'readSession'> &
+    Partial<Pick<SessionRegistry, 'listSessions' | 'ready'>>;
   /**
    * Whether the consumer contract describes a stored session (its `entryOf` rule). Links never
    * serves a session the contract leaves out. Without it, user sessions are served.
@@ -159,6 +160,7 @@ export function createSessionLinks(deps: SessionLinksDeps) {
     // An id the document cannot carry (over its bound, or unprintable) belongs to no session this
     // view can describe: not found, as on every other session route.
     if (!ExecutionLinksSchema.shape.sessionId.safeParse(sessionId).success) return undefined;
+    await deps.registry.ready?.(sessionId);
     const read = deps.registry.readSession(sessionId);
     if (!read || !represents(read.summary)) return undefined;
     const { state } = read;
@@ -255,6 +257,7 @@ export function createSessionLinks(deps: SessionLinksDeps) {
 
     const peerEntries: Array<{ summary: SessionSummary; state?: RunState }> = [];
     for (const peerSummary of candidateSummaries) {
+      await deps.registry.ready?.(peerSummary.id);
       const peerRead = deps.registry.readSession(peerSummary.id);
       peerEntries.push({
         summary: peerRead?.summary ?? peerSummary,
@@ -974,8 +977,8 @@ function buildDependentsLookup(
 }
 
 /**
- * Detects when peer sessions in the same canonical repository (`mainRoot`) — across both
- * same-worktree (`sameWorktree: true`) and distinct-worktree (`sameWorktree: false`) lanes —
+ * Detects when peer sessions in the same canonical repository (`mainRoot`), across both
+ * same-worktree (`sameWorktree: true`) and distinct-worktree (`sameWorktree: false`) lanes,
  * overlap in their edited files (`sharedFiles`) or in files that import them (`sharedDependents`).
  */
 export function computeCrossLaneOverlaps(

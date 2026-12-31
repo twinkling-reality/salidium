@@ -1,7 +1,7 @@
 import { CLAIM_THRESHOLD, type ExtractedClaim, extractClaims } from '@salidium/core';
 
 /**
- * `salidium audit-claims` — measure the claims layer against a real store.
+ * `salidium audit-claims`: measure the claims layer against a real store.
  *
  * This exists because of how the confidence model was arrived at. The rules it replaced were
  * keyword matches with no threshold, and the only way to evaluate them was to run them over a

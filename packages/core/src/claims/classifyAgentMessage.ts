@@ -4,11 +4,11 @@ import { isRenderedFurniture, markdownShape, plainText } from './markdown.ts';
 import { saysDone, saysNothing } from './openItems.ts';
 
 /**
- * What the agent said, classified — with a confidence, and with the right to say "I do not know".
+ * What the agent said, classified with a confidence, and with the right to say "I do not know".
  *
  * The rule this file is built on is the one already stated for exit codes and verifications
  * (architecture.md, Principles 3): **unknown stays unknown**. A classification below the threshold
- * is not asserted anywhere — not under a quieter heading, not in a dimmer style. It is silence.
+ * is not asserted anywhere: not under a quieter heading, not in a dimmer style. It is silence.
  * The page may say less than Salidium knows; it may not say something Salidium does not know.
  *
  * What this replaced, and why:
@@ -45,7 +45,7 @@ export interface Classification {
   /**
    * `other` whenever `confidence` is below `CLAIM_THRESHOLD`, so a caller cannot read a kind that
    * was not asserted. The principle is enforced by the type rather than by everyone remembering
-   * to check — which is how `looksLikeTask` came to gate one facet while the change log took the
+   * to check, which is how `looksLikeTask` came to gate one facet while the change log took the
    * same claims ungated.
    */
   kind: ClaimKind;
@@ -62,7 +62,7 @@ export interface Classification {
  * The one number. Above it a claim is asserted under its heading and can reach Verified, Left,
  * Why, How and the change log; below it the claim is `other` and reaches none of them.
  *
- * It sits where it does because every rule below is scored on the same three-step ladder — a
+ * It sits where it does because every rule below is scored on the same three-step ladder: a
  * lead-anchored marker is 0.9, a marker corroborated by a second independent feature is 0.75, and
  * an uncorroborated body match is 0.4. The threshold is the line between the second and the third,
  * which is the line between "two things agree" and "a word appeared".
@@ -118,7 +118,7 @@ function announcesList(t: string): boolean {
 /**
  * Modality that puts the sentence somewhere other than "this is so": a hypothetical, an offer, a
  * question put to the reader, or a preference. Adjacent to the marker, not merely present, for
- * the same reason the verification rule checks adjacency — "run the tests to make sure they pass"
+ * the same reason the verification rule checks adjacency: "run the tests to make sure they pass"
  * is not a claim that they passed.
  */
 const HEDGE_BEFORE =
@@ -130,7 +130,7 @@ function hedgedAt(text: string, index: number): boolean {
 
 /**
  * A named thing in the codebase: a backticked identifier, a path with an extension, or one of the
- * `[label](path:line)` references agents write. This is the corroboration a weak signal needs —
+ * `[label](path:line)` references agents write. This is the corroboration a weak signal needs:
  * "the row never creates the marker" is a sentence, "`queue_store.rs:12` never creates the
  * durable marker" is a finding, and the difference is that the second one can be checked.
  */
@@ -142,7 +142,7 @@ function hasCodeReferent(t: string): boolean {
 }
 
 /**
- * Typographic punctuation, normalised for matching only — the text shown to a reader keeps what
+ * Typographic punctuation, normalised for matching only. The text shown to a reader keeps what
  * the agent wrote. Every rule in this file spells the contraction `i'?ll`, and some agents
  * write the curly apostrophe, so "I'll rewrite the pipeline" was a statement of approach
  * and "I’ll rewrite the pipeline" was unclassifiable prose. That is a rule failing on a font.
@@ -152,7 +152,7 @@ function forMatching(t: string): string {
 }
 
 // -------------------------------------------------------------------------------------------
-// remaining — "a thing still to be done"
+// remaining: "a thing still to be done"
 // -------------------------------------------------------------------------------------------
 
 /**
@@ -267,7 +267,7 @@ function scoreRemaining(t: string): Classification | undefined {
 }
 
 // -------------------------------------------------------------------------------------------
-// verification — "the agent says a check came out a particular way"
+// verification: "the agent says a check came out a particular way"
 // -------------------------------------------------------------------------------------------
 
 /**
@@ -309,7 +309,7 @@ function scoreVerification(t: string): Classification | undefined {
 }
 
 // -------------------------------------------------------------------------------------------
-// approach — "what the agent says it is about to do"
+// approach: "what the agent says it is about to do"
 // -------------------------------------------------------------------------------------------
 
 /**
@@ -318,7 +318,7 @@ function scoreVerification(t: string): Classification | undefined {
  * ("Now rewriting the pipeline"). Everything else is a guess dressed as a rule.
  *
  * What this deliberately refuses to claim: "Now the daemon entry point that wires everything".
- * It is very probably an approach — and "Now one day is one mark, stacked by tool" is the same
+ * It is very probably an approach, and "Now one day is one mark, stacked by tool" is the same
  * shape and is a report of a change already made. Nothing observed separates them, so neither is
  * asserted. That is the cost of the principle and it is the right price.
  */
@@ -354,7 +354,7 @@ function scoreApproach(t: string): Classification | undefined {
 }
 
 // -------------------------------------------------------------------------------------------
-// discovery — "what the agent says it found"
+// discovery: "what the agent says it found"
 // -------------------------------------------------------------------------------------------
 
 /**
@@ -398,7 +398,7 @@ function scoreDiscovery(t: string): Classification | undefined {
 }
 
 // -------------------------------------------------------------------------------------------
-// summary — "this message is the report at the end of the turn"
+// summary: "this message is the report at the end of the turn"
 // -------------------------------------------------------------------------------------------
 
 const SUMMARY_LEAD =
@@ -471,7 +471,7 @@ export function isAsserted(c: Classification): boolean {
 
 /**
  * Splits narration into the units people actually assert in: paragraphs, and sentences within a
- * long paragraph. Fenced code blocks are removed first — they are evidence, not explanation.
+ * long paragraph. Fenced code blocks are removed first: they are evidence, not explanation.
  */
 function segments(text: string): string[] {
   /*
@@ -520,7 +520,7 @@ function clipSegment(s: string, max = 200): string {
 }
 
 /**
- * A marker at the very edge whose partner is not in the text — an inline code span the segmenter
+ * A marker at the very edge whose partner is not in the text: an inline code span the segmenter
  * cut through, an emphasis run that opened in an earlier segment. Nothing follows it, so it can
  * only be noise; a marker in the middle of the text is left alone, because there it might be the
  * content ("Adding sample-app://**").
@@ -550,8 +550,8 @@ export interface ExtractedClaim {
  * be given a `status` claim built from its first line, the "regions must be filled" defect in its
  * purest form. Prose that classifies as nothing is now returned as a
  * single `other` claim: recorded, quoted where the page shows the agent's latest statement,
- * reachable by `record`, and filed under no heading. Text that is not narration at all — a fenced
- * block, a tool artifact, a Codex reasoning header wrapped whole in `**` — returns nothing.
+ * reachable by `record`, and filed under no heading. Text that is not narration at all (a fenced
+ * block, a tool artifact, a Codex reasoning header wrapped whole in `**`) returns nothing.
  *
  * Returns at most `max` claims, in the order stated, never rewritten beyond flattening markdown.
  */
@@ -561,8 +561,8 @@ export function extractClaims(text: string, phase: Phase, max = 5): ExtractedCla
   let best: ExtractedClaim | undefined;
 
   /*
-   * Whether the agent is waiting on an answer is a fact about the *message* — it handed control
-   * back — not about a sentence inside it. Asked per segment, a rhetorical aside in the middle of
+   * Whether the agent is waiting on an answer is a fact about the *message* (it handed control
+   * back), not about a sentence inside it. Asked per segment, a rhetorical aside in the middle of
    * a report becomes "needs you", which is the loudest thing the session list can say. It is asked
    * once, of the whole message, and it is *added* to what the message asserts rather than
    * replacing it: a report that ends "Want me to take keyboard avoidance next?" still said its

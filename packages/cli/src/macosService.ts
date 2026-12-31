@@ -168,6 +168,10 @@ function environmentPlist(environment: Record<string, string>): string {
   return `<dict>\n${entries}\n    </dict>`;
 }
 
+/**
+ * `Standard` and not `Background`: macOS holds the disk reads of a background job back while other
+ * programs work, and a person waits for these pages. A read of a few hundred bytes then takes seconds.
+ */
 export function renderLaunchAgent(options: {
   label: string;
   programArguments: string[];
@@ -194,7 +198,7 @@ export function renderLaunchAgent(options: {
     <false/>
   </dict>
   <key>ProcessType</key>
-  <string>Background</string>
+  <string>Standard</string>
   <key>ThrottleInterval</key>
   <integer>10</integer>
 ${options.aquaOnly ? '  <key>LimitLoadToSessionType</key>\n  <string>Aqua</string>\n' : ''}  <key>StandardOutPath</key>

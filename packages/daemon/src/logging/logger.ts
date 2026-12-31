@@ -38,7 +38,7 @@ export function rotateLogFile(
 }
 
 /**
- * Minimal structured logger. Never logs transcript content — only paths, counts, and errors.
+ * Minimal structured logger. Never logs transcript content: only paths, counts, and errors.
  * Writes to stderr and optionally to a log file (for detached daemons).
  */
 export function createLogger(level: LogLevel, file?: string): Logger {

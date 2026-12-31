@@ -139,7 +139,7 @@ function explainerFolders(): [string, string] {
 }
 
 /*
- * Every typed word has to appear somewhere in the row's name, repo, path or provider session id —
+ * Every typed word has to appear somewhere in the row's name, repo, path or provider session id:
  * the same conjunction, over the same four fields, that the list's own matcher used when this ran
  * in the browser. The id is in there because it is the only thing a "Nothing recorded" row shows,
  * so leaving it out would make the one group a reader has to search the one group they cannot.
@@ -198,7 +198,7 @@ export class SqliteStore implements SalidiumStore {
   /**
    * `readOnly` opens the store for inspection: no DDL, no migration, no write lock taken against a
    * daemon that is running. It exists for `salidium audit-claims`, and it is the default posture
-   * anything diagnostic should have — a command whose whole job is to report on the store has no
+   * anything diagnostic should have: a command whose whole job is to report on the store has no
    * business creating tables in it, and a read-write handle alongside the live daemon contends for
    * locks on a database the app is actively writing.
    */
@@ -306,7 +306,7 @@ export class SqliteStore implements SalidiumStore {
     }
     /*
      * The change log is derived, exactly as the state is, so it carries the version of the reducer
-     * that wrote it. Without this a version bump invalidated checkpoints — state re-derived — and
+     * that wrote it. Without this a version bump invalidated checkpoints (state re-derived) and
      * left every stored session with the entries that the old rules produced, which is a fix that
      * reaches new sessions only. Added by ALTER for stores written before it existed;
      * rows from then carry NULL, which reads as stale and is rewritten on first load.
@@ -1256,8 +1256,8 @@ export class SqliteStore implements SalidiumStore {
    *
    * `terms` are already lowercased and non-empty; an empty array matches everything, which is the
    * default view. `matched` and `total` are counted separately rather than taken from a window
-   * function over the rows, because `limit` 0 is a real request — the panel asks for the totals
-   * alone while it is showing what it already holds — and a window function has no row to hang the
+   * function over the rows, because `limit` 0 is a real request (the panel asks for the totals
+   * alone while it is showing what it already holds), and a window function has no row to hang the
    * count on when no rows come back. Nothing can interleave between the three statements: one
    * writer, one synchronous connection, so they see one state of the store.
    */
@@ -1414,7 +1414,7 @@ export class SqliteStore implements SalidiumStore {
    *
    * Read from the store rather than from the coordinators the daemon happens to be holding. The
    * live set starts empty on every start and is evicted after 60 s idle, so a total taken from it
-   * reported `undefined` almost always and reset on restart — which for a figure whose whole job
+   * reported `undefined` almost always and reset on restart, which for a figure whose whole job
    * is to say what the explainer has cost is the one answer that is never useful.
    *
    * `undefined` when nothing was observed, so the surface can say nothing rather than a confident
@@ -2495,7 +2495,7 @@ export class SqliteStore implements SalidiumStore {
   /**
    * Forgets how far each session file was read, so the next backfill parses it from the start.
    *
-   * A file whose inode and size still match its cursor is skipped entirely — that skip is what
+   * A file whose inode and size still match its cursor is skipped entirely: that skip is what
    * makes a cold start of several hundred transcripts take milliseconds, and it also means a
    * finished session is frozen with whatever the adapter understood on the day it was first read.
    * When an adapter learns to recognise something new, every session already in the store keeps

@@ -150,7 +150,11 @@ const first = (g: string[]): [string, string] => [g[0] ?? '', ''];
 const TOKEN_RULES: readonly TokenRule[] = [
   { kind: 'anthropic', hint: ['sk-ant-'], pattern: /sk-ant-[A-Za-z0-9_-]{10,}/g },
   { kind: 'openai', hint: ['sk-'], pattern: /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}/g },
-  { kind: 'aws', hint: ['AKIA', 'ASIA'], pattern: /\b(?:AKIA|ASIA)[A-Z2-7]{16}\b/g },
+  {
+    kind: 'aws',
+    hint: ['A3T', 'A[KS]IA', 'ABIA', 'ACCA'],
+    pattern: /\b(?:A3T[A-Z0-9]|A[KS]IA|ABIA|ACCA)[A-Z2-7]{16}\b/g,
+  },
   {
     kind: 'aws',
     hint: ['X-Amz-S'],
@@ -179,8 +183,8 @@ const TOKEN_RULES: readonly TokenRule[] = [
   },
   {
     kind: 'stripe',
-    hint: ['[sr]k_(?:live|test)_'],
-    pattern: /\b[sr]k_(?:live|test)_[A-Za-z0-9]{10,}/g,
+    hint: ['[sr]k_(?:live|test|prod)_'],
+    pattern: /\b[sr]k_(?:live|test|prod)_[A-Za-z0-9]{10,}/g,
   },
   { kind: 'stripe', hint: ['whsec_'], pattern: /\bwhsec_[A-Za-z0-9+/=]{16,}/g },
   {

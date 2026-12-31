@@ -8,7 +8,7 @@ import { PROMPT, SCHEMA } from './explainer.ts';
  *
  * Letting them drift reproduces the exact failure this session was fixing, but silently and worse:
  * the CLI would accept a payload its own schema allowed, zod would reject it on the way in, and a
- * cheap CLI-side retry — which recovered 208 of 230 rejected runs — would become a hard `failed`
+ * cheap CLI-side retry, which recovered 208 of 230 rejected runs, would become a hard `failed`
  * with no explanation at all. So the numbers are asserted against each other, not just written
  * twice, and the count the prompt tells the model to aim for is asserted with them.
  */

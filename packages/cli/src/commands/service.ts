@@ -38,6 +38,7 @@ import {
   supportsTerminalColor,
   TerminalUi,
 } from '../terminalUi.ts';
+import { type AgentGuardrailTarget, installAgentGuardrailHooks } from './hookInstall.ts';
 import {
   agreeOfflineRetention,
   changeLiveConfig,
@@ -326,6 +327,18 @@ export async function runExplanationsCommand(
   return 0;
 }
 
+/** Whether an agent still starts the guardrail of `hook install`, which `uninstall-hooks` leaves. */
+function hasGuardrail(target: AgentGuardrailTarget): boolean {
+  const { entries } = installAgentGuardrailHooks({
+    targets: [target],
+    baseDir: userHome,
+    env: process.env,
+    uninstall: true,
+    dryRun: true,
+  });
+  return entries.some(({ status }) => status === 'would-remove');
+}
+
 export async function runHooksCommand(
   cmd: 'install-hooks' | 'uninstall-hooks',
   arg: string | undefined,
@@ -371,6 +384,10 @@ export async function runHooksCommand(
       `${provider.name}: ${remove ? 'removed' : 'connected'}${r.changed ? '' : ' (no change)'} → ${r.settingsPath}\n`,
     );
     if (r.note) process.stdout.write(`  note: ${r.note}\n`);
+    if (remove && hasGuardrail(provider.id))
+      process.stdout.write(
+        `  note: the guardrail that checks each edit is still there. \`npx salidium hook uninstall ${provider.id}\` removes it\n`,
+      );
     if (!remove) {
       for (const validation of provider.validate(context)) {
         if (validation.level === 'attention')
