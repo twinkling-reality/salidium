@@ -158,11 +158,11 @@ export function Details({
   const press = (
     label: string,
     run: () => unknown,
-    { stays = false, className }: { stays?: boolean; className?: string } = {},
+    { stays = false, isDone = false, className = '' } = {},
   ) => (
     <button
       type="button"
-      className={className}
+      className={className || undefined}
       onClick={() => {
         if (!stays) {
           close();
@@ -172,7 +172,15 @@ export function Details({
         void Promise.resolve(run()).catch((error) => tell({ text: notDone('part', error) }));
       }}
     >
-      {label}
+      {/* It keeps its name for those who hear it. That it is done is said once, below. */}
+      {isDone ? (
+        <>
+          <span aria-hidden="true">{LABELS.copied}</span>
+          <span className="sr-only">{label}</span>
+        </>
+      ) : (
+        label
+      )}
     </button>
   );
   if (!page && !putAway) return null;
@@ -206,18 +214,14 @@ export function Details({
           {page && (
             <>
               {ask && press(NAMES.askAnother, ask)}
-              {press(
-                copied === 'agent' ? LABELS.copied : NAMES.copyForAgent,
-                () => copyForAgent(page),
-                {
-                  stays: true,
-                },
-              )}
-              {press(
-                copied === 'facts' ? LABELS.copied : NAMES.copyFacts,
-                () => copy('facts', copiedRecord(say, page)),
-                { stays: true },
-              )}
+              {press(NAMES.copyForAgent, () => copyForAgent(page), {
+                stays: true,
+                isDone: copied === 'agent',
+              })}
+              {press(NAMES.copyFacts, () => copy('facts', copiedRecord(say, page)), {
+                stays: true,
+                isDone: copied === 'facts',
+              })}
               {press(NAMES.saveFile, () => save(page), { stays: true })}
               {press(NAMES.rawRecord, newestRecord)}
               {page.files.sum.files > 0 && press(NAMES.projectMap, () => openPanel('where'))}

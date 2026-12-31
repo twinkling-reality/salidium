@@ -168,6 +168,10 @@ function End({ page, turn }: { page: Page; turn: PageTurn }) {
 const wasAsked = (page: Page) =>
   Boolean(page.turns.at(-1)?.heard || page.ask.state || say.stillLooking(page));
 
+/** Whether it can be asked now, or why not is said. Not while one looks at it, or when it answered. */
+const canBeAsked = (page: Page) =>
+  page.ask.can !== 'none' && (page.ask.state === 'failed' || !wasAsked(page));
+
 /** What is read: the drawing, then what was asked and what the agent answered. */
 function Words({
   page,
@@ -311,7 +315,7 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
       isAway={Boolean(away)}
       putAway={canPutAway ? press : undefined}
       remove={canPutAway ? () => setAsked(id) : undefined}
-      ask={page && page.ask.can !== 'none' ? ask : undefined}
+      ask={page && canBeAsked(page) ? ask : undefined}
     />
   );
   const record = page?.turns.length ? (
