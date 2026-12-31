@@ -162,9 +162,10 @@ export class HistoryWarmup {
   /**
    * Brings one session up to date before its turn, for somebody who waits for it. In one piece a
    * long session holds everything else in the daemon for a minute. Resolves also when it could not
-   * be brought up to date, and whoever reads it then replays it and learns why.
+   * be brought up to date, and whoever reads it then replays it and learns why. Rejects when
+   * Salidium stops, because that must not wait for such a reading.
    */
-  bringUp(sessionId: string): Promise<void> {
+  async bringUp(sessionId: string): Promise<void> {
     let work = this.asked.get(sessionId);
     if (!work) {
       work = this.bring(sessionId)
@@ -177,10 +178,18 @@ export class HistoryWarmup {
         .finally(() => {
           this.asked.delete(sessionId);
           this.outdated.delete(sessionId);
+          // It can be in the list of the background work, which would read it once more.
+          this.waiting = this.waiting.filter((one) => one.sessionId !== sessionId);
         });
       this.asked.set(sessionId, work);
     }
-    return work;
+    await work;
+    if (this.stopped) throw new Error('Salidium is stopping.');
+  }
+
+  /** Whether somebody waits for a session. Work in the background leaves the time to that. */
+  isAsked(): boolean {
+    return this.asked.size > 0;
   }
 
   /** The texts of a session were changed, so what is read of it now is begun again. */
@@ -485,6 +494,11 @@ export class HistoryWarmup {
       if (reachedEnd) break;
       if (waited) continue;
       await this.yieldToLoop();
+      if (!isAsked && this.isAsked()) {
+        while (this.isAsked() && !this.stopped) await this.rest(this.opts.pausePollMs);
+        // It can have been this session that somebody waited for.
+        if (store.pages.isRead(session.sessionId, this.opts.reducerVersion)) return undefined;
+      }
       if (isOver()) return undefined;
     }
     for (;;) {

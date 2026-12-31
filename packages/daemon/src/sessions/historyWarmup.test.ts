@@ -922,11 +922,54 @@ describe('a session that somebody waits for', () => {
     store.close();
   });
 
+  it.each(['one', 'two'])('comes before what is read in the background: %s', async (asked) => {
+    const store = createSqliteStore(storePath());
+    for (const id of ['one', 'two']) seedOldSession(store, id, 100);
+    const saved = vi.spyOn(store, 'saveReplayedSession');
+    let turns = 0;
+    let ready: Promise<void> | undefined;
+    const work: HistoryWarmup = warmup(store, {
+      ...slices,
+      pausePollMs: 1,
+      yieldToLoop: async () => {
+        turns += 1;
+        if (turns === 1) ready = work.bringUp(`claude-code:${asked}`);
+      },
+    });
+    work.start();
+    await work.settled();
+    await ready;
+    const order = saved.mock.calls.map(([summary]) => summary.id);
+    expect(order[0]).toBe(`claude-code:${asked}`);
+    // Each is stored once, also the one that was being read when somebody asked for it.
+    expect([...order].sort()).toEqual(['claude-code:one', 'claude-code:two']);
+    store.close();
+  });
+
   it('is left as it is when an agent works in it', async () => {
     const store = createSqliteStore(storePath());
     seedOldSession(store, 'one', 3);
     await warmup(store, { isLive: () => true }).bringUp('claude-code:one');
     expect(store.pages.isRead('claude-code:one', REDUCER_VERSION)).toBe(false);
+    store.close();
+  });
+
+  it('lets nobody read on when Salidium stops', async () => {
+    const store = createSqliteStore(storePath());
+    seedOldSession(store, 'one', 100);
+    const registry = new SessionRegistry(store);
+    let stopping: Promise<void> | undefined;
+    const work: HistoryWarmup = warmup(store, {
+      ...slices,
+      yieldToLoop: async () => {
+        stopping ??= work.stop();
+      },
+    });
+    registry.bringUp = (id) => work.bringUp(id);
+    await expect(registry.ready('claude-code:one')).rejects.toThrow('Salidium is stopping.');
+    await stopping;
+    expect(store.pages.isRead('claude-code:one', REDUCER_VERSION)).toBe(false);
+    registry.close();
     store.close();
   });
 

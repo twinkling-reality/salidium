@@ -685,7 +685,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   const historyCleaning = new HistoryCleaning({
     store,
     log,
-    isPaused: () => !recentIsRenewed || updateHasToWait(),
+    isPaused: () => !recentIsRenewed || updateHasToWait() || historyWarmup.isAsked(),
     ...(historyWarmup.progress() ? { renewalTo: REDUCER_VERSION } : {}),
     release: (sessionId) => {
       historyWarmup.outdate(sessionId);

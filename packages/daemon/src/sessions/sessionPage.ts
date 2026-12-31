@@ -596,11 +596,14 @@ export class SessionPages {
       const [next] = this.wanted;
       if (!next || this.closed) return;
       const [id, waiting] = next;
-      // What cannot be read is met again below, where it counts as a session that was not compared.
-      await this.registry.ready(id).catch(() => undefined);
+      // Otherwise it cannot be read, or Salidium stops. Then it counts as a session not compared.
+      const isReady = await this.registry.ready(id).then(
+        () => true,
+        () => false,
+      );
       if (this.closed) return;
       const before = JSON.stringify(this.changes.get(id)?.files);
-      const isNew = JSON.stringify(this.readChanges(id).files) !== before;
+      const isNew = JSON.stringify(this.readChanges(id, isReady).files) !== before;
       this.wanted.delete(id);
       if (isNew) for (const page of waiting) changed.add(page);
       for (const page of waiting) {
@@ -615,8 +618,8 @@ export class SessionPages {
     }
   }
 
-  private readChanges(sessionId: string): Changes {
-    const changes = this.changesOf(sessionId);
+  private readChanges(sessionId: string, isReady = true): Changes {
+    const changes = this.changesOf(sessionId, isReady);
     this.changes.delete(sessionId);
     this.changes.set(sessionId, changes);
     for (const oldest of this.changes.keys()) {
@@ -626,8 +629,9 @@ export class SessionPages {
     return changes;
   }
 
-  private changesOf(sessionId: string): Changes {
+  private changesOf(sessionId: string, isReady: boolean): Changes {
     const seq = this.neighbours?.get(sessionId)?.latestSeq ?? -1;
+    if (!isReady) return { seq };
     try {
       const state = this.registry.readSession(sessionId, { keep: false })?.state;
       if (!state) return { seq };

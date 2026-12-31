@@ -958,7 +958,7 @@ describe('other sessions of the same project', () => {
     vi.spyOn(registry, 'ready').mockRejectedValue(new Error('database disk image is malformed'));
     pages.page(A);
     await pages.settled();
-    expect(must(pages.page(A)).facts.after[0]?.others).toHaveLength(1);
+    expect(must(pages.page(A)).facts.uncompared).toBe(1);
   });
 
   it('goes on with the others when a page cannot be announced', async () => {
