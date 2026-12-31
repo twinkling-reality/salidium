@@ -247,6 +247,10 @@ function matchesSensitive(norm: string, isWord: boolean): boolean {
   return SENSITIVE_PATTERNS.some((p) => p.test(norm));
 }
 
+/** Each word of a command is asked about many times, and the answer depends on nothing else. */
+const asked = new Map<string, boolean>();
+const MAX_ASKED = 5_000;
+
 function isSensitiveSpelling(
   path: string,
   decoding: Decoding,
@@ -254,6 +258,17 @@ function isSensitiveSpelling(
 ): boolean {
   if (path.length > MAX_PATH_CHARS) return true;
   spend(50 + path.length);
+  const question = `${decoding}${isWord ? ' word ' : ' '}${path}`;
+  let answer = asked.get(question);
+  if (answer === undefined) {
+    answer = readSensitiveSpelling(path, decoding, isWord);
+    if (asked.size >= MAX_ASKED) asked.clear();
+    asked.set(question, answer);
+  }
+  return answer;
+}
+
+function readSensitiveSpelling(path: string, decoding: Decoding, isWord: boolean): boolean {
   const spellings = pathSpellings(path, decoding);
   if (spellings === undefined) return true;
   const checked = new Set<string>();

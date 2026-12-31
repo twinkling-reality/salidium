@@ -580,10 +580,10 @@ export class HistoryCleaning {
 
   /** Lets other work run when the slice is used up, and waits out a pause. False when stopped. */
   private async breathe(): Promise<boolean> {
-    if (this.opts.now() - this.sliceStart > this.opts.sliceMs) {
-      await (this.opts.yieldToLoop?.() ?? new Promise<void>((resolve) => setImmediate(resolve)));
-      this.sliceStart = this.opts.now();
-    }
+    if (this.opts.now() - this.sliceStart <= this.opts.sliceMs) return !this.stopped;
+    await (this.opts.yieldToLoop?.() ?? new Promise<void>((resolve) => setImmediate(resolve)));
+    this.sliceStart = this.opts.now();
+    // Asked once in each slice, because the answer stands in a file.
     while (!this.stopped && this.opts.isPaused()) {
       await this.rest(this.opts.pausePollMs);
       this.sliceStart = this.opts.now();
