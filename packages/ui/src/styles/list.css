@@ -1,473 +1,296 @@
-/*
- * Salidium v1 full-height left sidebar (3 clean groups: Needs you / Working / Recent)
- * and full-page Sessions index table (#/).
- */
-
-.sp-beside {
-  display: flex;
+/* The list of sessions. It looks the same on its own page and beside a session. */
+.sp-find {
+  position: relative;
   flex: none;
-  flex-direction: column;
-  width: var(--sp-rail-w, 256px);
-  height: 100%;
-  min-height: 0;
-  border-right: 1px solid var(--border);
-  background: var(--bg-subtle);
-  overflow: hidden;
+  margin: 0 10px 6px;
 }
 
-.sp-beside-brand {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: space-between;
-  height: var(--topbar-h);
-  padding: 0 10px 0 14px;
+.sp-find .ico {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  color: var(--ink-3);
+  pointer-events: none;
 }
 
-.sp-beside-head {
-  flex: none;
-  padding: 4px 12px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  border-bottom: 1px solid var(--border);
+.sp-find input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px 0 34px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-ctrl);
+  background: var(--wash);
+  color: var(--ink);
+  outline: 0;
+  appearance: none;
+}
+
+.sp-find input::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+
+.sp-find input:focus {
+  border-color: transparent;
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
 }
 
 .sp-beside-scroll {
   flex: 1;
   min-height: 0;
-  padding: 8px 8px 24px;
   overflow: hidden auto;
 }
 
-/* Inset search input */
-.sp-find {
-  position: relative;
-  display: block;
+.sp-list,
+.sp-beside-scroll {
+  padding: 0 10px 20px;
 }
 
-.sp-find input {
-  width: 100%;
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid #6f7986;
-  border-radius: var(--radius-sm);
-  background: var(--bg-muted);
-  color: var(--text);
-  font-size: 12.5px;
-  transition:
-    background-color var(--motion-fast) var(--ease),
-    border-color var(--motion-fast) var(--ease);
+:is(.sp-list, .sp-beside-scroll) > .sp-note,
+.sp-view .sp-note {
+  padding: 8px 10px 2px;
 }
 
-.sp-find input:focus {
-  outline: 2px solid var(--accent);
-  outline-offset: -1px;
-  border-color: var(--accent);
-  background: var(--bg);
-}
-
-.sp-find input::placeholder {
-  color: var(--text-tertiary);
-  opacity: 1;
-}
-
-.sp-beside .sp-find button {
-  position: absolute;
-  z-index: 6;
-  top: 34px;
-  right: 0;
-  left: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-float);
-  background: var(--bg-elevated);
-  font-size: 12px;
-  color: var(--text);
-}
-
-.sp-beside .sp-find:not(:focus-within) button {
-  display: none;
-}
-
-/* Quiet Status / Projects toggle */
-.sp-filters {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 12px;
-  padding: 0 2px;
-}
-
-.sp-filters button {
-  color: var(--text-tertiary);
-  font-weight: 500;
-  transition: color var(--motion-fast) var(--ease);
-}
-
-.sp-filters button:hover {
-  color: var(--text-secondary);
-}
-
-.sp-filters button[aria-pressed="true"] {
-  color: var(--text);
-}
-
-/* Clean 3-group section rhythm */
 .sp-rows {
   overflow-anchor: none;
 }
 
-.sp-rows > * + * {
+.sp-group {
   margin-top: 14px;
 }
 
+.sp-group:first-child {
+  margin-top: 6px;
+}
+
+/* A group, by its name. That of a project opens its code. */
+.sp-group h2,
+.sp-group > .sp-others > summary {
+  color: var(--ink-3);
+  font-size: var(--text-s);
+  font-weight: 500;
+  line-height: 26px;
+}
+
 .sp-group h2 {
+  padding: 0 10px;
+}
+
+.sp-group h2 button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 4px 8px;
-  color: var(--text-tertiary);
-  font-size: 11.5px;
-  font-weight: 500;
-  line-height: 16px;
+  width: calc(100% + 12px);
+  margin: 0 -6px;
+  padding: 0 6px;
+  border-radius: var(--r-small);
+  transition:
+    background-color var(--fast),
+    color var(--fast);
+}
+
+.sp-group h2 button:hover {
+  background: var(--wash);
+  color: var(--ink);
 }
 
 .sp-group-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.sp-group-count {
-  font-variant-numeric: tabular-nums;
-  color: var(--text-tertiary);
-  font-weight: 400;
+.sp-group h2 .ico {
+  width: 15px;
+  height: 15px;
+  margin-right: -1px;
 }
 
+.sp-group > .sp-others > summary {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 4px;
+  padding: 0 6px;
+  border-radius: var(--r-small);
+  list-style: none;
+  transition:
+    background-color var(--fast),
+    color var(--fast);
+}
+
+.sp-group > .sp-others > summary::-webkit-details-marker {
+  display: none;
+}
+
+.sp-group > .sp-others > summary:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+
+/* A session: its title and its age */
 .sp-row {
   scroll-margin-block: 40px;
 }
 
-/* Ultra-clean 1-line sidebar rows (matching v1 report-dark.png / report-light.png) */
-.sp-beside .sp-row > a {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 30px;
-  padding: 0 8px;
+.sp-row > a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: 10px;
+  padding: 5px 9px;
   border: 1px solid transparent;
-  border-radius: 6px;
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  transition: background-color var(--motion-fast) var(--ease);
+  border-radius: var(--r-ctrl);
+  transition: background-color var(--fast);
 }
 
-.sp-beside .sp-row > a:hover {
-  background: var(--hover-row-bg);
-  color: var(--text);
+.sp-row > a:hover {
+  background: var(--wash);
 }
 
-.sp-beside .sp-row > a[aria-current] {
-  border-color: #6f7986;
-  background: var(--selected-row-bg);
-  color: var(--text);
+.sp-row > a[aria-current] {
+  border-color: var(--edge);
+  background: var(--wash-2);
 }
 
-:root[data-theme="dark"] .sp-find input,
-:root[data-theme="dark"] .sp-beside .sp-row > a[aria-current] {
-  border-color: #7a8596;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .sp-find input,
-  :root:not([data-theme="light"]) .sp-beside .sp-row > a[aria-current] {
-    border-color: #7a8596;
-  }
-}
-
-.sp-beside .sp-row-title {
-  flex: 1;
-  min-width: 0;
+.sp-row-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 400;
-}
-
-.sp-beside .sp-row.sp-needs .sp-row-title,
-.sp-beside .sp-row > a[aria-current] .sp-row-title {
-  color: var(--text);
-  font-weight: 500;
 }
 
 .sp-row-time {
-  flex: none;
-  color: var(--text-tertiary);
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+  font-size: var(--text-s);
 }
 
-.sp-row-tag {
-  flex: none;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 11px;
+.sp-row .sp-works {
+  align-self: center;
+}
+
+.sp-row > a:is(:hover, [aria-current]) .sp-row-time {
+  color: var(--ink-2);
+}
+
+:is(.sp-row-why, .sp-hit) {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: var(--text-s);
+  line-height: 17px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sp-row-why.is-bad {
+  color: var(--bad);
+}
+
+.sp-row > a:is(:hover, [aria-current]) .sp-row-why.is-bad {
+  color: var(--bad-on);
+}
+
+/* What needs the person is not cut short. Its age stands beside the reason. */
+.sp-needs .sp-row-title {
+  display: -webkit-box;
+  grid-column: 1 / -1;
   font-weight: 500;
-  line-height: 16px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  text-wrap: pretty;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
-.sp-row-tag.is-warn {
-  background: var(--warn-soft);
-  color: var(--warn);
+.sp-needs .sp-row-why {
+  grid-column: 1;
+  grid-row: 2;
 }
 
-.sp-row-tag.is-danger {
-  background: var(--danger-soft);
-  color: var(--danger);
+.sp-needs .sp-row-time {
+  grid-column: 2;
+  grid-row: 2;
 }
 
-.sp-beside .sp-others > summary {
-  margin-left: 8px;
-  padding: 4px 0 4px 12px;
-  font-size: 12px;
-  color: var(--text-tertiary);
-}
-
-.sp-beside .sp-others > summary::before {
-  top: 10px;
-  left: 0;
-}
-
-/* Full-page Sessions index (#/) */
-.sp-list {
-  padding: 28px 36px 56px;
-  background: var(--bg);
-}
-
-.sp-list > * {
-  max-width: 1040px;
-  margin-inline: auto;
-}
-
-.sp-list-head {
-  display: flex;
+/* No session is open. */
+.sp-start {
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 16px;
-}
-
-.sp-list-head h1 {
-  font-size: 22px;
+  justify-content: center;
+  gap: 18px;
+  font-size: var(--text-xl);
   font-weight: 500;
-  letter-spacing: -0.02em;
-  color: var(--text);
+  letter-spacing: -0.018em;
 }
 
-.sp-list-head .sp-find {
-  width: 280px;
-}
-
-.sp-view {
+/* Before the first session */
+.sp-begin {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 16px;
-  color: var(--text-secondary);
-  font-size: 13px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border);
+  gap: 14px;
+  max-width: 460px;
+  margin: auto;
+  padding: 32px 24px 48px;
+  font-size: var(--text-l);
+  line-height: 24px;
+  text-align: center;
 }
 
-.sp-view p {
-  flex: 1;
+.sp-begin h1 {
+  margin-top: 4px;
+  font-size: var(--text-title);
+  letter-spacing: -0.025em;
+  line-height: 34px;
 }
 
-.sp-view button {
-  color: var(--text-secondary);
-  font-weight: 500;
+.sp-begin .sp-act {
+  margin-top: 6px;
 }
 
-.sp-view button:hover {
-  color: var(--text);
-}
-
-.sp-view button[aria-pressed="true"] {
-  color: var(--text);
-  text-decoration: underline 2px var(--accent);
-  text-underline-offset: 6px;
-}
-
-.sp-list .sp-rows {
-  margin-top: 20px;
-}
-
-.sp-list .sp-rows > * + * {
-  margin-top: 28px;
-}
-
-.sp-list .sp-group h2 {
-  padding: 0 0 8px;
-  font-size: 12px;
-}
-
-.sp-list .sp-row {
-  border-top: 1px solid var(--border);
-}
-
-.sp-list .sp-row:last-child {
-  border-bottom: 1px solid var(--border);
-}
-
-.sp-list .sp-row > a {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 170px 240px 84px;
-  align-items: center;
-  gap: 0 20px;
-  padding: 11px 10px;
-  margin-inline: -10px;
-  border-radius: 6px;
-  font-size: 13px;
-  line-height: 19px;
-  transition: background-color var(--motion-fast) var(--ease);
-}
-
-.sp-list .sp-row > a:hover {
-  background: var(--hover-row-bg);
-}
-
-.sp-row-line1 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.sp-list .sp-row-title {
-  color: var(--text);
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sp-list .sp-row-col-proj {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sp-list .sp-row-col-proj > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.sp-list .sp-row-col-fact {
-  min-width: 0;
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.sp-list .sp-row-col-fact > span {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.sp-list .sp-row-col-time {
-  text-align: end;
-  color: var(--text-tertiary);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.sp-list .sp-row-sub {
-  color: var(--text-secondary);
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sp-list .sp-others > summary {
-  padding: 10px 0 10px 14px;
-  font-size: 12.5px;
-  color: var(--text-secondary);
-}
-
-.sp-list .sp-others > summary::before {
-  top: 17px;
-  left: 0;
-}
-
-.sp-rest-of {
-  margin-top: 24px;
-  color: var(--text-tertiary);
-  font-size: 12.5px;
+@media (max-width: 1099px) {
+  .sp-shell > .sp-beside {
+    display: none;
+  }
 }
 
 @media (max-width: 899px) {
-  .sp-list {
-    padding: 18px 16px 40px;
+  .sp-start {
+    display: none;
   }
 
-  .sp-list-head {
-    flex-direction: column;
-    align-items: stretch;
+  .is-list > .sp-nav {
+    flex: 1;
   }
 
-  .sp-list-head .sp-find {
-    width: auto;
-  }
-
+  /* A smaller text makes a phone enlarge the page when somebody writes. */
   .sp-find input {
-    height: 36px;
+    height: 40px;
     font-size: 16px;
   }
 
-  .sp-view button,
-  .sp-beside .sp-filters button,
-  .sp-begin :is(a, button),
-  .sp-list .sp-others > summary {
+  .sp-find .ico {
+    top: 12px;
+  }
+
+  .sp-group h2 button,
+  .sp-group > .sp-others > summary {
     min-height: 36px;
-    display: inline-flex;
+    line-height: 36px;
+  }
+
+  .sp-row > a {
     align-items: center;
+    min-height: 44px;
   }
 
-  .sp-list .sp-row > a {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-    margin-inline: 0;
+  .sp-begin .sp-act,
+  .sp-begin .sp-out {
+    min-height: 36px;
+    line-height: 36px;
   }
+}
 
-  .sp-list :is(.sp-row-col-main, .sp-row-col-proj, .sp-row-col-fact, .sp-row-col-time) {
-    width: 100%;
-    max-width: 100%;
-    min-width: 0;
-  }
-
-  .sp-list .sp-row-col-time {
-    text-align: start;
+@media (forced-colors: active) {
+  .sp-row > a[aria-current] {
+    border-color: Highlight;
   }
 }

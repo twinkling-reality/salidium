@@ -1,6 +1,9 @@
-import { inOneLine, LABELS, type Mark, near, programName } from '@salidium/core/facts';
+import { inOneLine, type Mark, near } from '@salidium/core/facts';
 import type { Found, SessionRow, SessionSummary } from '@salidium/protocol';
 import { Fragment, memo } from 'react';
+import { ageOf } from '../../lib/age.ts';
+import { kindOf } from '../../lib/checkKind.ts';
+import { NAMES } from '../names.ts';
 import { Soft, say, Time, useAround } from '../session/parts.tsx';
 import { written } from '../session/Quoted.tsx';
 import { lastOf, type Placed, projectOf } from './useSessions.ts';
@@ -34,28 +37,21 @@ function isInTitle(hit: Hit, title: string, word: string): boolean {
   return (hit.in === 'name' || same) && placeIn(title, word)[1] > 0;
 }
 
-function HitLine({
-  hit,
-  word,
-  className = 'sp-row-sub',
-}: {
-  hit: Hit;
-  word: string;
-  className?: string;
-}) {
+/** The place where the word stands, with so much around it as the row has room for. */
+function HitLine({ hit, word }: { hit: Hit; word: string }) {
   const text = inOneLine(hit.text).trim();
   const [at, end] = placeIn(text, word);
-  const space = text.indexOf(' ', at - 50);
-  const from = at < 50 ? 0 : space >= 0 && space < at ? space + 1 : at;
+  const space = text.indexOf(' ', at - 30);
+  const from = at < 30 ? 0 : space >= 0 && space < at ? space + 1 : at;
   const to = text.length < at + 110 ? text.length : Math.max(end, text.lastIndexOf(' ', at + 110));
   return (
-    <p className={className} {...written(text)}>
+    <span className="sp-hit" {...written(text)}>
       {from > 0 && '…'}
       {text.slice(from, at)}
       <mark>{text.slice(at, end)}</mark>
       {text.slice(end, to)}
       {to < text.length && '…'}
-    </p>
+    </span>
   );
 }
 
@@ -75,146 +71,32 @@ export const NEEDS_GROUPS: ReadonlySet<Placed['group']> = new Set([
   'behindRun',
 ]);
 
-/** Leading indicator state matching v1's calm dot / hollow ring vocabulary. */
-function indicatorOf(
-  row: SessionRow | undefined,
-  group: Placed['group'] | undefined,
-): 'danger' | 'warn' | 'working' | 'idle' {
-  if (!row) return 'idle';
-  if (row.run?.end === 'failed' || (row.run?.counts?.failed ?? 0) > 0 || row.lostTests?.length) {
-    return 'danger';
-  }
-  if (row.state === 'works' || group === 'atWork') return 'working';
-  if (
-    row.waits ||
-    row.late ||
-    row.end?.how === 'stopped' ||
-    row.end?.how === 'error' ||
-    row.questions?.list.length
-  ) {
-    return 'warn';
-  }
-  return 'idle';
-}
+const many = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
 
-/** Ultra-compact tag shown ONLY on Needs you rows so reason is obvious in 1 second. */
-function needsTag(
-  row: SessionRow | undefined,
-): { label: string; tone: 'danger' | 'warn' } | undefined {
-  if (!row) return undefined;
-  if (row.run?.end === 'failed' || (row.run?.counts?.failed ?? 0) > 0) {
-    const failed = row.run?.counts?.failed;
-    return { label: failed ? `${failed} failed` : 'Failed', tone: 'danger' };
-  }
-  if (row.lostTests?.length) return { label: 'Tests', tone: 'danger' };
-  if (row.waits)
-    return { label: row.waits.for === 'permission' ? 'Approve' : 'Wait', tone: 'warn' };
-  if (row.late) return { label: `${row.late.names.length + row.late.more} stale`, tone: 'warn' };
-  if (row.end) return { label: row.end.how === 'stopped' ? 'Stopped' : 'Error', tone: 'warn' };
-  if (row.questions?.list.length) return { label: 'Asked', tone: 'warn' };
-  return undefined;
-}
-
-interface FactPiece {
-  text: string;
-  bad?: boolean;
-}
-
-/** Concise state summary for the full-page Sessions index table. */
-function indexFact(
+/** Why a session needs the person, by the group it stands in. The question of an agent is quoted. */
+export function needOf(
   row: SessionRow,
-  last: string,
-): { marks: readonly FactPiece[]; tone?: 'danger' | 'warn' | 'working' | 'ok' } {
-  if (row.waits) {
-    return {
-      marks: [{ text: row.waits.for === 'permission' ? 'Waiting for approval' : 'Waiting' }],
-      tone: 'warn',
-    };
+  group: Placed['group'],
+): { text: string; bad?: true } | undefined {
+  if (group === 'waiting')
+    return { text: row.waits?.for === 'permission' ? 'Asks for permission' : 'Waits for you' };
+  if (group === 'holds') {
+    const question = row.questions?.list[0];
+    return { text: question ? `“${inOneLine(question)}”` : 'Asks a question' };
   }
-  if (row.state === 'works') {
-    return {
-      marks: [{ text: row.started ? `Running ${row.started.label}` : 'Working' }],
-      tone: 'working',
-    };
+  if (group === 'unanswered')
+    return { text: row.end?.how === 'error' ? 'Ended with an error' : 'Stopped without an answer' };
+  if (group === 'red') {
+    const failed = row.run?.counts?.failed;
+    const kind = kindOf(row.run?.check ?? '');
+    return { text: failed ? `${many(failed, 'test')} failed` : `${kind} failed`, bad: true };
   }
-  if (row.late) {
-    const count = row.late.names.length + row.late.more;
-    return {
-      marks: [
-        { text: count === 1 ? '1 file changed after check' : `${count} files changed after check` },
-      ],
-      tone: 'warn',
-    };
+  if (group === 'behindRun' && row.late) {
+    const { names, more, check } = row.late;
+    const after = kindOf(check) === 'Tests' ? 'tests' : 'check';
+    return { text: `${many(names.length + more, 'file')} changed after the ${after}` };
   }
-  if (row.end) {
-    return {
-      marks: [
-        {
-          text:
-            row.end.how === 'stopped'
-              ? 'Stopped'
-              : row.end.how === 'error'
-                ? 'Error'
-                : 'No final answer',
-        },
-      ],
-      tone: 'warn',
-    };
-  }
-  if (row.lostTests?.length) {
-    return { marks: [{ text: 'Tests removed or skipped', bad: true }], tone: 'danger' };
-  }
-  if (row.run) {
-    const results = say.results(row.run);
-    if (results.length > 0) {
-      const bad = row.run.end === 'failed' || (row.run.counts?.failed ?? 0) > 0;
-      return { marks: results, tone: bad ? 'danger' : row.run.end === 'passed' ? 'ok' : undefined };
-    }
-  }
-  if (row.questions?.list.length) {
-    return { marks: [{ text: 'Question in answer' }], tone: 'warn' };
-  }
-  return { marks: say.marks(row, last) };
-}
-
-function FactLine({ of }: { of: readonly FactPiece[] }) {
-  return of.map(({ text, bad }, at) => (
-    // biome-ignore lint/suspicious/noArrayIndexKey: positional pieces.
-    <Fragment key={at}>
-      {at > 0 && ', '}
-      {bad ? <b className="sp-bad">{text}</b> : <Soft text={text} />}
-    </Fragment>
-  ));
-}
-
-/** So much of a project's name fits into a line of its column, counted in small letters. */
-const LINE = 14;
-const roomOf = (sign: string) => {
-  if (sign === 'W') return 1.9;
-  if (sign > '\u1100' && sign !== '…') return 1.7;
-  if (/[Mm@]/.test(sign)) return 1.6;
-  return /[A-Zw\u0370-\u1100]/.test(sign) ? 1.4 : 1;
-};
-
-function fitting(signs: readonly string[]): number {
-  let room = LINE;
-  const at = signs.findIndex((sign) => {
-    room -= roomOf(sign);
-    return room < 0;
-  });
-  return at < 0 ? signs.length : at;
-}
-
-export function twoLines(name: string): [first: string, second: string] {
-  const all = [...name];
-  const part = (from: number, to?: number) => all.slice(from, to).join('');
-  const end = fitting(all);
-  if (end === all.length) return [name, ''];
-  const start = all.length - fitting(all.toReversed());
-  if (start > end) return [`${part(0, fitting(['…', ...all]) - 1)}…`, part(start)];
-  for (let at = end; at >= start; at--)
-    if (/[-_./ ]/.test(all[at - 1] ?? '')) return [part(0, at), part(at)];
-  return [part(0, end), part(end)];
+  return undefined;
 }
 
 export const projectIn = ({
@@ -226,7 +108,11 @@ export const projectIn = ({
 }): ReturnType<typeof projectOf> =>
   session ? projectOf(session) : { name: hit?.project ?? '', root: hit?.root ?? '' };
 
-/** Single crisp row: compact 1-line row in the sidebar, clean 4-column table row on the index page. */
+/**
+ * One session: its title and its age, or a ring while the agent works. Where it needs the person,
+ * the reason stands below it, and the title may take a second line, because nobody can answer a
+ * question that is cut off.
+ */
 export const Row = memo(function Row({
   id,
   session,
@@ -235,11 +121,7 @@ export const Row = memo(function Row({
   hit,
   word = '',
   now,
-  day,
-  project,
-  mixed,
   isCurrent,
-  variant = 'rail',
 }: {
   id: string;
   session?: SessionSummary;
@@ -248,87 +130,41 @@ export const Row = memo(function Row({
   hit?: Hit;
   word?: string;
   now: number;
-  day?: string;
-  project?: string;
-  mixed: boolean;
   isCurrent: boolean;
-  variant?: 'rail' | 'index';
 }) {
   const { to } = useAround();
   const { name: folder, root } = projectIn({ session, hit });
-  const short = (text: string) => near(text, { cwd: root, project: folder });
   const last = (session && lastOf(session)) ?? hit?.last;
   const title = row ? (row.name ?? row.first) : (session?.title ?? hit?.title);
-  const named = title ? short(title) : (say.noRequest(title) ?? '');
+  const named = title ? near(title, { cwd: root, project: folder }) : (say.noRequest(title) ?? '');
   const inTitle = hit && isInTitle(hit, named, word);
-  const indicator = indicatorOf(row, group);
-  const isNeeds = Boolean(group && NEEDS_GROUPS.has(group));
-  const tag = isNeeds ? needsTag(row) : undefined;
-  const when = last ? say.listed(last, now, day) : '';
-
-  if (variant === 'index') {
-    const provider = session?.provider;
-    const fact = row ? indexFact(row, last ?? '') : undefined;
-    return (
-      <li className={`sp-row ${isNeeds ? 'sp-needs' : ''}`.trim()} data-session={id}>
-        <a href={to(id)} aria-current={isCurrent ? 'true' : undefined}>
-          <div className="sp-row-col-main">
-            <span className="sp-row-line1">
-              <span className={`sp-status-dot is-${indicator}`} aria-hidden="true" />
-              <span className="sp-row-title" {...written(named)}>
-                {inTitle ? <Marked text={named} word={word} /> : <Soft text={named} />}
-              </span>
-            </span>
-            {hit && !inTitle && <HitLine hit={hit} word={word} className="sp-hit sp-row-sub" />}
-          </div>
-          <div className="sp-row-col-proj">
-            {provider && (
-              <span className="sp-provider-dot" data-provider={provider} aria-hidden="true" />
-            )}
-            {project && <span>{project}</span>}
-            {mixed && provider && <span className="sp-row-dot-sep">·</span>}
-            {mixed && provider && <span>{programName(provider)}</span>}
-          </div>
-          <div className="sp-row-col-fact">
-            {row && fact ? (
-              <span
-                className={
-                  fact.tone === 'warn' ? 'sp-warn' : fact.tone === 'ok' ? 'sp-ok' : undefined
-                }
-              >
-                <span className="sr-only">{LABELS.recorded}: </span>
-                <FactLine of={fact.marks} />
-              </span>
-            ) : (
-              session && (
-                <span>
-                  <Soft text={say.noRow(session)} />
-                </span>
-              )
-            )}
-          </div>
-          <div className="sp-row-col-time">{last && <Time at={last}>{when}</Time>}</div>
-        </a>
-      </li>
-    );
-  }
-
+  const need = row && group ? needOf(row, group) : undefined;
   return (
-    <li className={`sp-row ${isNeeds ? 'sp-needs' : ''}`.trim()} data-session={id}>
+    <li className={`sp-row ${need ? 'sp-needs' : ''}`.trim()} data-session={id}>
       <a href={to(id)} aria-current={isCurrent ? 'true' : undefined}>
-        <span className={`sp-status-dot is-${indicator}`} aria-hidden="true" />
         <span className="sp-row-title" {...written(named)}>
           {inTitle ? <Marked text={named} word={word} /> : <Soft text={named} />}
         </span>
-        {tag ? (
-          <span className={`sp-row-tag is-${tag.tone}`}>{tag.label}</span>
+        {group === 'atWork' ? (
+          <span className="sp-works" role="img" aria-label={NAMES.working} />
         ) : (
           last && (
-            <span className="sp-row-time">
-              <Time at={last}>{when}</Time>
+            <span className="sp-row-time" title={say.moment(last)}>
+              <Time at={last}>{ageOf(last, now)}</Time>
             </span>
           )
         )}
+        {need && (
+          <span className={`sp-row-why ${need.bad ? 'is-bad' : ''}`.trim()} {...written(need.text)}>
+            {need.text}
+          </span>
+        )}
+        {session && !row && (
+          <span className="sp-row-why">
+            <Soft text={say.noRow(session)} />
+          </span>
+        )}
+        {hit && !inTitle && <HitLine hit={hit} word={word} />}
       </a>
     </li>
   );

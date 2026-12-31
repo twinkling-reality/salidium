@@ -1,10 +1,12 @@
 import { LABELS } from '@salidium/core/facts';
 import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
 import { useAppStore } from '../store/appStore.ts';
+import { BrandMark } from './Brand.tsx';
 import { DOCS } from './Controls.tsx';
-import { Bar } from './session/Bar.tsx';
-import { More } from './session/More.tsx';
+import { Behind } from './session/Bar.tsx';
+import { NoticeLine } from './session/NoticeLine.tsx';
 import { CopyPress, say } from './session/parts.tsx';
+import { Top } from './sessions/Top.tsx';
 import { useList } from './sessions/useSessions.ts';
 
 /** The page of the list before the first session: what will stand here, and how it comes to that. */
@@ -12,28 +14,29 @@ export function FirstRun() {
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
   const reading = say.reading(useList((s) => s.waiting));
   return (
-    <div className="sp sp-index-shell first-run">
-      <Bar showBrand>
-        <More />
-      </Bar>
-      <main className="sp-main sp-list session-content" tabIndex={-1}>
+    <div className="sp sp-shell is-first">
+      <div className="sp-nav">
+        <Top />
+        <Behind />
+      </div>
+      <NoticeLine />
+      <main className="sp-main sp-pane session-content" tabIndex={-1}>
         <div className="sp-begin">
-          <h1 className="sp-request">{LABELS.noSessions}</h1>
+          <BrandMark size={30} decorative />
+          <h1>{LABELS.noSessions}</h1>
           {reading && <p className="sp-note">{reading}</p>}
           <p>{say.begin()}</p>
           {!paired && (
             <>
               <p>{say.connect()}</p>
-              <CopyPress text={buildSetupAgentPrompt('setup-first-run')}>
+              <CopyPress text={buildSetupAgentPrompt('setup-first-run')} className="sp-act">
                 {LABELS.copySetup}
               </CopyPress>
             </>
           )}
-          <p>
-            <a className="sp-out" href={DOCS} target="_blank" rel="noreferrer">
-              {LABELS.documentation}
-            </a>
-          </p>
+          <a className="sp-out" href={DOCS} target="_blank" rel="noreferrer">
+            {LABELS.documentation}
+          </a>
         </div>
       </main>
     </div>

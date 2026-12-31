@@ -1,0 +1,280 @@
+/*
+ * The frame of every page. The window itself is glass and carries the list at the left and the record
+ * at the right. Between them lies one denser sheet with what is read. In a browser tab, which has no
+ * wallpaper behind it, the same layers are solid.
+ */
+.sp {
+  color: var(--ink);
+  font: 400 var(--text-m) / 1.45 var(--font-sans);
+}
+
+.sp :where(h1, h2, h3, h4, p, ul, ol, dl, dd, pre, blockquote) {
+  margin: 0;
+  padding: 0;
+}
+
+.sp :where(h1, h2, h3, h4, b, dt, th) {
+  font-size: inherit;
+  font-weight: 500;
+}
+
+.sp :where(ul, ol) {
+  list-style: none;
+}
+
+.sp :where(i) {
+  font-style: normal;
+}
+
+.sp :where(p, li, dd, h2, h3, h4) {
+  text-wrap: pretty;
+}
+
+.sp :where(code) {
+  unicode-bidi: isolate;
+}
+
+.sp :where(pre) {
+  font-size: var(--text-s);
+  line-height: 19px;
+  white-space: pre-wrap;
+}
+
+.sp :where([tabindex="-1"]):focus {
+  outline: 0;
+}
+
+.sp time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sp-shell {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* The list, on the glass. A browser has the ground of the page here, which is the same color. */
+.sp-nav {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 296px;
+  min-height: 0;
+  background-color: var(--frame);
+}
+
+:root[data-glass] .sp-nav {
+  background-color: transparent;
+}
+
+.sp-top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: calc(52px + env(safe-area-inset-top, 0px));
+  padding: env(safe-area-inset-top, 0px) 10px 0 20px;
+}
+
+.sp-logo {
+  margin-right: auto;
+  border-radius: var(--r-small);
+  color: var(--ink-2);
+  font-weight: 500;
+  transition: color var(--fast);
+}
+
+.sp-logo:hover {
+  color: var(--ink);
+}
+
+/* Here the Mac window has its three buttons. */
+:root[data-window] .sp-logo {
+  visibility: hidden;
+}
+
+/* The sheet */
+.sp-pane {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  margin: 8px 0;
+  border-radius: var(--r-sheet);
+  background: var(--sheet);
+  box-shadow: var(--rim), var(--lift);
+  overflow: hidden;
+}
+
+.sp-pane:last-child {
+  margin-right: 8px;
+}
+
+.sp-shell:not(:has(> .sp-nav)) > .sp-pane {
+  margin-left: 8px;
+}
+
+/* Nothing stands beside the sheet, and what belongs to the window stands over it. */
+.is-first {
+  flex-direction: column;
+}
+
+.is-first > .sp-nav {
+  width: auto;
+}
+
+.is-first > .sp-pane {
+  margin: 0 8px 8px;
+}
+
+.sp-main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden auto;
+  scroll-padding-top: 24px;
+  outline: 0;
+}
+
+/* Small parts that stand everywhere */
+.sp-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-ctrl);
+  color: var(--ink-2);
+  transition:
+    background-color var(--fast),
+    color var(--fast);
+}
+
+.sp-icon:hover,
+.sp-icon[aria-expanded="true"] {
+  background: var(--wash-2);
+  color: var(--ink);
+}
+
+/* The one press that leads on */
+.sp-act {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: var(--r-ctrl);
+  background: var(--fill);
+  color: var(--on-fill);
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    opacity var(--fast),
+    transform var(--fast);
+}
+
+.sp-act:hover {
+  opacity: 0.88;
+}
+
+.sp-act:active {
+  transform: scale(0.98);
+}
+
+.sp-out {
+  text-decoration: underline 1px var(--seam-2);
+  text-underline-offset: 4px;
+}
+
+.sp-out:hover {
+  text-decoration-color: currentcolor;
+}
+
+.sp-note {
+  color: var(--ink-2);
+  font-size: var(--text-m);
+  line-height: 19px;
+}
+
+.sp-count {
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.sp mark {
+  border-radius: var(--r-small);
+  background: var(--wash-2);
+  box-shadow: 0 0 0 2px var(--wash-2);
+  color: var(--ink);
+}
+
+.sp-lost {
+  flex: none;
+  margin: 0 10px 8px;
+  padding: 9px 12px;
+  border-radius: var(--r-ctrl);
+  background: var(--wash-2);
+  line-height: 18px;
+}
+
+/* The agent works. One ring, and nothing else moves. */
+.sp-works {
+  display: inline-block;
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid var(--seam-2);
+  border-top-color: var(--ink);
+  border-radius: 50%;
+  animation: sp-turn 1.1s linear infinite;
+}
+
+@keyframes sp-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (max-width: 899px) {
+  .sp-shell {
+    flex-direction: column;
+  }
+
+  .sp-nav {
+    width: auto;
+  }
+
+  .sp-shell > .sp-pane {
+    margin: 0 8px 8px;
+  }
+
+  .sp-icon {
+    width: 36px;
+    height: 36px;
+  }
+
+  .sp-logo {
+    display: flex;
+    align-items: center;
+    min-height: 36px;
+  }
+}
+
+/* Where the colors are the person's own, only a line shows an edge. */
+@media (forced-colors: active) {
+  .sp-pane {
+    border: 1px solid;
+  }
+
+  .sp-works {
+    border-top-color: Highlight;
+  }
+}

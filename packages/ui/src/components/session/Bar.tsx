@@ -21,6 +21,23 @@ function useBehind(failed: Failed['kind'] | undefined, paired: boolean): string 
   return silent ? `${why} ${say.restart(CLI, paired)}` : why;
 }
 
+/** Says that what is shown may be old, and what helps. Nothing while all is well. */
+export function Behind({ failed }: { failed?: Failed['kind'] }) {
+  const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
+  const behind = useBehind(failed, paired);
+  if (!behind) return null;
+  return (
+    <div className="sp-lost" role="status">
+      {behind}
+      {failed === 'format' && (
+        <button type="button" className="sp-press" onClick={() => window.location.reload()}>
+          {LABELS.reload}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /**
  * Right-aligned utility bar sitting inside the main content pane (never cutting across the
  * full-height left sidebar). On the full-page Sessions index it shows the brand lockup on the left.

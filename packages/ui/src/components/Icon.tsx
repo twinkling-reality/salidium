@@ -1,7 +1,7 @@
 /**
  * The icon set. Inline SVG on a 16-unit grid, stroked with `currentColor` so an icon takes the
- * colour of whatever control holds it, and sized once by `.ico` in `primitives.css` so no caller
- * picks its own dimensions.
+ * colour of whatever control holds it, and sized once by `.ico` in `base.css` so no caller picks its
+ * own dimensions.
  *
  * Drawn rather than typed: the app loads no webfonts, and the glyphs that would stand in for these
  * (◐ ☾ ⟨) render at wildly different weights and baselines across the system stack, which is what
@@ -35,7 +35,9 @@ export type IconName =
   | 'live'
   | 'map'
   | 'more'
-  | 'settings';
+  | 'settings'
+  | 'down'
+  | 'up';
 
 const PATHS: Record<IconName, React.ReactNode> = {
   terminal: (
@@ -200,19 +202,15 @@ const PATHS: Record<IconName, React.ReactNode> = {
     </>
   ),
   /* Overflow utility menu trigger. */
-  more: (
-    <>
-      <circle cx="3.8" cy="8" r="1.15" fill="currentColor" stroke="none" />
-      <circle cx="8" cy="8" r="1.15" fill="currentColor" stroke="none" />
-      <circle cx="12.2" cy="8" r="1.15" fill="currentColor" stroke="none" />
-    </>
-  ),
+  more: <path d="M3.5 8h.01M8 8h.01M12.5 8h.01" strokeWidth="2" />,
   settings: (
     <>
-      <circle cx="8" cy="8" r="2.2" />
-      <path d="M8 2.2v1.5M8 12.3v1.5M2.2 8h1.5M12.3 8h1.5M3.9 3.9l1.1 1.1M11 11l1.1 1.1M12.1 3.9 11 5M5 11l-1.1 1.1" />
+      <path d="M6.81 2.84L7.10 1.56A6.5 6.5 0 0 1 8.90 1.56L9.19 2.84A5.3 5.3 0 0 1 10.81 3.51L11.91 2.81A6.5 6.5 0 0 1 13.19 4.09L12.49 5.19A5.3 5.3 0 0 1 13.16 6.81L14.44 7.10A6.5 6.5 0 0 1 14.44 8.90L13.16 9.19A5.3 5.3 0 0 1 12.49 10.81L13.19 11.91A6.5 6.5 0 0 1 11.91 13.19L10.81 12.49A5.3 5.3 0 0 1 9.19 13.16L8.90 14.44A6.5 6.5 0 0 1 7.10 14.44L6.81 13.16A5.3 5.3 0 0 1 5.19 12.49L4.09 13.19A6.5 6.5 0 0 1 2.81 11.91L3.51 10.81A5.3 5.3 0 0 1 2.84 9.19L1.56 8.90A6.5 6.5 0 0 1 1.56 7.10L2.84 6.81A5.3 5.3 0 0 1 3.51 5.19L2.81 4.09A6.5 6.5 0 0 1 4.09 2.81L5.19 3.51A5.3 5.3 0 0 1 6.81 2.84Z" />
+      <circle cx="8" cy="8" r="2.3" />
     </>
   ),
+  down: <path d="M4.5 6.5 8 10l3.5-3.5" />,
+  up: <path d="M4.5 9.5 8 6l3.5 3.5" />,
 };
 
 export function Icon({ name }: { name: IconName }) {

@@ -6,7 +6,6 @@
  */
 
 .sp-shell,
-.sp-index-shell,
 .sp-notice {
   --sp-page: var(--bg);
   --sp-record: var(--bg-subtle);
@@ -23,119 +22,6 @@
   --sp-ok-soft: color-mix(in oklch, var(--ok) var(--expr-status-tint-bg), transparent);
   --sp-ok-line: color-mix(in oklch, var(--ok) var(--expr-tint-border), transparent);
   --sp-rail-w: 256px;
-}
-
-.sp,
-.sp::before,
-.sp::after,
-.sp *,
-.sp *::before,
-.sp *::after {
-  corner-shape: round;
-}
-
-/* Full-height 2-pane shell starting at y=0 (zero misaligned seams). */
-.sp-shell {
-  display: flex;
-  height: 100%;
-  width: 100%;
-  background: var(--bg);
-  color: var(--text);
-  font: 400 14px / 1.5 var(--font-sans);
-  overflow: hidden;
-}
-
-.sp-pane {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  background: var(--bg);
-}
-
-/* Full-page index shell (#/) */
-.sp-index-shell {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  height: 100%;
-  background: var(--bg);
-  color: var(--text);
-  font: 400 14px / 1.5 var(--font-sans);
-}
-
-.sp-main {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden auto;
-  scroll-padding-top: 24px;
-  outline: 0;
-}
-
-/* Element resets scoped inside workbench shells */
-:is(.sp-shell, .sp-index-shell) :where(h1, h2, h3, h4, p, ul, ol, dl, dd, pre, blockquote) {
-  margin: 0;
-  padding: 0;
-}
-
-:is(.sp-shell, .sp-index-shell) :where(h1, h2, h3, h4, b, dt, th) {
-  font-size: inherit;
-  font-weight: 500;
-  letter-spacing: inherit;
-}
-
-:is(.sp-shell, .sp-index-shell) :where(ul, ol) {
-  list-style: none;
-}
-
-:is(.sp-shell, .sp-index-shell) :where(i) {
-  font-style: normal;
-}
-
-:is(.sp-shell, .sp-index-shell) :where(a) {
-  color: inherit;
-}
-
-:is(.sp-shell, .sp-index-shell) :where(button) {
-  text-align: start;
-}
-
-:is(.sp-shell, .sp-index-shell) :where(p, li, dd, h2, h3, h4) {
-  text-wrap: pretty;
-}
-
-:is(.sp-shell, .sp-index-shell) :where(code, pre) {
-  font-family: var(--font-mono);
-  font-weight: 400;
-}
-
-:is(.sp-shell, .sp-index-shell) :where(code) {
-  font-size: 0.88em;
-  unicode-bidi: isolate;
-}
-
-:is(.sp-shell, .sp-index-shell) :where(pre) {
-  font-size: 12.5px;
-  line-height: 19px;
-  white-space: pre-wrap;
-}
-
-:is(.sp-shell, .sp-index-shell) :where(mark) {
-  border-radius: 3px;
-  background: var(--selection);
-  color: inherit;
-}
-
-:is(.sp-shell, .sp-index-shell) :where(:focus-visible) {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: 4px;
-}
-
-:is(.sp-shell, .sp-index-shell) :where([tabindex="-1"]):focus {
-  outline: 0;
 }
 
 /* Shared semantic typography & counters */
@@ -196,14 +82,14 @@
   color: var(--text);
 }
 
-:is(.sp-shell, .sp-index-shell) time,
+.sp-shell time,
 .sp-count,
 .sp-big,
 .sp-wide td {
   font-variant-numeric: tabular-nums;
 }
 
-:is(.sp-shell, .sp-index-shell) time,
+.sp-shell time,
 .sp-count {
   white-space: nowrap;
 }
@@ -283,10 +169,6 @@
   background: var(--bg);
 }
 
-.sp-index-shell .sp-topbar {
-  border-bottom: 1px solid var(--border);
-}
-
 .sp-topbar-row {
   display: flex;
   align-items: center;
@@ -308,21 +190,6 @@
   align-items: center;
   gap: 2px;
   flex: none;
-}
-
-.sp-logo {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--text);
-  font-size: 13.5px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  white-space: nowrap;
-}
-
-.sp-logo:hover {
-  opacity: 0.85;
 }
 
 .sp-top-btn {
@@ -362,26 +229,12 @@
   stroke-linejoin: round;
 }
 
-.sp-lost {
-  padding: 6px 16px;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-  background: var(--warn-soft);
-  color: var(--warn);
-  font-size: 12.5px;
-}
-
-.sp-lost .sp-press {
-  margin-left: 12px;
-  color: inherit;
-}
-
 /* Overflow menu */
 .sp-more-of {
   position: relative;
 }
 
-:is(.sp-shell, .sp-index-shell) .sp-menu {
+.sp-shell .sp-menu {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
@@ -856,7 +709,7 @@
   text-decoration-color: currentcolor;
 }
 
-:is(.sp-shell, .sp-index-shell) :is(blockquote, .sp-code) {
+.sp-shell :is(blockquote, .sp-code) {
   margin-top: 12px;
   padding: 10px 14px;
   border: 1px solid var(--border);
@@ -864,7 +717,7 @@
   background: var(--bg-subtle);
 }
 
-:is(.sp-shell, .sp-index-shell) blockquote {
+.sp-shell blockquote {
   border-radius: 0;
   border-width: 0 0 0 2px;
   border-color: var(--border-strong);
@@ -1057,7 +910,7 @@
   background: var(--hover-row-bg);
 }
 
-:is(.sp-shell, .sp-index-shell) .sp-press {
+.sp-shell .sp-press {
   color: var(--accent-text);
   font-weight: 500;
 }
@@ -1134,7 +987,7 @@
   display: none;
 }
 
-.sp-fold > summary::before {
+.sp-fold:not(.sp-others) > summary::before {
   position: absolute;
   top: 8px;
   left: -14px;
@@ -1147,7 +1000,7 @@
   content: "";
 }
 
-.sp-fold[open] > summary::before {
+.sp-fold:not(.sp-others)[open] > summary::before {
   transform: rotate(45deg);
 }
 
@@ -1382,7 +1235,7 @@
 }
 
 /* Keyboard shortcuts footer */
-:is(.sp-shell, .sp-index-shell) kbd {
+.sp-shell kbd {
   padding: 1px 5px;
   border: 1px solid var(--border-strong);
   border-radius: 4px;
@@ -1421,7 +1274,6 @@
 
 /* Responsive */
 @media (max-width: 1099px) {
-  .sp-shell .sp-beside,
   .sp-menu .sp-wide-only {
     display: none;
   }
@@ -1474,8 +1326,7 @@
     border: 0;
   }
 
-  .sp-top-btn,
-  .sp-logo {
+  .sp-top-btn {
     min-height: 36px;
   }
 
