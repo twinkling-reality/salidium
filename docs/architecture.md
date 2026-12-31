@@ -245,6 +245,13 @@ text when new redaction rules need one: then a session counts half after the fir
 passes wait until the transcripts were read once after the start, for at most ten minutes, because
 each file that is looked at would otherwise wait for one of their slices.
 
+A request for a session without such a checkpoint waits for `registry.ready`, which replays that
+session at once, beside the pass and in the same slices, so other requests are answered between them.
+Requests for one session share one replay. The operations endpoint never replays a session. The
+design checks and captures of the 32 newest sessions are counted behind the answer, only from
+sessions whose checkpoint is current. Until all of them are counted, `designChecksCount` is `null`
+and `visualCapturesCount` is left out.
+
 New physical stores use 16 KiB pages. `events` is an ordinary rowid table with a unique
 `(session_id, seq)` primary-key index, and JSON payloads at or above 1 KiB use a versioned fast gzip
 BLOB. Checkpoints use binary plaintext or gzip BLOBs while retaining legacy text decoding. An
@@ -327,7 +334,8 @@ visible through the API, UI, and CLI.
 
 The optional macOS always-on layer is a separate supervision boundary. Two owner-scoped
 LaunchAgents run a stable copied CLI runtime and a small AppKit status item. Both restart only after
-an unsuccessful exit, so a crash recovers while an intentional stop remains stopped. The status
+an unsuccessful exit, so a crash recovers while an intentional stop remains stopped. The daemon has
+the `Standard` process type, because macOS delays the disk reads of `Background` jobs. The status
 item reads the owner-only `daemon.json`, authenticates to the loopback operations endpoint, and
 shows aggregate operational fields; it does not read events or transcript payloads. Menu actions
 invoke the copied CLI directly without a shell. LaunchAgent files carry a sanitized executable
