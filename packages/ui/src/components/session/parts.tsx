@@ -71,6 +71,10 @@ export function useAround(): Around {
   return around;
 }
 
+/** The address of a session, or of the list. The page of a project asks for it wherever it stands. */
+export const addressOf = (session?: string) =>
+  `#/${session ? `s/${encodeURIComponent(session)}` : ''}`;
+
 /** What is open and closes with Esc, the last one first. */
 const open: Array<() => void> = [];
 

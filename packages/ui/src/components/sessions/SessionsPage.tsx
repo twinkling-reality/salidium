@@ -106,11 +106,13 @@ function List({
   box,
   groups,
   current,
+  repo,
 }: {
   now: number;
   box: RefObject<HTMLElement | null>;
   groups: readonly Group[];
   current?: string;
+  repo?: string;
 }) {
   const { waiting, hidden, paused } = useList();
   const { answer, why, isRunning, isSlow, shown } = useFound();
@@ -157,6 +159,7 @@ function List({
         found={shown?.all}
         current={current}
         around={current ?? scrolled.session}
+        repo={repo}
       />
       {notes.map(
         (note) =>
@@ -253,8 +256,17 @@ function bringIntoSight(list: HTMLElement, from: number): void {
   scrolled.put = list.scrollTop;
 }
 
-/** The same list beside a session. */
-export function SessionsBeside({ current, now }: { current: string; now: number }) {
+/** The same list beside a session, or beside the code of a project. */
+export function SessionsBeside({
+  current,
+  repo,
+  now,
+}: {
+  current?: string;
+  /** The id of the project whose code is open. */
+  repo?: string;
+  now: number;
+}) {
   const open = useAppStore((s) => s.sidebarOpen);
   const toggleSidebar = useAppStore((s) => s.toggleSidebar);
   const isLoaded = useAppStore((s) => s.sessionsLoaded);
@@ -263,7 +275,7 @@ export function SessionsBeside({ current, now }: { current: string; now: number 
   const isTheirs = useRef(false);
 
   useEffect(() => {
-    scrolled.session = current;
+    if (current) scrolled.session = current;
   }, [current]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset scroll anchoring on session change.
@@ -285,7 +297,7 @@ export function SessionsBeside({ current, now }: { current: string; now: number 
       isLeft = true;
       fonts?.removeEventListener('loading', onLoading);
     };
-  }, [open, isLoaded, current]);
+  }, [open, isLoaded, current, repo]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: keep active session visible when groups shift.
   useLayoutEffect(() => {
@@ -310,7 +322,7 @@ export function SessionsBeside({ current, now }: { current: string; now: number 
           if (scrollTop !== scrolled.put && !isMoved) isTheirs.current = true;
         }}
       >
-        <List now={now} box={list} groups={groups} current={current} />
+        <List now={now} box={list} groups={groups} current={current} repo={repo} />
       </div>
     </nav>
   );

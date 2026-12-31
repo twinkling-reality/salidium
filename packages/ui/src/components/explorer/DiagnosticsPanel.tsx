@@ -1,262 +1,200 @@
-/**
- * Gaps View (Repository Diagnostics).
- *
- * Flat 1px hairline list (zero card-inside-card nesting): separates soundness-honest
- * unreferenced exports (`Proved unused` vs `Withheld, not flagged dead`), collapsible
- * data flows, and the other findings.
- */
-import type { Loc } from '@salidium/views';
-import { useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import {
-  type BoundaryDataflowDto,
+  type DiagnosticItemDto,
   type ExplorerClient,
   findingsToLookAt,
-  formatLocShort,
   type RepoDiagnosticsDto,
 } from '../../api/explorerClient.ts';
-import { DataflowTraceExplorer } from './DataflowTraceExplorer.tsx';
-import { SoundnessBadge } from './UnderstandPanel.tsx';
+import { many } from '../../lib/checkKind.ts';
+import { Flows } from './Flows.tsx';
+import { Few, File, Group, Loading, type OpenCode, Row, Trouble } from './parts.tsx';
 
-export interface DiagnosticsPanelProps {
-  client: ExplorerClient;
-  repoId: string;
-  refreshNonce?: number;
-  workspaceRepoIds?: string[];
-  initialCategory?: string | null;
-  onOpenPack: (opts: { title: string; locs?: Loc[] }) => void;
+/** What the engine puts before the name of a finding is what its group says already. */
+const nameIn = (title: string) => title.replace(/^[^:]+: /, '').replace(/ \(open=\d+\)$/, '');
+
+const inFile = ({ title, path }: DiagnosticItemDto): ReactNode => (
+  <>
+    {nameIn(title)} <span className="ex-folder">{path}</span>
+  </>
+);
+
+interface Kind {
+  title: string;
+  name: (item: DiagnosticItemDto) => ReactNode;
+  end?: (item: DiagnosticItemDto) => ReactNode;
 }
 
-const CATEGORY_LABELS: Record<string, string> = {
-  all: 'All',
-  'boundary-dataflow': 'Dataflow',
-  'unmatched-contract': 'Contracts',
-  'boundary-test-gap': 'Test gaps',
-  'soundness-hotspot': 'Blind spots',
-  'complexity-churn-hub': 'Hotspots',
-  'unreferenced-export': 'Unused exports',
-  'extension-point': 'Extension points',
-};
+/** The kinds of findings: first what a person should look at, then what only describes the code. */
+const KINDS: ReadonlyArray<readonly [category: string, kind: Kind]> = [
+  ['unmatched-contract', { title: 'Unmatched contracts', name: inFile }],
+  ['boundary-test-gap', { title: 'Without a test', name: inFile }],
+  [
+    'soundness-hotspot',
+    {
+      title: 'Hard to follow',
+      name: inFile,
+      end: ({ blastRadius }) => `${blastRadius.openSites} unsure`,
+    },
+  ],
+  [
+    'complexity-churn-hub',
+    {
+      title: 'Much used and changed',
+      name: ({ path }) => <File path={path} />,
+      end: ({ blastRadius }) => many(blastRadius.fanIn, 'use'),
+    },
+  ],
+  ['extension-point', { title: 'Extension points', name: inFile }],
+];
 
+/** Exports that nothing uses. Only the compiler can prove it, so the others say why they are kept. */
+function Unused({
+  of,
+  openCode,
+}: {
+  of: NonNullable<RepoDiagnosticsDto['unreferencedExports']>;
+  openCode: OpenCode;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const proved = of.items.filter(({ status }) => status === 'proved-unused');
+  const unproved = of.items.filter(({ status }) => status === 'unproved');
+  if (of.provedUnusedCount + of.unprovedCount === 0) return null;
+  const lineOf = (item: (typeof of.items)[number]) => (
+    <Row
+      key={`${item.path} ${item.qualified}`}
+      name={
+        <>
+          {item.qualified} <span className="ex-folder">{item.path}</span>
+        </>
+      }
+      act={() =>
+        openCode({
+          title: item.qualified,
+          locs: [item.loc],
+          note: item.reasons.length
+            ? `Nothing was found that uses it. It is not proved, because of ${item.reasons.join(', ')}.`
+            : 'Nothing uses it.',
+        })
+      }
+    />
+  );
+  return (
+    <Group title="Unused exports" testId="unreferenced-exports-summary">
+      <Few list={proved}>{lineOf}</Few>
+      <p className="sp-note">
+        Proved unused: {of.provedUnusedCount}. Withheld: {of.unprovedCount}, because a use can be
+        hidden.
+      </p>
+      {unproved.length > 0 && (
+        <button
+          type="button"
+          className="sp-press ex-more"
+          aria-expanded={isOpen}
+          data-testid="toggle-unproved-btn"
+          onClick={() => setIsOpen((was) => !was)}
+        >
+          {isOpen ? 'Hide Withheld' : 'Show Withheld'}
+        </button>
+      )}
+      {isOpen && <Few list={unproved}>{lineOf}</Few>}
+    </Group>
+  );
+}
+
+type Answer = Awaited<ReturnType<ExplorerClient['diagnostics']>>;
+
+/** What a search through the whole code found. */
 export function DiagnosticsPanel({
   client,
   repoId,
-  refreshNonce = 0,
-  workspaceRepoIds,
-  initialCategory = null,
-  onOpenPack,
-}: DiagnosticsPanelProps) {
-  const [report, setReport] = useState<RepoDiagnosticsDto | null>(null);
-  const [dataflow, setDataflow] = useState<BoundaryDataflowDto | null>(null);
-  const [selectedCategory, setSelectedCategory] = useState<string>(initialCategory ?? 'all');
-  const [showUnproved, setShowUnproved] = useState<boolean>(false);
-  const [loading, setLoading] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (initialCategory && CATEGORY_LABELS[initialCategory]) {
-      setSelectedCategory(initialCategory);
-    }
-  }, [initialCategory]);
-
+  edits = 0,
+  linked,
+  onOpenPack: openCode,
+}: {
+  client: ExplorerClient;
+  repoId: string;
+  /** Counts the edits. With each of them it searches again. */
+  edits?: number;
+  linked?: readonly string[];
+  onOpenPack: OpenCode;
+}) {
+  const [answer, setAnswer] = useState<Answer>();
+  const [error, setError] = useState<string>();
+  const others = linked?.join(' ') ?? '';
   const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+    setError(undefined);
     try {
-      const res = await client.diagnostics({
-        repoId,
-        maxPerCategory: 16,
-        ...(workspaceRepoIds && workspaceRepoIds.length > 0 ? { workspaceRepoIds } : {}),
-      });
-      setReport(res.diagnostics);
-      setDataflow(res.dataflow ?? null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to compute diagnostics.');
-    } finally {
-      setLoading(false);
+      setAnswer(
+        await client.diagnostics({
+          repoId,
+          maxPerCategory: 16,
+          ...(others ? { workspaceRepoIds: others.split(' ') } : {}),
+        }),
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The search for findings failed.');
     }
-  }, [client, repoId, workspaceRepoIds]);
+  }, [client, repoId, others]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: an edit asks again.
+  useEffect(() => void load(), [load, edits]);
 
-  useEffect(() => {
-    if (refreshNonce >= 0) void load();
-  }, [load, refreshNonce]);
-
-  if (loading && !report) {
-    return <p className="ex-quiet">Checking repository structure...</p>;
-  }
-  if (error) {
-    return (
-      <div className="ex-alert" role="alert">
-        {error}
-      </div>
-    );
-  }
-  if (!report) return null;
-
-  const filtered =
-    selectedCategory === 'all'
-      ? report.findings
-      : report.findings.filter((f) => f.category === selectedCategory);
-  const found =
-    selectedCategory === 'all'
-      ? report.summary.totalFindings
-      : (report.summary.byCategory[selectedCategory] ?? 0);
-  const ue = report.unreferencedExports;
-  const unprovedItems = (ue?.items ?? []).filter((i) => i.status === 'unproved');
-
+  if (error) return <Trouble text={error} again={load} />;
+  if (!answer) return <Loading />;
+  const { diagnostics, dataflow } = answer;
+  const { summary, findings, unreferencedExports } = diagnostics;
+  const toLookAt = findingsToLookAt(diagnostics);
+  const others_ = summary.totalFindings - toLookAt;
+  const counts = [
+    `${toLookAt} to look at`,
+    `${others_} that describe the code`,
+    ...(summary.notShown > 0
+      ? [`${findings.length} listed`, `${summary.notShown} not listed`]
+      : []),
+  ];
   return (
-    <div className="ex-view-stack" data-testid="explorer-diagnostics-panel">
-      <div className="ex-page-head">
-        <div>
-          <h2 className="ex-page-title">Structural gaps</h2>
-          <p className="ex-page-sub mono">
-            {findingsToLookAt(report)} to look at,{' '}
-            {report.summary.totalFindings - findingsToLookAt(report)} that describe the code
-            {report.summary.notShown > 0 && `, ${report.findings.length} listed`} ·{' '}
-            {report.elapsedMs.toFixed(0)} ms
-          </p>
-        </div>
-      </div>
-
-      {/* Category filter strip: bare text buttons, 1px hairline below */}
-      <nav className="ex-filter-strip" aria-label="Filter gaps by category">
-        {Object.entries(CATEGORY_LABELS).map(([key, label]) => {
-          const count =
-            key === 'all' ? report.summary.totalFindings : (report.summary.byCategory[key] ?? 0);
-          return (
-            <button
-              key={key}
-              type="button"
-              className={`ex-filter-btn ${selectedCategory === key ? 'is-active' : ''}`}
-              onClick={() => setSelectedCategory(key)}
-            >
-              <span>{label}</span>
-              <span className="mono ex-filter-count">{count}</span>
-            </button>
-          );
-        })}
-      </nav>
-
-      {/* Soundness-honest unreferenced exports summary line */}
-      {ue && (selectedCategory === 'all' || selectedCategory === 'unreferenced-export') && (
-        <section
-          className="ex-hairline-block"
-          aria-label="Unreferenced exports"
-          data-testid="unreferenced-exports-summary"
-        >
-          <div className="ex-block-row">
-            <div className="ex-block-main">
-              <div className="ex-row-title">Unused exports</div>
-              <div className="ex-quiet">
-                Marked unused only when compiler coverage is complete with zero open call sites.
-              </div>
-            </div>
-            <div className="ex-row-end mono">
-              <span>Proved unused: {ue.provedUnusedCount}</span>
-              <span className="ex-dot-sep">·</span>
-              <span className="ex-partial-text">Withheld: {ue.unprovedCount}</span>
-              {unprovedItems.length > 0 && (
-                <button
-                  type="button"
-                  className="btn ex-btn-secondary"
-                  onClick={() => setShowUnproved((v) => !v)}
-                  data-testid="toggle-unproved-btn"
-                >
-                  {showUnproved ? 'Hide withheld' : 'Why withheld'}
-                </button>
-              )}
-            </div>
-          </div>
-
-          {showUnproved && unprovedItems.length > 0 && (
-            <div className="ex-hairline-list ex-nested-list">
-              {unprovedItems.slice(0, 12).map((item) => (
-                <div key={`${item.path}:${item.qualified}`} className="ex-list-row is-withheld">
-                  <div className="ex-list-main">
-                    <span className="mono ex-row-title">{item.qualified}</span>
-                    <span className="ex-quiet">{item.reasons.join('; ')}</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="ex-loc-link mono"
-                    onClick={() => onOpenPack({ title: item.qualified, locs: [item.loc] })}
-                  >
-                    {formatLocShort(item.loc)}
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Data flows. With none, it says what the search knows. */}
-      {dataflow && (selectedCategory === 'all' || selectedCategory === 'boundary-dataflow') && (
-        <DataflowTraceExplorer
-          findings={dataflow.findings}
+    <div className="ex-list" data-testid="explorer-diagnostics-panel">
+      <h2 className="sr-only">Health</h2>
+      <p className="sp-note">{counts.join(', ')}.</p>
+      {dataflow && (
+        <Flows
+          title="Boundary dataflow"
+          list={dataflow.findings}
           total={dataflow.summary.totalFindings}
-          sanitizedCount={dataflow.summary.sanitizedFlowsRecognized}
-          compilerBacked={dataflow.summary.compilerBacked}
           scope={dataflow.summary.scope}
-          heading="Boundary dataflow"
-          onOpenPack={onOpenPack}
+          openCode={openCode}
         />
       )}
-
-      {/* Flat 1px hairline findings list */}
-      <section className="ex-section-block" aria-label="Findings">
-        <div className="ex-section-bar">
-          <h3 className="ex-section-label">
-            {CATEGORY_LABELS[selectedCategory] ?? 'Findings'} ({found})
-          </h3>
-          {found > filtered.length && (
-            <span className="ex-quiet mono">{found - filtered.length} not listed</span>
-          )}
-        </div>
-
-        {filtered.length === 0 ? (
-          <p className="ex-quiet">No findings in this category.</p>
-        ) : (
-          <div className="ex-hairline-list" data-testid="diagnostics-findings-list">
-            {filtered.map((item) => (
-              <div
-                key={item.id}
-                className={`ex-list-row ${item.severity === 'high' ? 'is-high' : ''}`}
-                data-testid="diagnostic-item-card"
-              >
-                <div className="ex-list-main">
-                  <div className="ex-list-headline">
-                    <span
-                      className={`ex-sev-dot is-${item.severity}`}
-                      title={`Severity: ${item.severity}`}
-                      aria-hidden="true"
-                    />
-                    <span className="ex-row-title">{item.title}</span>
-                    <span className="ex-quiet mono">{item.category}</span>
-                  </div>
-                  <p className="ex-row-desc">{item.detail}</p>
-                </div>
-                <div className="ex-row-end">
-                  <SoundnessBadge
-                    backend={item.blastRadius.complete ? 'compiler' : 'syntax'}
-                    complete={item.blastRadius.complete}
-                    openSites={item.blastRadius.openSites}
+      <div data-testid="diagnostics-findings-list">
+        {KINDS.map(([category, { title, name, end }]) => {
+          const list = findings.filter((one) => one.category === category);
+          const more = (summary.byCategory[category] ?? 0) - list.length;
+          if (list.length === 0) return null;
+          return (
+            <Group key={category} title={title}>
+              <Few list={list}>
+                {(item) => (
+                  <Row
+                    key={item.id}
+                    testId="diagnostic-item-card"
+                    name={name(item)}
+                    end={end?.(item)}
+                    title={item.title}
+                    act={() =>
+                      openCode({
+                        title: nameIn(item.title),
+                        locs: item.locs.slice(0, 3),
+                        note: item.detail,
+                      })
+                    }
                   />
-                  {item.locs[0] && (
-                    <button
-                      type="button"
-                      className="ex-loc-link mono"
-                      onClick={() => onOpenPack({ title: item.title, locs: item.locs.slice(0, 3) })}
-                      data-testid="diagnostic-pack-btn"
-                    >
-                      {formatLocShort(item.locs[0])}
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+                )}
+              </Few>
+              {more > 0 && <p className="sp-note">{more} more are not listed.</p>}
+            </Group>
+          );
+        })}
+      </div>
+      {unreferencedExports && <Unused of={unreferencedExports} openCode={openCode} />}
     </div>
   );
 }

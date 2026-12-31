@@ -7,13 +7,12 @@ import '../../styles/below.css';
 import '../../styles/record.css';
 import '../../styles/drawing.css';
 import { keyboardIsIn } from '../../lib/shortcuts.ts';
-import { useMedia } from '../../lib/useMedia.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { DeleteQuestion } from '../DeleteQuestion.tsx';
-import { Icon } from '../Icon.tsx';
 import { NAMES } from '../names.ts';
 import { SessionError } from '../SessionError.tsx';
 import { SessionsBeside } from '../sessions/SessionsPage.tsx';
+import { hasRoom, Unfold, useNarrow } from '../Unfold.tsx';
 import { WhereItSitsPanel } from '../WhereItSitsPanel.tsx';
 import { Aloud } from './Aloud.tsx';
 import { Parts, read, Titles, Told } from './Answer.tsx';
@@ -49,11 +48,6 @@ import { usePageKeys } from './usePageKeys.ts';
 import { useSessionPage } from './useSessionPage.ts';
 import { useShine } from './useShine.ts';
 import { NoneWritten } from './Written.tsx';
-
-/** From this width on the list has room beside the page. Below the second one the record lies over the words. */
-const ROOM = '(min-width: 1100px)';
-const NARROW = '(max-width: 899px)';
-const hasRoom = () => window.matchMedia(ROOM).matches;
 
 const folderName = ({ repoRoot, cwd }: SessionSummary) =>
   (repoRoot ?? cwd).split('/').filter(Boolean).at(-1) ?? cwd;
@@ -217,12 +211,10 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
   useLayoutEffect(() => () => setAsked(undefined), []);
   const summary = useAppStore((s) => s.sessions[id]);
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
-  const isListOpen = useAppStore((s) => s.sidebarOpen);
   const toggleList = useAppStore((s) => s.toggleSidebar);
   const mapOpen = useAppStore((s) => s.panel === 'where');
   const closePanel = useAppStore((s) => s.closePanel);
-  const isRoomy = useMedia(ROOM);
-  const isNarrow = useMedia(NARROW);
+  const isNarrow = useNarrow();
   const neighboursOf = useNeighbours(id);
   const { next } = neighboursOf(id);
   const head = headOf(page, summary);
@@ -302,24 +294,7 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
     },
   });
 
-  /** Where the list has no room it is a page of its own. */
-  const back = !isRoomy ? (
-    <a className="sp-icon sp-unfold" href={to()} aria-label={NAMES.showList} title={NAMES.showList}>
-      <Icon name="panel" />
-    </a>
-  ) : (
-    !isListOpen && (
-      <button
-        type="button"
-        className="sp-icon sp-unfold"
-        aria-label={NAMES.showList}
-        title={NAMES.showList}
-        onClick={toggleList}
-      >
-        <Icon name="panel" />
-      </button>
-    )
-  );
+  const back = <Unfold />;
   const details = (
     <Details
       id={id}

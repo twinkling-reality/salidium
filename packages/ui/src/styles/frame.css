@@ -189,6 +189,12 @@
   transform: scale(0.98);
 }
 
+.sp-act[aria-disabled="true"],
+.sp-act[aria-disabled="true"]:hover {
+  opacity: 0.45;
+  transform: none;
+}
+
 .sp-out {
   text-decoration: underline 1px var(--seam-2);
   text-underline-offset: 4px;

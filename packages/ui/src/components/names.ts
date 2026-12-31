@@ -27,6 +27,7 @@ export const NAMES = {
   noSessions: 'No Sessions Yet',
   now: 'Now',
   openCode: 'Open Code',
+  openProject: 'Open A Project',
   projectMap: 'Project Map',
   quiet: 'Quiet',
   rawRecord: 'Raw Record',

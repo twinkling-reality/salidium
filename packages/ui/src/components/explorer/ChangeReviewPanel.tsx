@@ -1,678 +1,430 @@
-/**
- * Structural Change Review Panel (hosted inside the Details modal).
- *
- * Replaces boxed KPI tile grids and green badges on clean rows with a bare tabular summary strip,
- * monochrome clean rows, crimson/amber emphasis strictly on broken rules or uncovered boundaries,
- * and single-click constraint / SARIF / Markdown exports.
- */
-import type { Loc } from '@salidium/views';
 import { useCallback, useEffect, useState } from 'react';
-import {
-  type AffectedTestsDto,
-  type ChangeReviewDto,
-  type ExplorerClient,
-  type ExportedConstraintsDto,
-  formatLocShort,
-  type ImpactPathDto,
+import type {
+  AffectedTestsDto,
+  ChangeReviewDto,
+  ExplorerClient,
+  ExportedConstraintsDto,
+  ImpactHopDto,
+  ImpactPathDto,
 } from '../../api/explorerClient.ts';
-import { FileLangMark, FileNameLabel } from '../FileLangMark.tsx';
-import { ActionSquircle } from './ActionSquircle.tsx';
-import { BlastRadiusPathMap } from './BlastRadiusPathMap.tsx';
-import { DataflowTraceExplorer } from './DataflowTraceExplorer.tsx';
-import { SoundnessBadge } from './UnderstandPanel.tsx';
+import { copyText } from '../../lib/copy.ts';
+import { Flows } from './Flows.tsx';
+import {
+  Command,
+  Few,
+  File,
+  Group,
+  Loading,
+  type OpenCode,
+  OpenRow,
+  Row,
+  Size,
+  Trouble,
+} from './parts.tsx';
+import { fileNames, placesOf } from './projectParts.ts';
 
-export interface ChangeReviewPanelProps {
-  client: ExplorerClient;
-  repoId: string;
-  refreshNonce?: number;
-  workspaceRepoIds?: string[];
-  onOpenPack: (opts: { title: string; locs?: Loc[]; query?: string }) => void;
-  onAnnounce: (msg: string) => void;
+type Answer = Awaited<ReturnType<ExplorerClient['changeReview']>>;
+
+/** Gives a file to the person as a download. */
+function save(name: string, text: string, type: string): void {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([text], { type }));
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1_000);
 }
 
+const EXPORTS = [
+  ['sarif', 'Save SARIF', 'application/sarif+json'],
+  ['markdown', 'Save Markdown', 'text/markdown;charset=utf-8'],
+] as const;
+
+/** What can be taken along: rules for an agent, and the edits as a report. */
+function Exports({
+  client,
+  repoId,
+  constraints,
+  isRead,
+  openCode,
+  tell,
+}: {
+  client: ExplorerClient;
+  repoId: string;
+  constraints: ExportedConstraintsDto | undefined;
+  /** Every edit was read, so that no rule can be missing. */
+  isRead: boolean;
+  openCode: OpenCode;
+  tell: (text: string) => void;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [said, setSaid] = useState('');
+  const say = (text: string) => {
+    setSaid(text);
+    tell(text);
+  };
+  const rules = constraints?.constraints ?? [];
+  return (
+    <Group title="Take along">
+      <div className="ex-acts">
+        <button
+          type="button"
+          className="sp-press"
+          aria-expanded={isOpen}
+          data-testid="export-constraints-btn"
+          title="What an agent should keep to when it goes on with these edits"
+          onClick={async () => {
+            setIsOpen((was) => !was);
+            if (isOpen || !constraints?.promptText) return;
+            const done = (await copyText(constraints.promptText)) === 'copied';
+            say(done ? 'The constraints are copied.' : 'The browser did not copy the constraints.');
+          }}
+        >
+          Copy Constraints
+        </button>
+        {EXPORTS.map(([format, name, type]) => (
+          <button
+            key={format}
+            type="button"
+            className="sp-press"
+            data-testid={`export-${format}-btn`}
+            onClick={async () => {
+              try {
+                const { filename, content } = await client.exportChangeReview({ repoId, format });
+                save(filename, content, type);
+                say(`Saved as ${filename}.`);
+              } catch (cause) {
+                say(cause instanceof Error ? cause.message : 'The report could not be made.');
+              }
+            }}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      {said && (
+        <p className="sp-note" data-testid="review-export-status">
+          {said}
+        </p>
+      )}
+      {isOpen && (
+        <div data-testid="constraints-preview">
+          {rules.length === 0 && (
+            <p className="sp-note">
+              {isRead ? 'These edits need none.' : 'The edits that were read need none.'}
+            </p>
+          )}
+          {rules.map(({ id, rule, severity, evidence }) => (
+            <Row
+              key={id}
+              className="is-text"
+              name={rule}
+              end={severity}
+              act={
+                evidence.length > 0
+                  ? () => openCode({ title: 'Constraint', locs: evidence.slice(0, 3), note: rule })
+                  : undefined
+              }
+            />
+          ))}
+        </div>
+      )}
+    </Group>
+  );
+}
+
+function Tests({ of, openCode }: { of: AffectedTestsDto; openCode: OpenCode }) {
+  const { provedTests, heuristicTests, uncoveredEntrypoints, gaps = [], suggestedCommand } = of;
+  const tests = [...provedTests, ...heuristicTests];
+  const byName = new Set(heuristicTests);
+  return (
+    <>
+      {uncoveredEntrypoints.length > 0 && (
+        <Group title="Without a test">
+          <Few list={uncoveredEntrypoints}>
+            {({ path, reason, loc }) => (
+              <Row
+                key={path}
+                name={<File path={path} />}
+                note={reason}
+                act={() => openCode({ title: path, locs: [loc], note: reason })}
+              />
+            )}
+          </Few>
+        </Group>
+      )}
+      {(tests.length > 0 || suggestedCommand) && (
+        <Group title="Affected tests" testId="review-affected-tests-bar">
+          <Few list={tests}>
+            {(one) => (
+              <Row
+                key={one.path}
+                name={<File path={one.path} />}
+                end={byName.has(one) ? 'by name only' : undefined}
+                act={() => openCode({ title: one.path, locs: [{ ...one.loc, endLine: 120 }] })}
+              />
+            )}
+          </Few>
+          {suggestedCommand && (
+            <Command
+              text={suggestedCommand}
+              testId="minimal-test-command-preview"
+              copyId="copy-minimal-tests-btn"
+            />
+          )}
+          {gaps.length > 0 && (
+            <p className="sp-note">A test can be missing here. {gaps.join(' ')}</p>
+          )}
+        </Group>
+      )}
+    </>
+  );
+}
+
+/** How sure a step is. Nothing is said of one that the compiler proved. */
+const doubtOf = ({ backend, complete, openSites }: ImpactHopDto) => {
+  if (backend === 'links') return 'by contract';
+  if (backend === 'syntax') return 'by name only';
+  return complete && openSites === 0 ? undefined : `${openSites} unsure`;
+};
+
+/** What the edits can reach, with the way there. */
+function Reached({ of, openCode }: { of: ChangeReviewDto['blastRadius']; openCode: OpenCode }) {
+  const { transitiveImpactPaths: paths = [], affectedEntrypoints, notes = [] } = of;
+  const all: ImpactPathDto[] = paths.length
+    ? paths
+    : affectedEntrypoints.map((one) => ({
+        direction: 'reverse',
+        targetKind: one.kind,
+        targetLabel: one.label,
+        targetSubsystem: one.subsystem,
+        targetLoc: one.loc,
+        hopCount: one.minHops,
+        pathComplete: one.pathComplete,
+        totalOpenSites: one.openSites,
+        hops: one.shortestPath,
+      }));
+  if (all.length === 0 && notes.length === 0) return null;
+  return (
+    <Group title="Can be affected" testId="review-impact-paths">
+      <Few list={all}>
+        {({ targetLabel, targetLoc, hops, direction }) => (
+          <OpenRow
+            key={`${direction} ${targetLabel} ${targetLoc.path} ${targetLoc.startLine}`}
+            // The label names the file in brackets, which stands at the end of the line.
+            name={targetLabel.replace(` (${targetLoc.path})`, '')}
+            end={targetLoc.path.slice(targetLoc.path.lastIndexOf('/') + 1)}
+          >
+            {hops.map((hop) => (
+              <Row
+                key={`${hop.step} ${hop.nodeId}`}
+                testId="blast-hop-btn"
+                name={
+                  <>
+                    {hop.symbolName} <span className="ex-folder">{hop.path}</span>
+                  </>
+                }
+                end={doubtOf(hop)}
+                title={`${hop.path}:${hop.line}`}
+                act={() => openCode({ title: hop.symbolName, locs: [hop.loc] })}
+              />
+            ))}
+          </OpenRow>
+        )}
+      </Few>
+      {notes.map((one) => (
+        <p key={one} className="sp-note" data-testid="review-impact-note">
+          {one}
+        </p>
+      ))}
+    </Group>
+  );
+}
+
+/** What changed since the last commit, what it breaks and what it can reach. */
 export function ChangeReviewPanel({
   client,
   repoId,
-  refreshNonce = 0,
-  workspaceRepoIds,
-  onOpenPack,
-  onAnnounce,
-}: ChangeReviewPanelProps) {
-  const [review, setReview] = useState<ChangeReviewDto | null>(null);
-  const [affectedTests, setAffectedTests] = useState<AffectedTestsDto | null>(null);
-  const [constraints, setConstraints] = useState<ExportedConstraintsDto | null>(null);
-  const [showConstraints, setShowConstraints] = useState<boolean>(false);
-  const [copiedConstraints, setCopiedConstraints] = useState<boolean>(false);
-  const [copiedTestCmd, setCopiedTestCmd] = useState<boolean>(false);
-  const [exportStatus, setExportStatus] = useState<string | null>(null);
-  const [exportingFormat, setExportingFormat] = useState<'sarif' | 'markdown' | null>(null);
-  const [loading, setLoading] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const loadReview = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  edits = 0,
+  linked,
+  onOpenPack: openCode,
+  onAnnounce: tell,
+}: {
+  client: ExplorerClient;
+  repoId: string;
+  /** Counts the edits. With each of them it reads again. */
+  edits?: number;
+  linked?: readonly string[];
+  onOpenPack: OpenCode;
+  onAnnounce: (text: string) => void;
+}) {
+  const [answer, setAnswer] = useState<Answer>();
+  const [error, setError] = useState<string>();
+  const others = linked?.join(' ') ?? '';
+  const load = useCallback(async () => {
+    setError(undefined);
     try {
-      const res = await client.changeReview({
-        repoId,
-        ...(workspaceRepoIds && workspaceRepoIds.length > 0 ? { workspaceRepoIds } : {}),
-      });
-      setReview(res.review);
-      setAffectedTests(res.affectedTests ?? null);
-      setConstraints(res.constraints);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to run change review.');
-    } finally {
-      setLoading(false);
+      setAnswer(
+        await client.changeReview({
+          repoId,
+          ...(others ? { workspaceRepoIds: others.split(' ') } : {}),
+        }),
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The edits could not be read.');
     }
-  }, [client, repoId, workspaceRepoIds]);
+  }, [client, repoId, others]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: an edit asks again.
+  useEffect(() => void load(), [load, edits]);
 
-  useEffect(() => {
-    if (refreshNonce >= 0) void loadReview();
-  }, [loadReview, refreshNonce]);
-
-  const handleCopyTestCmd = async () => {
-    const cmd = affectedTests?.suggestedCommand;
-    if (!cmd) return;
-    try {
-      await navigator.clipboard?.writeText(cmd);
-      setCopiedTestCmd(true);
-      onAnnounce('Copied affected test command');
-      setTimeout(() => setCopiedTestCmd(false), 2_000);
-    } catch {
-      onAnnounce(`Test command: ${cmd}`);
-    }
-  };
-
-  const handleExportFormat = async (format: 'sarif' | 'markdown') => {
-    setExportingFormat(format);
-    setExportStatus(null);
-    try {
-      const res = await client.exportChangeReview({ repoId, format });
-      try {
-        await navigator.clipboard?.writeText(res.content);
-      } catch {
-        // Clipboard may be unavailable in headless environments
-      }
-      if (typeof window !== 'undefined' && typeof Blob !== 'undefined') {
-        const mime = format === 'sarif' ? 'application/sarif+json' : 'text/markdown;charset=utf-8';
-        const blob = new Blob([res.content], { type: mime });
-        const href = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = href;
-        a.download = res.filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(href), 1_000);
-      }
-      const label = format === 'sarif' ? 'SARIF 2.1.0' : 'Markdown';
-      setExportStatus(`Exported ${label} (${res.filename})`);
-      onAnnounce(`Exported ${label}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : `Failed to export ${format}.`);
-    } finally {
-      setExportingFormat(null);
-    }
-  };
-
-  const handleExportConstraints = async () => {
-    setShowConstraints((v) => !v);
-    if (constraints?.promptText) {
-      try {
-        await navigator.clipboard?.writeText(constraints.promptText);
-        setCopiedConstraints(true);
-        onAnnounce(`Copied ${constraints.constraints.length} constraints`);
-        setTimeout(() => setCopiedConstraints(false), 2_000);
-      } catch {
-        onAnnounce(`Opened ${constraints.constraints.length} constraints`);
-      }
-    }
-  };
-
-  if (loading && !review) {
-    return <p className="ex-quiet">Analyzing working tree diff...</p>;
-  }
-  if (error) {
-    return (
-      <div className="ex-alert" role="alert">
-        {error}
-      </div>
-    );
-  }
-  if (!review) return null;
-
-  const s = review.summary;
+  if (error) return <Trouble text={error} again={load} />;
+  if (!answer) return <Loading />;
+  const { review, affectedTests, constraints } = answer;
+  const { changedFiles, blastRadius, contractDiffs, soundnessDeltas, summary } = review;
+  const broken = review.invariantReport?.violations ?? [];
+  const gone = blastRadius.stillUsed ?? [];
+  const flows = review.dataflowFindings ?? [];
   const notRead = review.notRead ?? [];
-  const testGapsCount =
-    s.testGapsCount ?? s.boundaryTestGapsCount ?? review.boundaryTestGaps.length;
-
+  const nameOf = fileNames(changedFiles.map(({ path }) => path));
+  const isClean = changedFiles.length === 0;
   return (
-    <div className="ex-view-stack" data-testid="explorer-review-panel">
-      {/* Calm plain-English studio header with inline hairline-icon ActionSquircles */}
-      <div className="ex-page-head ex-page-head--stacked">
-        <div className="ex-list-headline">
-          <h2 className="ex-page-title">
-            {review.dirty ? 'Working tree diff' : 'Clean working tree'}
-          </h2>
-          {s.riskLevel !== 'low' && (
-            <span
-              className={`ex-text-flag ${s.riskLevel === 'high' ? 'is-violation' : 'is-partial'} mono`}
-              data-testid="review-risk-badge"
-            >
-              {s.riskLevel} risk
-            </span>
-          )}
-        </div>
-        <p className="ex-inspector-cue">
-          {s.changedFiles} {s.changedFiles === 1 ? 'file' : 'files'} changed
-          {s.invariantViolationsCount > 0
-            ? `, ${s.invariantViolationsCount} broken ${s.invariantViolationsCount === 1 ? 'rule' : 'rules'}`
-            : ''}
-          {s.contractDiffsCount > 0
-            ? `, ${s.contractDiffsCount} contract ${s.contractDiffsCount === 1 ? 'diff' : 'diffs'}`
-            : ''}
-          {testGapsCount > 0
-            ? `, ${testGapsCount} test ${testGapsCount === 1 ? 'gap' : 'gaps'}`
-            : ''}
-          {notRead.length > 0 ? `, ${notRead.length} not read to the end` : ''}.{' '}
-          <span className="ex-inline-unit">
-            Use&nbsp;
-            <ActionSquircle
-              label={copiedConstraints ? 'copied constraints' : 'export constraints'}
-              explanation="Copy agent guardrails derived from this diff and preview them below."
-              tone="spatial"
-              icon="copy"
-              count={constraints?.constraints.length}
-              onClick={() => void handleExportConstraints()}
-              testId="export-constraints-btn"
-            />
-            ,
-          </span>{' '}
-          <span className="ex-inline-unit">
-            <ActionSquircle
-              label="export SARIF"
-              explanation="Download and copy a SARIF 2.1.0 findings report."
-              tone="neutral"
-              icon="save"
-              disabled={exportingFormat !== null}
-              onClick={() => void handleExportFormat('sarif')}
-              testId="export-sarif-btn"
-            />
-            ,
-          </span>{' '}
-          or{' '}
-          <span className="ex-inline-unit">
-            <ActionSquircle
-              label="export Markdown"
-              explanation="Download and copy a Markdown review summary."
-              tone="neutral"
-              icon="record"
-              disabled={exportingFormat !== null}
-              onClick={() => void handleExportFormat('markdown')}
-              testId="export-markdown-btn"
-            />
-            .
-          </span>
-        </p>
-      </div>
-
-      {exportStatus && (
-        <p className="ex-quiet mono" data-testid="review-export-status">
-          {exportStatus}
-        </p>
-      )}
-
-      {notRead.length > 0 && (
-        <section className="ex-section-block" aria-label="Not read to the end">
-          <div className="ex-section-bar">
-            <h3 className="ex-section-label">Not read to the end ({notRead.length})</h3>
-          </div>
-          <p className="ex-row-desc">This page can miss what is in them or depends on them.</p>
-          <div className="ex-hairline-list" data-testid="review-not-read">
-            {notRead.map((edit) => (
-              <div key={`${edit.path ?? ''}:${edit.reason}`} className="ex-list-row">
-                <div className="ex-list-main">
-                  <div className="ex-list-headline mono">
-                    <span className="ex-row-title">{edit.path ?? 'The folder'}</span>
-                  </div>
-                  <p className="ex-row-desc">{edit.reason}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Exported constraints preview */}
-      {showConstraints && constraints && (
-        <section
-          className="ex-section-block"
-          aria-label="Exported structural constraints"
-          data-testid="constraints-preview"
-        >
-          <div className="ex-section-bar">
-            <h3 className="ex-section-label">
-              Agent constraints ({constraints.constraints.length})
-            </h3>
-            <button type="button" className="btn" onClick={() => setShowConstraints(false)}>
-              Hide
-            </button>
-          </div>
-          {constraints.constraints.length === 0 ? (
-            <p className="ex-quiet">
-              {notRead.length === 0
-                ? 'No blocking constraints for this diff.'
-                : 'No blocking constraints in the edits that were read.'}
-            </p>
-          ) : (
-            <div className="ex-hairline-list">
-              {constraints.constraints.map((c) => (
-                <div key={c.id} className={`ex-list-row ${c.severity === 'must' ? 'is-high' : ''}`}>
-                  <div className="ex-list-main">
-                    <div className="ex-list-headline">
-                      <span
-                        className={`ex-sev-dot is-${c.severity === 'must' ? 'high' : 'medium'}`}
-                        aria-hidden="true"
-                      />
-                      <span className="ex-row-title">{c.rule}</span>
-                      <span className="ex-quiet mono">{c.category}</span>
-                    </div>
-                  </div>
-                  {c.evidence[0] && (
-                    <button
-                      type="button"
-                      className="ex-loc-link mono"
-                      onClick={() =>
-                        onOpenPack({ title: `Constraint ${c.id}`, locs: c.evidence.slice(0, 3) })
-                      }
-                    >
-                      {formatLocShort(c.evidence[0])}
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Broken rules (Invariant violations) */}
-      {review.invariantReport && review.invariantReport.violations.length > 0 && (
-        <section className="ex-section-block" aria-label="Broken rules">
-          <div className="ex-section-bar">
-            <h3 className="ex-section-label">
-              Broken rules ({review.invariantReport.violations.length})
-            </h3>
-          </div>
-          <div className="ex-hairline-list" data-testid="review-invariant-violations">
-            {review.invariantReport.violations.map((v) => (
-              <div
-                key={`${v.ruleId}-${v.message}-${v.evidence[0]?.path ?? ''}-${v.evidence[0]?.startLine ?? 0}`}
-                className="ex-list-row is-high"
-              >
-                <div className="ex-list-main">
-                  <div className="ex-list-headline">
-                    <span className="ex-sev-dot is-high" aria-hidden="true" />
-                    <span className="mono ex-row-title">{v.ruleId}</span>
-                  </div>
-                  <p className="ex-row-desc">{v.message}</p>
-                </div>
-                {v.evidence[0] && (
-                  <button
-                    type="button"
-                    className="ex-loc-link mono"
-                    onClick={() =>
-                      onOpenPack({ title: `Rule ${v.ruleId}`, locs: v.evidence.slice(0, 3) })
-                    }
-                  >
-                    {formatLocShort(v.evidence[0])}
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Affected tests & uncovered boundaries */}
-      {affectedTests && (
-        <section
-          className="ex-section-block"
-          aria-label="Affected tests"
-          data-testid="review-affected-tests-bar"
-        >
-          <div className="ex-section-bar">
-            <h3 className="ex-section-label">
-              Affected tests
-              <span className="ex-quiet mono" style={{ marginLeft: 8, fontWeight: 400 }}>
-                <span data-testid="affected-tests-proved-count">
-                  {affectedTests.provedTests.length} proved
-                </span>{' '}
-                ·{' '}
-                <span data-testid="affected-tests-heuristic-count">
-                  {affectedTests.heuristicTests.length} heuristic
-                </span>{' '}
-                ·{' '}
-                <span
-                  className={affectedTests.uncoveredEntrypoints.length > 0 ? 'ex-partial-text' : ''}
-                  data-testid="affected-tests-uncovered-count"
-                >
-                  {affectedTests.uncoveredEntrypoints.length} uncovered
-                </span>
-              </span>
-            </h3>
-            {affectedTests.suggestedCommand && (
-              <button
-                type="button"
-                className="btn ex-btn-secondary"
-                onClick={() => void handleCopyTestCmd()}
-                data-testid="copy-minimal-tests-btn"
-              >
-                {copiedTestCmd ? 'Copied command' : 'Copy test command'}
-              </button>
+    <div className="ex-list" data-testid="explorer-review-panel">
+      <h2 className="sr-only">{review.dirty ? 'Edits' : 'Clean working tree'}</h2>
+      {broken.length > 0 && (
+        <Group title="Broken rules" testId="review-invariant-violations">
+          <Few list={broken}>
+            {({ ruleId, message, evidence }) => (
+              <Row
+                key={`${ruleId} ${message} ${evidence[0]?.path} ${evidence[0]?.startLine}`}
+                className="is-bad is-text"
+                name={message}
+                title={ruleId}
+                act={
+                  evidence.length > 0
+                    ? () => openCode({ title: ruleId, locs: evidence.slice(0, 3), note: message })
+                    : undefined
+                }
+              />
             )}
-          </div>
-
-          {affectedTests.suggestedCommand && (
-            <div
-              className="ex-cmd-well mono"
-              data-testid="minimal-test-command-preview"
-              // biome-ignore lint/a11y/noNoninteractiveTabindex: horizontally scrollable command requires keyboard focus
-              tabIndex={0}
-            >
-              {affectedTests.suggestedCommand}
-            </div>
-          )}
-
-          {affectedTests.gaps && affectedTests.gaps.length > 0 && (
-            <p className="ex-row-desc">
-              A test can be missing from this list. {affectedTests.gaps.join(' ')}
-            </p>
-          )}
-
-          {(affectedTests.uncoveredEntrypoints.length > 0 ||
-            affectedTests.provedTests.length > 0 ||
-            affectedTests.heuristicTests.length > 0) && (
-            <div className="ex-hairline-list">
-              {/* Surface uncovered entrypoints FIRST (calm left-hairline emphasis, zero noisy dots) */}
-              {affectedTests.uncoveredEntrypoints.slice(0, 6).map((u) => (
-                <div key={`uncov-${u.path}`} className="ex-list-row is-gap">
-                  <div className="ex-list-main">
-                    <div className="ex-list-headline">
-                      <span className="mono ex-row-title">{u.path}</span>
-                      <span className="ex-text-flag is-partial mono">0 tests</span>
-                    </div>
-                    <p className="ex-row-desc">{u.reason}</p>
-                  </div>
-                  <button
-                    type="button"
-                    className="ex-loc-link mono"
-                    onClick={() => onOpenPack({ title: u.path, locs: [u.loc] })}
-                  >
-                    {formatLocShort(u.loc)}
-                  </button>
-                </div>
-              ))}
-              {/* Clean proved & heuristic tests remain calm monochrome */}
-              {affectedTests.provedTests.slice(0, 6).map((t) => (
-                <div key={`proved-${t.path}`} className="ex-list-row">
-                  <div className="ex-list-main">
-                    <div className="ex-list-headline">
-                      <span className="mono ex-row-title">{t.path}</span>
-                      <span className="ex-quiet mono">proved</span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="ex-loc-link mono"
-                    onClick={() => onOpenPack({ title: t.path, locs: [t.loc] })}
-                  >
-                    {formatLocShort(t.loc)}
-                  </button>
-                </div>
-              ))}
-              {affectedTests.heuristicTests.slice(0, 4).map((t) => (
-                <div key={`heur-${t.path}`} className="ex-list-row">
-                  <div className="ex-list-main">
-                    <div className="ex-list-headline">
-                      <span className="mono ex-row-title">{t.path}</span>
-                      <span className="ex-quiet mono">heuristic</span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="ex-loc-link mono"
-                    onClick={() => onOpenPack({ title: t.path, locs: [t.loc] })}
-                  >
-                    {formatLocShort(t.loc)}
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
+          </Few>
+        </Group>
       )}
-
-      {/* Boundary Dataflow in diff */}
-      {(review.dataflowFindings?.length || review.summary.dataflowScope) && (
-        <DataflowTraceExplorer
-          findings={review.dataflowFindings ?? []}
-          total={review.summary.dataflowFindingsCount}
-          scope={review.summary.dataflowScope}
-          heading="Boundary dataflow in diff"
-          onOpenPack={onOpenPack}
+      {gone.length > 0 && (
+        <Group title="Gone but still used">
+          <Few list={gone}>
+            {({ name, path, uses }) => (
+              <Row
+                key={`${path} ${name}`}
+                name={name === path ? <File path={path} /> : name}
+                title={path}
+                note={`Used in ${[...new Set(uses.map((one) => one.path))].join(', ')}`}
+                act={() => openCode({ title: name, locs: uses.slice(0, 6) })}
+              />
+            )}
+          </Few>
+        </Group>
+      )}
+      <Group title="Changed files">
+        {isClean && (
+          <p className="sp-note">
+            {review.dirty ? 'No edit that could be read.' : 'Working tree matches committed HEAD.'}
+          </p>
+        )}
+        <Few list={changedFiles} most={12}>
+          {(file) => {
+            const { path, status, addedLines, removedLines } = file;
+            const isGone = status === 'deleted';
+            return (
+              <Row
+                key={path}
+                name={nameOf(path)}
+                title={path}
+                end={
+                  isGone ? (
+                    'deleted'
+                  ) : (
+                    <>
+                      {status === 'added' && 'new '}
+                      <Size added={addedLines} removed={removedLines} />
+                    </>
+                  )
+                }
+                act={isGone ? undefined : () => openCode({ title: path, locs: placesOf(file) })}
+              />
+            );
+          }}
+        </Few>
+      </Group>
+      {affectedTests && <Tests of={affectedTests} openCode={openCode} />}
+      <Reached of={blastRadius} openCode={openCode} />
+      {contractDiffs.length > 0 && (
+        <Group title="Contracts" testId="contract-diff-table">
+          <Few list={contractDiffs}>
+            {({ change, kind, role, key, beforeLoc, afterLoc }) => {
+              const loc = afterLoc ?? beforeLoc;
+              return (
+                <Row
+                  key={`${change} ${kind} ${role} ${key} ${loc?.path} ${loc?.startLine}`}
+                  name={key}
+                  title={`${kind}, ${role}`}
+                  end={change}
+                  act={afterLoc && (() => openCode({ title: key, locs: [afterLoc] }))}
+                />
+              );
+            }}
+          </Few>
+        </Group>
+      )}
+      {soundnessDeltas.length > 0 && (
+        <Group title="Unsure calls">
+          <Few list={soundnessDeltas}>
+            {({ name, path, loc, beforeOpen, afterOpen }) => (
+              <Row
+                key={`${name} ${path} ${loc.startLine}`}
+                name={name}
+                title={path}
+                end={`${beforeOpen} to ${afterOpen}`}
+                act={() => openCode({ title: name, locs: [loc] })}
+              />
+            )}
+          </Few>
+        </Group>
+      )}
+      {(flows.length > 0 || summary.dataflowScope) && (
+        <Flows
+          title="Data flows in these edits"
+          list={flows}
+          total={summary.dataflowFindingsCount}
+          scope={summary.dataflowScope}
+          openCode={openCode}
         />
       )}
-
-      {/* Contract Boundary Diffs */}
-      {review.contractDiffs.length > 0 && (
-        <section className="ex-section-block" aria-label="Contract diffs">
-          <div className="ex-section-bar">
-            <h3 className="ex-section-label">Contract diffs ({review.contractDiffs.length})</h3>
-          </div>
-          <div className="ex-table-wrap">
-            <table className="ex-table" data-testid="contract-diff-table">
-              <thead>
-                <tr>
-                  <th>Change</th>
-                  <th>Kind</th>
-                  <th>Key</th>
-                  <th>Location</th>
-                </tr>
-              </thead>
-              <tbody>
-                {review.contractDiffs.slice(0, 20).map((cd) => {
-                  const loc = cd.afterLoc ?? cd.beforeLoc;
-                  return (
-                    <tr
-                      key={`${cd.change}-${cd.kind}-${cd.role}-${cd.key}-${loc?.path ?? ''}-${loc?.startLine ?? 0}`}
-                    >
-                      <td className="mono">{cd.change}</td>
-                      <td className="mono ex-quiet">
-                        {cd.kind} · {cd.role}
-                      </td>
-                      <td className="mono">{cd.key}</td>
-                      <td>
-                        {loc ? (
-                          <button
-                            type="button"
-                            className="ex-loc-link mono"
-                            onClick={() => onOpenPack({ title: cd.key, locs: [loc] })}
-                          >
-                            {formatLocShort(loc)}
-                          </button>
-                        ) : (
-                          <span className="ex-quiet mono">removed</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-
-      {/* Soundness deltas */}
-      {review.soundnessDeltas.length > 0 && (
-        <section className="ex-section-block" aria-label="Soundness deltas">
-          <div className="ex-section-bar">
-            <h3 className="ex-section-label">
-              Soundness changes ({review.soundnessDeltas.length})
-            </h3>
-          </div>
-          <div className="ex-hairline-list">
-            {review.soundnessDeltas.map((sd) => (
-              <div key={`${sd.name}-${sd.path}-${sd.loc.startLine}`} className="ex-list-row">
-                <div className="ex-list-main">
-                  <span className="mono ex-row-title">{sd.name}</span>
-                  <span className="ex-quiet mono">
-                    open: {sd.beforeOpen} -&gt; {sd.afterOpen}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="ex-loc-link mono"
-                  onClick={() => onOpenPack({ title: sd.name, locs: [sd.loc] })}
-                >
-                  {formatLocShort(sd.loc)}
-                </button>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {(review.blastRadius.notes ?? []).map((note) => (
-        <p key={note} className="ex-quiet" data-testid="review-impact-note">
-          {note}
-        </p>
-      ))}
-
-      {/* Impact paths */}
-      {(() => {
-        const paths: ImpactPathDto[] =
-          review.blastRadius.transitiveImpactPaths &&
-          review.blastRadius.transitiveImpactPaths.length > 0
-            ? review.blastRadius.transitiveImpactPaths
-            : review.blastRadius.affectedEntrypoints.map((ep) => ({
-                direction: 'reverse' as const,
-                targetKind: ep.kind,
-                targetLabel: ep.label,
-                targetSubsystem: ep.subsystem,
-                targetLoc: ep.loc,
-                hopCount: ep.minHops,
-                pathComplete: ep.pathComplete,
-                totalOpenSites: ep.openSites,
-                hops: ep.shortestPath,
-              }));
-        if (paths.length === 0) return null;
-        return (
-          <section className="ex-section-block" aria-label="Impact paths">
-            {review.blastRadius.transitiveSoundness && (
-              <div className="ex-section-bar">
-                <span className="ex-quiet mono">
-                  {review.blastRadius.impactedFiles.length} impacted files across{' '}
-                  {review.blastRadius.impactedSubsystems.length} modules
-                </span>
-                <SoundnessBadge
-                  backend={review.blastRadius.transitiveSoundness.backend}
-                  complete={review.blastRadius.transitiveSoundness.complete}
-                  openSites={review.blastRadius.transitiveSoundness.openSites}
-                />
-              </div>
+      {notRead.length > 0 && (
+        <Group title={`Not read to the end (${notRead.length})`} testId="review-not-read">
+          <Few list={notRead}>
+            {({ path, reason }) => (
+              <Row
+                key={`${path} ${reason}`}
+                name={path ? <File path={path} /> : 'The folder'}
+                title={path ?? undefined}
+                note={reason}
+              />
             )}
-            <BlastRadiusPathMap
-              paths={paths}
-              affectedSubsystems={review.blastRadius.impactedSubsystems}
-              maxDepth={review.blastRadius.maxImpactDepth}
-              title="Shortest impact paths"
-              onOpenPack={onOpenPack}
-              testId="review-impact-paths"
-            />
-          </section>
-        );
-      })()}
-
-      {/* Deleted files and removed names that something still uses */}
-      {review.blastRadius.stillUsed && review.blastRadius.stillUsed.length > 0 && (
-        <section className="ex-section-block" aria-label="Gone but still used">
-          <div className="ex-section-bar">
-            <h3 className="ex-section-label">
-              Gone but still used ({review.blastRadius.stillUsed.length})
-            </h3>
-          </div>
-          <div className="ex-hairline-list">
-            {review.blastRadius.stillUsed.slice(0, 12).map((gone) => (
-              <div key={`${gone.path}:${gone.name}`} className="ex-list-row is-gap">
-                <div className="ex-list-main">
-                  <span className="mono ex-row-title">
-                    {gone.name === gone.path ? gone.path : `${gone.name} of ${gone.path}`}
-                  </span>
-                  <p className="ex-row-desc">
-                    Used in{' '}
-                    {gone.uses
-                      .slice(0, 20)
-                      .map((l) => l.path)
-                      .join(', ')}
-                    {gone.uses.length > 20 && `, and ${gone.uses.length - 20} more`}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="ex-loc-link mono"
-                  onClick={() => onOpenPack({ title: gone.name, locs: gone.uses.slice(0, 6) })}
-                >
-                  {gone.uses[0] ? formatLocShort(gone.uses[0]) : 'View'}
-                </button>
-              </div>
-            ))}
-          </div>
-        </section>
+          </Few>
+          <p className="sp-note">What is in them or depends on them can be missing here.</p>
+        </Group>
       )}
-
-      {/* Changed files */}
-      <section className="ex-section-block" aria-label="Changed files">
-        <div className="ex-section-bar">
-          <h3 className="ex-section-label">Changed files ({review.changedFiles.length})</h3>
-        </div>
-        {review.changedFiles.length === 0 ? (
-          <p className="ex-quiet">
-            {!review.dirty ? 'Working tree matches committed HEAD.' : 'No edit that could be read.'}
-          </p>
-        ) : (
-          <div className="ex-hairline-list">
-            {review.changedFiles.slice(0, 40).map((cf) => (
-              <div key={cf.path} className="ex-list-row">
-                <div className="ex-list-main">
-                  <div className="ex-list-headline mono">
-                    <span className="ex-quiet">{cf.status}</span>
-                    <FileLangMark path={cf.path} />
-                    <span className="ex-row-title">
-                      <FileNameLabel name={cf.path} path={cf.path} />
-                    </span>
-                  </div>
-                </div>
-                <div className="ex-row-end mono">
-                  <span className="ex-quiet">
-                    <span className="add">+{cf.addedLines}</span>{' '}
-                    <span className="del">-{cf.removedLines}</span>
-                  </span>
-                  <button
-                    type="button"
-                    className="ex-loc-link"
-                    onClick={() => onOpenPack({ title: cf.path, locs: [cf.loc] })}
-                  >
-                    View
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+      {!isClean && (
+        <Exports
+          client={client}
+          repoId={repoId}
+          constraints={constraints}
+          isRead={notRead.length === 0}
+          openCode={openCode}
+          tell={tell}
+        />
+      )}
     </div>
   );
 }

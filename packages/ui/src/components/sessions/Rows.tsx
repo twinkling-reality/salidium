@@ -1,7 +1,7 @@
 import type { Found, SessionRow, SessionSummary } from '@salidium/protocol';
 import { Component, type ReactNode, type RefObject, type SyntheticEvent, useEffect } from 'react';
 import { useAppStore } from '../../store/appStore.ts';
-import { openExplorer } from '../explorer/place.ts';
+import { openExplorer, useFolderIds } from '../explorer/place.ts';
 import { Icon } from '../Icon.tsx';
 import { NAMES } from '../names.ts';
 import { Ending } from '../session/parts.tsx';
@@ -192,14 +192,22 @@ class Still extends Component<StillProps> {
   }
 }
 
+const NONE: readonly string[] = [];
+
 /** The name of a group. That of a project opens its code. */
-function Title({ of: { title, code } }: { of: Section }) {
+function Title({ of: { title, code }, repo }: { of: Section; repo?: string }) {
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
+  const ids = useFolderIds(repo && code ? [code] : NONE);
   const name = <span className="sp-group-title">{title}</span>;
   if (!code || paired) return <h2>{name}</h2>;
   return (
     <h2>
-      <button type="button" title={NAMES.openCode} onClick={() => openExplorer(code)}>
+      <button
+        type="button"
+        title={NAMES.openCode}
+        aria-current={(repo && ids.get(code) === repo) || undefined}
+        onClick={() => openExplorer(code)}
+      >
         {name}
         <Ending>{NAMES.openCode}</Ending>
         <Icon name="map" />
@@ -215,6 +223,7 @@ export function Rows({
   found,
   current,
   around = current,
+  repo,
 }: {
   box: RefObject<HTMLElement | null>;
   groups: readonly Group[];
@@ -224,6 +233,8 @@ export function Rows({
   current?: string;
   /** The session from which the person came. It is never folded away. */
   around?: string;
+  /** The project whose code is open. */
+  repo?: string;
 }) {
   const held = useList((s) => s.held);
   const open = useList((s) => s.open);
@@ -273,7 +284,7 @@ export function Rows({
         : Math.max(MOST, open.includes(key) ? MOST : list.findLastIndex(isHeld) + 1);
     return (
       <section className="sp-group" key={key}>
-        <Title of={one} />
+        <Title of={one} repo={repo} />
         {rows(list.slice(0, cut))}
         {list.length > cut && (
           <Others id={key} summary={`${list.length - cut} More`}>

@@ -22,7 +22,7 @@ export function FirstRun() {
       </div>
       <NoticeLine />
       <main className="sp-main sp-pane session-content" tabIndex={-1}>
-        <div className="sp-begin">
+        <div className="sp-begin first-run">
           <BrandMark size={30} decorative />
           <h1>{NAMES.noSessions}</h1>
           {reading && <p className="sp-note">{reading}</p>}
@@ -35,9 +35,16 @@ export function FirstRun() {
               </CopyPress>
             </>
           )}
-          <a className="sp-out" href={DOCS} target="_blank" rel="noreferrer">
-            {LABELS.documentation}
-          </a>
+          <p className="sp-begin-more">
+            {!paired && (
+              <a className="sp-out" href="#/explore">
+                {NAMES.openProject}
+              </a>
+            )}
+            <a className="sp-out" href={DOCS} target="_blank" rel="noreferrer">
+              {LABELS.documentation}
+            </a>
+          </p>
         </div>
       </main>
     </div>

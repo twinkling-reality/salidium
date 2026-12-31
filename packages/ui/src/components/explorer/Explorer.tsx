@@ -1,33 +1,39 @@
 import { LABELS } from '@salidium/core/facts';
-import { lazy, Suspense } from 'react';
-import { Loading } from '../Loading.tsx';
-import { Press, Presses } from '../panelParts.tsx';
-import { Bar } from '../session/Bar.tsx';
+import { lazy, type ReactNode, Suspense } from 'react';
+import { Unseen } from '../session/parts.tsx';
+import { SessionsBeside } from '../sessions/SessionsPage.tsx';
+
+/** The frame of the Explorer, for what stands there in its place. */
+const Sheet = ({ beside, children }: { beside?: ReactNode; children: ReactNode }) => (
+  <div className="sp sp-shell">
+    {beside}
+    <div className="sp-pane">
+      <main className="sp-main sp-session" tabIndex={-1}>
+        <div className="sp-read">{children}</div>
+      </main>
+    </div>
+  </div>
+);
 
 /**
  * Stands in the place of the Explorer when its part of the program did not come. An update gives that
  * part another name, and a page that stayed open over it knows only the old one. A browser may keep
  * the failure too, so what helps is a new page.
  */
-function NotLoaded() {
-  return (
-    <div className="sp">
-      <Bar title={LABELS.explorer}>{null}</Bar>
-      <main className="sp-main sp-list">
-        <div role="alert">
-          <h1 className="sp-request">The Explorer was not loaded</h1>
-          <p>
-            Salidium may have been updated since this page was opened. Reload the page to open the
-            Explorer.
-          </p>
-          <Presses>
-            <Press act={() => window.location.reload()}>{LABELS.reload}</Press>
-          </Presses>
-        </div>
-      </main>
+const NotLoaded = () => (
+  <Sheet>
+    <div className="sp-says" role="alert">
+      <h1 className="sp-request">The Explorer was not loaded</h1>
+      <p>Salidium may have been updated since this page was opened.</p>
+      <button type="button" className="sp-act" onClick={() => window.location.reload()}>
+        {LABELS.reload}
+      </button>
+      <a className="sp-out" href="#/">
+        {LABELS.sessions}
+      </a>
     </div>
-  );
-}
+  </Sheet>
+);
 
 /** Its styles are a file of their own and come first. Whichever of the two is gone, it is caught here. */
 async function load() {
@@ -46,9 +52,12 @@ export function Explorer({ now }: { now: number }) {
   return (
     <Suspense
       fallback={
-        <main className="main-empty">
-          <Loading label="Loading explorer" size="md" />
-        </main>
+        <Sheet beside={<SessionsBeside now={now} />}>
+          <p className="sp-says" role="status">
+            <span className="sp-works" aria-hidden="true" />
+            <Unseen>Loading explorer</Unseen>
+          </p>
+        </Sheet>
       }
     >
       <Frame now={now} />

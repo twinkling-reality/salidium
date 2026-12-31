@@ -112,6 +112,10 @@ export function steady(change: () => void, pressed?: Element | null): void {
   if (from !== to && mayMove()) travel(record, words, from, to);
 }
 
+/** Brings something into sight, where the change before moved it out of it. */
+export const bringIntoSight = (one?: Element | null): void =>
+  one?.scrollIntoView({ block: 'nearest', behavior: mayMove() ? 'smooth' : 'auto' });
+
 /** Opens a fold with all that it stands in, or closes it. Another line of its kind closes for it. */
 export function turn(fold: HTMLDetailsElement, open: boolean, pressed: Element = fold): void {
   const inside = fold.querySelector<HTMLElement>(':scope > .sp-inside');
