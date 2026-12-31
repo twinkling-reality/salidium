@@ -2,6 +2,8 @@ import './noEval.ts';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles/tokens.css';
+import './styles/base.css';
+import './styles/old.css';
 import './styles/primitives.css';
 import './styles/app.css';
 import './styles/gate.css';

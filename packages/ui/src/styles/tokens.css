@@ -1,103 +1,156 @@
 /*
- * The app shell. Everything above it (the scale, the palette, the corner family) lives in
- * `scale.css`, which the public site imports too. The rules below own the viewport and are true
- * only of the app: a marketing page that adopted them would lose the ability to scroll.
+ * The one set of values for Salidium and Salidium Live: type, corners, motion, glass and color.
+ * Everything that is drawn takes its values from here, so both programs can share this file.
  */
-@import "./scale.css";
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/geist-latin-ext.woff2") format("woff2");
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/geist-latin.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/geist-mono-latin-ext.woff2") format("woff2");
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/geist-mono-latin.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  color-scheme: light dark;
+
+  /* Type: six sizes, three weights (400, 500, 600) */
+  --font-sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", "SF Mono", ui-monospace, Menlo, monospace;
+  --text-s: 12px;
+  --text-m: 13px;
+  --text-l: 15px;
+  --text-lead: 17px;
+  --text-xl: 22px;
+  --text-title: 28px;
+
+  /* Corners, from the inside out */
+  --r-small: 6px;
+  --r-ctrl: 9px;
+  --r-inner: 12px;
+  --r-sheet: 18px;
+
+  /* Motion: what opens, what follows the pointer. None of it with Reduce Motion (base.css). */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --fast: 130ms;
+  --mid: 190ms;
+  --slow: 280ms;
+
+  /* Words, from the first to the last thing that is read. Each has at least 4.5 to 1 on every layer. */
+  --ink: light-dark(rgb(0 0 0 / 90%), rgb(255 255 255 / 95%));
+  --ink-2: light-dark(rgb(0 0 0 / 72%), rgb(255 255 255 / 76%));
+  --ink-3: light-dark(rgb(0 0 0 / 60%), rgb(255 255 255 / 60%));
+
+  /* What lies on a layer: a field or a pointed row, a chosen row, a hairline, a line that is read */
+  --wash: light-dark(rgb(0 0 0 / 4.5%), rgb(255 255 255 / 6%));
+  --wash-2: light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 10%));
+  --seam: light-dark(rgb(0 0 0 / 10%), rgb(255 255 255 / 10%));
+  --seam-2: light-dark(rgb(0 0 0 / 30%), rgb(255 255 255 / 26%));
+  /* The edge of what is filled in or chosen, 3 to 1 */
+  --edge: light-dark(rgb(0 0 0 / 46%), rgb(255 255 255 / 42%));
+
+  /*
+   * The layers. The frame carries the list and the record, the sheet carries what is read and is
+   * always the denser one. A browser tab has no wallpaper behind it, so here they are solid.
+   */
+  --frame: light-dark(#efeff2, #1e1e21);
+  --sheet: light-dark(#ffffff, #121214);
+  /* What lies over a page: a menu, the settings, the list of a narrow window */
+  --over: light-dark(#fbfbfc, #1b1b1e);
+
+  /* Light from above, and how far something stands off */
+  --rim:
+    inset 0 1px 0 light-dark(rgb(255 255 255 / 90%), rgb(255 255 255 / 9%)),
+    inset 0 0 0 0.5px light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 10%));
+  --lift:
+    0 1px 2px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 24%)),
+    0 10px 32px light-dark(rgb(0 0 0 / 8%), rgb(0 0 0 / 22%));
+  --float:
+    0 1px 5px light-dark(rgb(0 0 0 / 8%), rgb(0 0 0 / 20%)),
+    0 18px 48px light-dark(rgb(0 0 0 / 12%), rgb(0 0 0 / 40%));
+
+  /* The one press that leads on */
+  --fill: light-dark(rgb(0 0 0 / 86%), rgb(255 255 255 / 92%));
+  --on-fill: light-dark(#ffffff, #111113);
+
+  /* Color says something: a check failed, a line came or went, why it happened, how it was solved */
+  --bad: light-dark(#a8201a, #ff9c95);
+  --bad-on: light-dark(#8c1711, #ffc4be);
+  --add: light-dark(#0b6b3d, #6fe0ac);
+  --add-bg: light-dark(rgb(18 140 78 / 12%), rgb(82 217 154 / 13%));
+  --del: light-dark(#a82f28, #ff9a94);
+  --del-bg: light-dark(rgb(200 48 40 / 10%), rgb(255 105 97 / 13%));
+  --why: light-dark(#5f3dc4, #b9a3ff);
+  --how: light-dark(#0b6178, #74cbe6);
+
+  /* The keyboard */
+  --focus: light-dark(#0e64b8, #64c4ff);
+
+  /* A part of the code map */
+  --solid: light-dark(#f0f0f3, #26262a);
+  --solid-2: light-dark(#e6e6ea, #303035);
+  --line: light-dark(#d2d2d8, #3a3a40);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
 
 /*
- * The shell owns the viewport and every scroll inside it belongs to a named pane. The window may
- * never scroll: anything that escapes a pane's clipping is a bug, and without this it is a bug
- * that presents as a scrollbar into empty space rather than as anything anyone can diagnose.
+ * The Mac window lies on the wallpaper, which its material has made soft. It sets `data-glass`, and
+ * takes it away while the system is told to reduce transparency. Then the solid layers stand here.
  */
-html,
-body,
-#root {
-  height: 100%;
-  margin: 0;
-  overflow: hidden;
+:root[data-glass] {
+  --frame: light-dark(rgb(244 244 247 / 26%), rgb(20 20 23 / 26%));
+  --sheet: light-dark(rgb(255 255 255 / 78%), rgb(17 17 19 / 78%));
 }
 
-body {
-  background: var(--bg);
-  color: var(--text);
-  font-family: var(--font-sans);
-  font-size: var(--text-base);
-  font-weight: 400;
-  line-height: var(--leading);
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-}
-
-::selection {
-  background: var(--selection);
-  color: var(--text);
-}
-
-/* Restrained heading weight by default; primary session titles earn deliberate emphasis. */
-h1,
-h2,
-h3 {
-  margin: 0;
-  font-weight: 500;
-  letter-spacing: -0.018em;
-}
-
-strong,
-b {
-  font-weight: 480;
-}
-
-button,
-input,
-select {
-  font: inherit;
-  color: inherit;
-}
-
-button {
-  background: none;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
-}
-
-a {
-  color: var(--accent-text);
-  text-decoration: none;
-}
-
-/* IBM Plex Mono ships 400 and 700 only; lock mono text to 400 so it never snaps to heavy bold. */
-code,
-.mono {
-  font-family: var(--font-mono);
-  font-size: 0.94em;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
-
-/*
- * One ring, everywhere, and it follows the shape rather than imposing one.
- *
- * The accent is what this file declares and what `primitives.css` already draws on every button
- * and field; `scale.css` calls it "one accent for interaction", and focus is interaction. Two
- * rules in `app.css` had drifted to `--text` and are back on it.
- *
- * The radius is gone. It set every focused element to `--radius-sm`, which was invisible here
- * only by accident of source order: this file is imported before `primitives.css` and `app.css`,
- * so a control declaring its own corner later kept it, and a session row stayed at its 10px.
- * Anything given a radius earlier would have snapped to 6px on being tabbed to, which is exactly
- * what the site measured happening to its copy button, 14px to 5px. A ring is a ring; the shape
- * belongs to the box.
- */
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition: none !important;
-    animation: none !important;
+@media (prefers-contrast: more) {
+  :root,
+  :root[data-glass] {
+    --ink: light-dark(#000000, #ffffff);
+    --ink-2: light-dark(rgb(0 0 0 / 88%), rgb(255 255 255 / 92%));
+    --ink-3: light-dark(rgb(0 0 0 / 78%), rgb(255 255 255 / 82%));
+    --seam: light-dark(rgb(0 0 0 / 34%), rgb(255 255 255 / 34%));
+    --seam-2: light-dark(rgb(0 0 0 / 62%), rgb(255 255 255 / 58%));
+    --edge: light-dark(rgb(0 0 0 / 72%), rgb(255 255 255 / 70%));
+    --frame: light-dark(#ececef, #1c1c1f);
+    --sheet: light-dark(#ffffff, #0c0c0e);
+    --rim: inset 0 0 0 1px light-dark(rgb(0 0 0 / 34%), rgb(255 255 255 / 34%));
   }
 }
