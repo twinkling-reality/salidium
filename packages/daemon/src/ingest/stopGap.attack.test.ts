@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
 import { COLLECTION_GAP_LEDGER_FILE, readCollectionGapLedger } from './collectionGaps.ts';
-import { endStop, pauseCollection, resumeCollection } from './collectionState.ts';
+import { endStop, noteReadUntil, pauseCollection, resumeCollection } from './collectionState.ts';
 
 const DAY = 24 * 60 * 60_000;
 const ago = (days: number) => new Date(Date.now() - days * DAY);
@@ -104,7 +104,9 @@ describe('work a stop lost without a word', () => {
     expect(gaps).not.toEqual([]);
   });
 
-  it('is a gap too when Salidium crashed and was started 20 days later (also so on main)', async () => {
+  it('is a gap too when Salidium crashed and was started 20 days later', async () => {
+    // What a running Salidium writes down each minute is all that a crash leaves.
+    noteReadUntil(home, ago(20));
     work(1, 12, 'old-work');
     const { read, gaps } = await startAndRead();
     expect(read).toEqual(['newest-work']);

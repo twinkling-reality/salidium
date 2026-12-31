@@ -83,13 +83,14 @@ describe('the processes of a model call', () => {
 
   it('ends the call when the terminal of `salidium daemon` is closed', async () => {
     program('printf %s "$$" > "$SALIDIUM_HOME/child"\nexec /bin/sleep 30\n');
+    // It ends at the signals at which `salidium daemon` does. That the real one ends at a hangup is
+    // asked in daemonLaunch.test.ts of the CLI.
     const module = pathToFileURL(join(import.meta.dirname, 'explainerBackends.ts')).href;
     writeFileSync(
       join(root, 'daemon.mjs'),
       `const { resolveExplainerBackend } = await import(${JSON.stringify(module)});
 const backend = resolveExplainerBackend('codex', { PATH: ${JSON.stringify(root)}, SALIDIUM_EXPLAINER: 'codex' });
-process.on('SIGINT', () => process.exit(0));
-process.on('SIGTERM', () => process.exit(0));
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(0));
 await backend.generate({ prompt: 'p', evidence: 'e', schema: {}, timeoutMs: 25000 });
 `,
     );
