@@ -60,7 +60,7 @@ import {
   type SessionRow,
   sessionNotPicked,
 } from '../showSession.ts';
-import type { EngineCliIo, EngineCliOptions } from './engineCli.ts';
+import type { EngineCliOptions } from './engineCli.ts';
 import {
   cleanPrefixes,
   dataFlowLines,
@@ -73,6 +73,7 @@ import {
   notReadLines,
   notSearchedLines,
   type PreciseTelemetry,
+  plainIo,
   rulesNotSeenBut,
   sayPreciseNotes,
   scrubPayload,
@@ -860,10 +861,7 @@ export async function runVerifyCommand(
   const started = performance.now();
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
-  const io: EngineCliIo = options.io ?? {
-    out: (s) => process.stdout.write(s),
-    err: (s) => process.stderr.write(s),
-  };
+  const io = plainIo(options.io);
   const json = Boolean(options.json || argv.includes('--json'));
   const wrong = wrongGateFlag('verify', argv);
   if (wrong !== undefined) {

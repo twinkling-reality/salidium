@@ -48,6 +48,21 @@ export function plainLine(text: string): string {
   return text.replace(CONTROL, ' ');
 }
 
+/**
+ * Text with several lines, such as code of a repository, safe to print on a terminal. What a
+ * terminal would act on is spelled out, so a reader sees that it is there. JSON means the same
+ * with that spelling, so an answer in JSON can go through here too.
+ */
+export function plainText(text: string): string {
+  return text
+    .replaceAll('\r\n', '\n')
+    .replace(CONTROL, (sign) =>
+      sign === '\n' || sign === '\t'
+        ? sign
+        : `\\u${sign.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    );
+}
+
 /** Letters and signs that a terminal draws two columns wide. */
 const WIDE =
   /[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303e\uff01-\uff60\uffe0-\uffe6\p{Emoji_Presentation}]/u;

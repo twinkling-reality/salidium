@@ -86,6 +86,7 @@ import { runConsumerCommand } from './consumerCommand.ts';
 import { explanationMode } from './explanationMode.ts';
 import { nearestCommands } from './nearestCommands.ts';
 import { clearsPauseOnRun, startsDaemon } from './pauseOnRun.ts';
+import { plainText } from './render.ts';
 import { namedSession } from './showSession.ts';
 
 const HELP = `salidium: see each session of Claude Code and Codex on one page, instead of a transcript to scroll.
@@ -792,7 +793,7 @@ main(process.argv.slice(2)).then(
     process.stderr.write(
       isTimeout(err)
         ? NOT_IN_TIME
-        : (noFolder(err) ?? `${err instanceof Error ? err.message : String(err)}\n`),
+        : (noFolder(err) ?? `${plainText(err instanceof Error ? err.message : String(err))}\n`),
     );
     process.exitCode = 1;
   },
