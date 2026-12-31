@@ -906,7 +906,7 @@ const notFound = (req: JsonRpcRequest, text: string) =>
 
 /** Why there is no answer, without the folders of this disk that an error can name. */
 function whyNoAnswer(error: unknown, home: string, cwd: string | undefined): string {
-  const reason = error instanceof Error ? error.message : String(error);
+  const reason = (error instanceof Error ? error.message : String(error)).replace(/\.$/, '');
   const damaged = storeDamage(error)
     ? '. The store of the recorded sessions is damaged, and `npx salidium status` says what to do'
     : '';
