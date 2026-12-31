@@ -142,6 +142,7 @@ import { createHttpServer, type HttpServerDeps } from './server/httpServer.ts';
 import { RawRecords } from './server/rawRecord.ts';
 import { HistoryCleaning } from './sessions/historyCleaning.ts';
 import { HistoryWarmup } from './sessions/historyWarmup.ts';
+import { RecentChecks } from './sessions/recentChecks.ts';
 import { FULL_DISK_POLL_MS } from './sessions/rest.ts';
 import { effectiveCadence } from './sessions/sessionCoordinator.ts';
 import { SessionPages } from './sessions/sessionPage.ts';
@@ -1006,28 +1007,10 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   );
   const companionAuth = new CompanionCredentialVerifier(config.home, (reason) => log.warn(reason));
   const companionConfig = companionConfigReader(config.home);
-  const scanRecentSessionVerifications = () => {
-    let designChecks = 0;
-    let visualCaptures = 0;
-    for (const summary of registry.listSessions().slice(0, 32)) {
-      const state = registry.peek(summary.id)?.state ?? registry.readSession(summary.id)?.state;
-      if (!state) continue;
-      for (const v of state.verifications) {
-        const isNoru =
-          v.runner === 'noru' || v.command.startsWith('noru:') || v.visualObservation !== undefined;
-        if (isNoru) {
-          visualCaptures += 1;
-        } else if (v.method === 'design') {
-          designChecks += 1;
-        }
-      }
-    }
-    return { designChecks, visualCaptures };
-  };
+  const recentChecks = new RecentChecks({ registry, store, isPaused: backgroundWorkIsPaused });
   const triadBridge = new TriadBridge({
     userHome: config.userHome,
-    designChecksCount: () => scanRecentSessionVerifications().designChecks,
-    visualCapturesCount: () => scanRecentSessionVerifications().visualCaptures,
+    recordedChecks: () => recentChecks.counts(),
   });
   const consumer = createConsumerRoutes({
     registry,
@@ -1561,6 +1544,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     await closed;
     pages.close();
     words.close();
+    recentChecks.close();
     registry.close();
     // Whatever Salidium started ends with it.
     await endHelpers();

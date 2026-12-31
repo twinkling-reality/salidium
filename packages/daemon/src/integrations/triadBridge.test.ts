@@ -169,28 +169,33 @@ describe('TriadBridge (Seorak + Palate + Noru Flow loopback integration)', () =>
     }
   });
 
-  it('evaluates default designChecksCount and visualCapturesCount callbacks from session state', async () => {
+  it('asks for what the recorded sessions hold each time, and says when nobody knows', async () => {
     const userHome = makeTempDir();
-    let dynamicChecks = 2;
-    let dynamicCaptures = 5;
+    let recorded: { designChecks: number; visualCaptures: number } | undefined = {
+      designChecks: 2,
+      visualCaptures: 5,
+    };
 
     const bridge = new TriadBridge({
       userHome,
       noruAppPaths: [],
       seorakUrl: 'http://127.0.0.1:59999',
       timeoutMs: 50,
-      designChecksCount: () => dynamicChecks,
-      visualCapturesCount: () => dynamicCaptures,
+      recordedChecks: () => recorded,
     });
 
     const first = await bridge.getStatus({ force: true });
     expect(first.palate.designChecksCount).toBe(2);
     expect(first.noru.visualCapturesCount).toBe(5);
 
-    dynamicChecks = 7;
-    dynamicCaptures = 9;
+    recorded = { designChecks: 7, visualCaptures: 9 };
     const second = await bridge.getStatus({ force: true });
     expect(second.palate.designChecksCount).toBe(7);
     expect(second.noru.visualCapturesCount).toBe(9);
+
+    recorded = undefined;
+    const third = await bridge.getStatus({ force: true });
+    expect(third.palate.designChecksCount).toBeNull();
+    expect(third.noru.visualCapturesCount).toBeUndefined();
   });
 });
