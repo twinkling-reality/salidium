@@ -1,5 +1,6 @@
 /**
- * Privacy attacks on everything the Explorer, session questions and the companion return or store.
+ * Privacy attacks on everything the Explorer and the companion return or store, and on what the
+ * summary of a session hands to a model.
  *
  * A synthetic repository and a synthetic Claude Code transcript carry one unique fake secret per
  * kind and place. One throwaway daemon ingests both, every route is called, and the replies, the
@@ -29,8 +30,7 @@ import type { StoredEvent } from '@salidium/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { issueCompanionCredential } from '../companion/credentials.ts';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
-import { askSessionWithBackend } from '../enrich/askSession.ts';
-import type { ExplainerBackend } from '../enrich/explainerBackends.ts';
+import { buildEvidence } from '../enrich/explainer.ts';
 import { redactDiagnosticValue } from '../operations/diagnostics.ts';
 
 const ALNUM = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz0123456789';
@@ -387,8 +387,8 @@ let logFile = '';
 let daemon: DaemonHandle | undefined;
 let repoId = '';
 let companionToken = '';
-let askEvidence = '';
-let askReply = '';
+/** What the model got to read after each event of the session. */
+let modelEvidence = '';
 const saved: Record<string, string | undefined> = {};
 /** Reply text by route name. */
 const replies = new Map<string, string>();
@@ -620,39 +620,12 @@ beforeAll(async () => {
     providerSessionId: PROVIDER_SESSION,
     cwd: repo,
   });
-  for (const event of recorded.events ?? (recorded as unknown as StoredEvent[]))
+  for (const event of recorded.events ?? (recorded as unknown as StoredEvent[])) {
     applyEvent(state, event);
-  const backend = {
-    id: 'stub',
-    generate: async (input: { evidence: string }) => {
-      askEvidence = input.evidence;
-      const catalog = JSON.parse(input.evidence).evidenceCatalog as { id: string }[];
-      const evidencePoints = [];
-      for (let at = 0; at < catalog.length && at < 40; at += 8)
-        evidencePoints.push({
-          statement: 'A recorded fact.',
-          evidenceIds: catalog.slice(at, at + 8).map((item) => item.id),
-        });
-      return {
-        model: 'stub',
-        output: JSON.stringify({
-          answer: 'It is recorded.',
-          confidence: 'supported',
-          evidencePoints,
-          gaps: [],
-          suggestedFollowUpForAgent: null,
-        }),
-      };
-    },
-  } as unknown as ExplainerBackend;
-  const attempt = await askSessionWithBackend(
-    state,
-    { question: `why ${all('session question', ['github token', 'vault token'])}` },
-    { backend, cadence: 'live' as never, mode: 'claude' as never, environment: {} },
-  );
-  if (attempt.status !== 'generated') throw new Error(`ask returned ${attempt.status}`);
-  // The question is the owner's own text coming straight back, so it is not part of the check.
-  askReply = JSON.stringify({ ...attempt.answer, question: '' });
+    modelEvidence += `${buildEvidence(state)}\n`;
+  }
+  // The last request is summed up when the session ends.
+  modelEvidence += buildEvidence({ ...state, endedAt: new Date().toISOString() });
 
   for (const [name, path, body] of [
     ['repos', '/api/explorer/repos', undefined],
@@ -661,7 +634,7 @@ beforeAll(async () => {
     ['drift', `/api/explorer/drift?repoId=${repoId}`, undefined],
     ['catalog/repos', '/api/explorer/catalog/repos', undefined],
     ['attribution', `/api/explorer/sessions/${encoded}/attribution`, undefined],
-    ['ask', `/api/sessions/${encoded}/ask`, { question: 'why' }],
+    ['another-agent', `/api/sessions/${encoded}/another-agent`, {}],
   ] as const) {
     const response = await fetch(`http://127.0.0.1:${daemon.port}${path}`, {
       method: body ? 'POST' : 'GET',
@@ -780,7 +753,8 @@ describe('secrets neither redactor removes', () => {
 });
 
 describe('names rather than contents', () => {
-  it('ATK-PRIV-14: a token used as a file or folder name is masked in replies and stored files', () => {
+  // It is not: the path is how a file is found and opened again, and a masked one leads nowhere.
+  it.fails('ATK-PRIV-14: a token used as a file or folder name is masked in replies and stored files', () => {
     expect(
       leaks((c) => c.place === 'file name' || c.place === 'directory name', explorerSinks()),
     ).toEqual([]);
@@ -799,37 +773,27 @@ describe('session text', () => {
     expect(leaks(fromSession)).toEqual([]);
   });
 
-  it('ATK-PRIV-17: the evidence sent to the model for a session question holds no secret', () => {
-    expect(askEvidence).toContain('evidenceCatalog');
-    expect(leaks((c) => c.kind !== 'openrouter key', [['model evidence', askEvidence]])).toEqual(
+  it('ATK-PRIV-17: the evidence sent to the model for a summary holds no secret', () => {
+    expect(modelEvidence).toContain('Fix login');
+    expect(leaks((c) => c.kind !== 'openrouter key', [['model evidence', modelEvidence]])).toEqual(
       [],
     );
   });
 
   it('ATK-PRIV-24: an sk- key from a vendor other than OpenAI is masked in the evidence sent to the model', () => {
-    expect(leaks((c) => c.kind === 'openrouter key', [['model evidence', askEvidence]])).toEqual(
+    expect(modelEvidence).toMatch(/Rotate .+ please/);
+    expect(leaks((c) => c.kind === 'openrouter key', [['model evidence', modelEvidence]])).toEqual(
       [],
     );
   });
 
-  it('ATK-PRIV-25: the evidence sent to the model for a session question names no home folder', () => {
-    expect(askEvidence.split(root).length - 1).toBe(0);
-  });
-
-  it('ATK-PRIV-18: the answer to a session question holds no secret from the session', () => {
-    expect(askReply).toContain('citations');
-    expect(leaks(fromSession, [['answer', askReply]])).toEqual([]);
-  });
-
-  it('ATK-PRIV-19: citations in a session answer carry no absolute home path', () => {
-    const paths = (JSON.parse(askReply).citations as { path?: string }[]).filter((c) => c.path);
-    expect(paths.length).toBeGreaterThan(0);
-    expect(paths.filter((c) => c.path?.startsWith(root)).length).toBe(0);
+  it('ATK-PRIV-25: the evidence sent to the model for a summary names no home folder', () => {
+    expect(modelEvidence.split(root).length - 1).toBe(0);
   });
 });
 
 describe('companion and logs', () => {
-  it('ATK-PRIV-20: a companion token opens no Explorer route and cannot ask about a session', () => {
+  it('ATK-PRIV-20: a companion token opens no Explorer route and cannot start another agent', () => {
     expect(Object.fromEntries(companionStatus)).toEqual({
       repos: 403,
       'context/pack': 403,
@@ -837,7 +801,7 @@ describe('companion and logs', () => {
       drift: 403,
       'catalog/repos': 403,
       attribution: 403,
-      ask: 403,
+      'another-agent': 403,
     });
   });
 

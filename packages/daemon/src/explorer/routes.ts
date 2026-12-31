@@ -11,7 +11,7 @@
 import { existsSync, lstatSync, realpathSync, rmSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { Worker } from 'node:worker_threads';
 import type { SessionStructuralSummary } from '@salidium/core';
@@ -278,10 +278,13 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
 }
 
 function resolveGitRepoRoot(rawPath: string): string {
-  const abs = resolve(rawPath);
+  // A relative one would be taken from the folder that the service was started in.
+  if (!isAbsolute(rawPath)) {
+    throw Object.assign(new Error('Enter the full path of the folder.'), { statusCode: 400 });
+  }
   let real: string;
   try {
-    real = realpathSync.native(abs);
+    real = realpathSync.native(rawPath);
   } catch {
     throw Object.assign(new Error('Target repository path does not exist.'), { statusCode: 400 });
   }
@@ -415,6 +418,18 @@ function parseTrustPolicy(
   };
 }
 
+/** A repository that nobody has added, as it is shown. */
+function notAdded(realRoot: string): RegisteredRepo {
+  return {
+    repoId: folderId(realRoot),
+    realRoot,
+    displayName: displayName(basename(realRoot), 'repository'),
+    trustZone: 'personal',
+    ndaLock: false,
+    allowPersonalRecall: false,
+  };
+}
+
 /** A repository's zone and lock, whoever set them. */
 type Standing = Pick<RegisteredRepo, 'trustZone' | 'ndaLock' | 'allowPersonalRecall'> &
   Pick<ExplorerRepoSummary, 'claimedBy'>;
@@ -476,6 +491,8 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
     { watcher: ExplorerRepoWatcher; refCount: number; headLook: ReturnType<typeof setInterval> }
   >();
   const sseClients = new Set<SseClient>();
+  /** Streams whose repository is still being loaded. They count toward the limit too. */
+  let openingStreams = 0;
   const qos = new QoSScheduler({ maxConcurrent: 4, maxBackgroundConcurrent: 1 });
   const autoPrecise = options.autoPrecise !== false;
   const watchDebounceMs = options.watchDebounceMs ?? 150;
@@ -1036,17 +1053,8 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
         try {
           const realRoot = realpathSync.native(opted.root);
           if (checkRepoRoot(realRoot) !== 'ok') continue;
-          const id = folderId(realRoot);
-          if (!map.has(id)) {
-            map.set(id, {
-              repoId: id,
-              realRoot,
-              displayName: displayName(basename(realRoot), 'repository'),
-              trustZone: 'personal',
-              ndaLock: false,
-              allowPersonalRecall: false,
-            });
-          }
+          const entry = notAdded(realRoot);
+          if (!map.has(entry.repoId)) map.set(entry.repoId, entry);
         } catch {
           // ignore
         }
@@ -1063,17 +1071,8 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
           if (!candidate) continue;
           try {
             const realRoot = resolveGitRepoRoot(candidate);
-            const id = folderId(realRoot);
-            if (!map.has(id)) {
-              map.set(id, {
-                repoId: id,
-                realRoot,
-                displayName: displayName(basename(realRoot), 'repository'),
-                trustZone: 'personal',
-                ndaLock: false,
-                allowPersonalRecall: false,
-              });
-            }
+            const entry = notAdded(realRoot);
+            if (!map.has(entry.repoId)) map.set(entry.repoId, entry);
           } catch {
             // ignore non-git cwd
           }
@@ -1121,6 +1120,8 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
   async function ensureWarmRepo(
     repoId: string,
     refreshWorkingTree = false,
+    /** Taken when the repository is in no list, as that of an older session. */
+    unlisted?: RegisteredRepo,
   ): Promise<WarmRepoState> {
     const existing = await currentWarm(repoId);
     if (existing) {
@@ -1133,16 +1134,20 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
     if (running) {
       await running;
       // It may have begun before the last commit.
-      return ensureWarmRepo(repoId, refreshWorkingTree);
+      return ensureWarmRepo(repoId, refreshWorkingTree, unlisted);
     }
-    const build = buildWarmRepo(repoId).finally(() => builds.delete(repoId));
+    const build = buildWarmRepo(repoId, unlisted).finally(() => builds.delete(repoId));
     builds.set(repoId, build);
     return build;
   }
 
-  async function buildWarmRepo(repoId: string): Promise<WarmRepoState> {
-    const known = discoverKnownRepos();
-    const entry = known.get(repoId);
+  async function buildWarmRepo(repoId: string, unlisted?: RegisteredRepo): Promise<WarmRepoState> {
+    const open = warmRepos.get(repoId);
+    const entry =
+      discoverKnownRepos().get(repoId) ??
+      unlisted ??
+      // On a new commit it stays open, but not when its copy was deleted.
+      (open && copyIsThere(open) ? open.entry : undefined);
     if (!entry) {
       throw Object.assign(new Error(`Unknown repository id: ${repoId}`), { statusCode: 404 });
     }
@@ -1634,11 +1639,19 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
           sendJson(res, 400, { error: 'repoId must be a 16-hex repository id.' });
           return true;
         }
-        if (sseClients.size >= MAX_SSE_CLIENTS) {
+        if (sseClients.size + openingStreams >= MAX_SSE_CLIENTS) {
           sendJson(res, 429, { error: 'Maximum Explorer SSE subscriber limit reached.' });
           return true;
         }
-        const warm = await ensureWarmRepo(repoId, false);
+        openingStreams++;
+        let warm: WarmRepoState;
+        try {
+          warm = await ensureWarmRepo(repoId, false);
+        } finally {
+          openingStreams--;
+        }
+        // Loading a repository takes a while, and the page may have been closed meanwhile.
+        if (res.destroyed) return true;
         const enableWatch = url.searchParams.get('watch') !== 'false';
         const releaseWatcher = enableWatch ? retainRepoWatcher(warm) : () => {};
 
@@ -2782,20 +2795,16 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
           });
           return true;
         }
-        const repoId = folderId(realRoot);
-        const registry = loadPersistedRepos();
-        if (!registry.has(repoId)) {
-          registry.set(repoId, {
-            repoId,
-            realRoot,
-            displayName: displayName(basename(realRoot), 'repository'),
-            trustZone: 'personal',
-            ndaLock: false,
-            allowPersonalRecall: false,
-          });
-          savePersistedRepos(registry);
+        const entry = notAdded(realRoot);
+        // Only looking at a session does not add its repository to the list.
+        if (req.method === 'POST') {
+          const registry = loadPersistedRepos();
+          if (!registry.has(entry.repoId)) {
+            registry.set(entry.repoId, entry);
+            savePersistedRepos(registry);
+          }
         }
-        const warm = await ensureWarmRepo(repoId, req.method === 'POST');
+        const warm = await ensureWarmRepo(entry.repoId, req.method === 'POST', entry);
         const driftStore = getDriftStore();
         const repoCtx: SessionAttributionRepoContext = {
           repoId: warm.entry.repoId,
