@@ -96,7 +96,8 @@ stores check for symlinks with `lstatSync` before open, and `.idx.sqlite` verifi
 fields matching its `.zst` container. `salidium.db` does not use `O_NOFOLLOW` or a cryptographic
 integrity check on open (`PRAGMA integrity_check` runs during `compact()` and optimization).
 Sensitive files (`.env`, private keys, credentials) are excluded before indexing, raw host filesystem
-paths are scrubbed from HTTP, MCP, and SARIF outputs, and portfolio comparisons enforce fail-closed
+paths are scrubbed from HTTP, MCP, and SARIF outputs of the engine (the session tools of the MCP server
+name the folder of the repository they were started in), and portfolio comparisons enforce fail-closed
 `TrustZone` and `ndaLock` isolation: a repository keeps the narrowest zone it was given, and a locked
 one appears in no list, search or comparison of another. See
 [Trust zones and the NDA lock](docs/using-salidium.md#trust-zones-and-the-nda-lock).

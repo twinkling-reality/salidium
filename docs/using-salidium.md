@@ -1019,7 +1019,8 @@ each file on its own with vitest, `node --test`, pytest, `go test` or `cargo tes
 `incomplete` when code changed and no test ran, when a runner is missing or found nothing to run, and when
 tests were skipped or left out for time. The result names the test that failed. With `--session`, a
 session gets `passed` only when these tests ran and passed. A file that node ran without a test in it
-is no test. Comments, dot files, how CI runs and the scripts in `package.json` need no test, unless one is
+is no test. A test runs with your rights, like any program you start, and what it leaves running is ended
+with it (on Windows it can stay). Comments, dot files, how CI runs and the scripts in `package.json` need no test, unless one is
 linked to them or other code uses them.
 
 `salidium verify --patch` and the tool `check_patch` take what `git diff` writes, with new, deleted, renamed
@@ -1170,6 +1171,8 @@ Git stops when a rule in `.salidium/invariants.json` is broken, and with `--fail
 - `hook install` names the file it wrote. If `core.hooksPath` names a folder outside the repository,
   every repository that uses the folder would get the check, so it writes there only with
   `--shared-hooks`.
+- Git does not start a hook that is not executable. `hook install` leaves such a hook as it is and says so,
+  and `salidium hook status` shows it as `switched off`.
 - Hooks from version 0.10.1 and earlier look at your folder and not at the commit or the push. `salidium
   hook status` names them, and `salidium hook install` renews them.
 

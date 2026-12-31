@@ -649,7 +649,15 @@ function redactParts(
       // An update of Codex names the folder of one turn. The session stays in its own.
       const isOfTurn = event.kind === 'session.updated' && event.source.channel === 'rollout';
       if (known && event.cwd && !(isOfTurn && known.folder)) known.folder = event.cwd;
-      return { event: { ...event, title: opt(event.title) }, findings };
+      const gitBranch = event.gitBranch && r(event.gitBranch);
+      return {
+        event: { ...event, title: opt(event.title), ...(gitBranch ? { gitBranch } : {}) },
+        findings,
+      };
+    }
+    case 'git.snapshot': {
+      const branch = event.branch && r(event.branch);
+      return { event: { ...event, ...(branch ? { branch } : {}) }, findings };
     }
     case 'compaction':
       return { event: { ...event, summaryExcerpt: opt(event.summaryExcerpt) }, findings };
