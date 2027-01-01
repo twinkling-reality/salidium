@@ -18,7 +18,8 @@ export function kindOf(check: string): string {
   return KINDS.find(([of]) => of.test(name))?.[1] ?? 'Check';
 }
 
-export const many = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
+export const many = (n: number, what: string) =>
+  `${n.toLocaleString('en-US')} ${what}${n === 1 ? '' : 's'}`;
 
 /** What a check is called in a line. One of an unknown kind keeps the name that its project gave it. */
 export const calledOf = (check: string) => {

@@ -7,7 +7,7 @@ import type {
 import { many } from '../../lib/checkKind.ts';
 import { NAMES } from '../names.ts';
 import { Flows } from './Flows.tsx';
-import { Few, File, Group, Loading, type OpenCode, Row, Trouble } from './parts.tsx';
+import { Few, File, Group, Loading, type OpenCode, Row, readAlike, Trouble } from './parts.tsx';
 
 /** What the engine puts before the name of a finding is what its group says already. */
 const nameIn = (title: string) => title.replace(/^[^:]+: /, '').replace(/ \(open=\d+\)$/, '');
@@ -165,6 +165,11 @@ export function DiagnosticsPanel({
           const list = findings.filter((one) => one.category === category);
           const all = summary.byCategory[category] ?? 0;
           if (list.length === 0 && all === 0) return null;
+          const isAlike = readAlike(list, ({ title, path }) => `${title} ${path}`);
+          const withLine = (one: DiagnosticItemDto) =>
+            isAlike(one) && one.locs[0]
+              ? { ...one, path: `${one.path}:${one.locs[0].startLine}` }
+              : one;
           return (
             <Group key={category} title={title}>
               <Few list={list} all={all}>
@@ -172,7 +177,7 @@ export function DiagnosticsPanel({
                   <Row
                     key={item.id}
                     testId="diagnostic-item-card"
-                    name={name(item)}
+                    name={name(withLine(item))}
                     end={end?.(item)}
                     title={item.title}
                     act={() =>

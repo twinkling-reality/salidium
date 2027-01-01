@@ -1,5 +1,5 @@
 import type { DataflowFindingDto } from '../../api/explorerClient.ts';
-import { Few, Group, type OpenCode, OpenRow, Row } from './parts.tsx';
+import { Few, Group, type OpenCode, OpenRow, Row, readAlike } from './parts.tsx';
 
 const FROM: Readonly<Record<DataflowFindingDto['sourceKind'], string>> = {
   http: 'Request',
@@ -38,6 +38,7 @@ export function Flows({
   openCode: OpenCode;
 }) {
   if (total === 0) return null;
+  const isAlike = readAlike(list, (one) => `${one.sourceKind} ${one.sinkKind} ${one.path}`);
   return (
     <Group title="Data Flows" testId="dataflow-trace-explorer">
       <Few list={list.slice(0, MOST)} all={total}>
@@ -50,7 +51,7 @@ export function Flows({
               key={one.id}
               testId="dataflow-trace-card"
               name={name}
-              end={path.slice(path.lastIndexOf('/') + 1)}
+              end={`${path.slice(path.lastIndexOf('/') + 1)}${isAlike(one) ? `:${one.sinkLoc.startLine}` : ''}`}
             >
               {detail && <p className="sp-note">{detail}</p>}
               {trace.map((step) => (

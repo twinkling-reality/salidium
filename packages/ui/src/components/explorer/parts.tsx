@@ -160,6 +160,16 @@ export function Size({ added, removed }: { added: number; removed: number }) {
   return all.join(' ') || undefined;
 }
 
+/**
+ * Findings that read the same, as two in one file. Then the line has to tell them apart. `words`: what
+ * stands in the row of one.
+ */
+export function readAlike<T>(list: readonly T[], words: (one: T) => string): (one: T) => boolean {
+  const all = list.map(words);
+  const twice = new Set(all.filter((one, at) => all.indexOf(one) !== at));
+  return (one) => twice.has(words(one));
+}
+
 /** A file: its name first, then its folder. */
 export function File({ path }: { path: string }) {
   const cut = path.lastIndexOf('/');
