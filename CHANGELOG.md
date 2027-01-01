@@ -16,6 +16,7 @@ sessions this can take half an hour, and the pages answer meanwhile.
   words below each name say what. Below it stands each project with its sessions.
 - A session is named by what you asked. Notices of the agent's program are no longer taken for a request,
   and neither is the older conversation that Codex puts before one.
+- A session that began with `/goal` is named by the goal, without the command.
 - **Quiet** holds what rests for more than two days, **Empty** holds sessions without a request.
 
 ### The page of a session
@@ -26,6 +27,7 @@ sessions this can take half an hour, and the pages answer meanwhile.
 - A file or a check opens in its place. The name of a file in the answer leads to its changed lines, and a
   sentence such as "All tests pass" to the run it speaks of, if only one can be meant.
 - The explanation stands before your request as a drawing of why and how.
+- A session that changed thousands of files and ran many Git commands opens in about half the time.
 - **Details**, the three dots over the record, holds the program, the model, the branch and the times, and
   **All Steps**, **Ask Another Agent**, **Copy Handover**, **Save Session**, **Raw Record** and **Delete**.
 
