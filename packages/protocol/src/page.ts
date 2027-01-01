@@ -618,7 +618,7 @@ export interface SessionPage {
    * The command at which the agent is while it works. A check stands in `facts.started`. `called`: as
    * in `WayStep`.
    */
-  now?: { command: string; since: string; called?: true };
+  now?: { command: string; title?: string; since: string; called?: true };
   /** All requests. `turns` holds the newest of them, the last one at the end. */
   requests: number;
   turns: PageTurn[];

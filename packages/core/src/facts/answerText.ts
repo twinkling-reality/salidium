@@ -280,7 +280,8 @@ export const LONG_REQUEST = 160;
 export function beginning(text: string): string | undefined {
   if (countWords(text) <= LONG_REQUEST) return undefined;
   let start = '';
-  for (const one of sentences(taskIn(text))) if (countWords(start) <= 60) start = `${start} ${one}`.trim();
+  for (const one of sentences(taskIn(text)))
+    if (countWords(start) <= 60) start = `${start} ${one}`.trim();
   return start;
 }
 

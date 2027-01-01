@@ -151,6 +151,10 @@ export function summarizeSession(state: RunState, now: number = Date.now()): Ses
 function firstPromptTitle(state: RunState): string | undefined {
   const first = firstAsked(state.turns.map(({ prompt }) => prompt));
   if (!first) return undefined;
-  const line = namedBy(first).split('\n').find((one) => one.trim())?.trim() ?? '';
+  const line =
+    namedBy(first)
+      .split('\n')
+      .find((one) => one.trim())
+      ?.trim() ?? '';
   return line.length > 80 ? `${line.slice(0, 79)}…` : line;
 }

@@ -466,7 +466,15 @@ function nowOf({ state, around }: Read, { started }: Facts): Pick<SessionPage, '
   );
   const command = call && nameOfCommand(call, around);
   if (!command) return {};
-  return { now: { command, since: call.beganAt ?? call.startedAt, ...onlyCalled(call, around) } };
+  const title = call.input.kind === 'command' ? call.input.description?.trim() : undefined;
+  return {
+    now: {
+      command,
+      ...(title ? { title } : {}),
+      since: call.beganAt ?? call.startedAt,
+      ...onlyCalled(call, around),
+    },
+  };
 }
 
 /** The commands at which the agent was, once it no longer counts as at work, without the checks. */

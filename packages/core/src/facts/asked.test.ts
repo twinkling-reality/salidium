@@ -47,7 +47,8 @@ describe('what the program says in the place of the person', () => {
 
 describe('the words of the person', () => {
   it('stand without the marks around what they pasted', () => {
-    const text = 'Read this.\n<pasted_content id="a1">\nOne\nTwo\n</pasted_content id="a1">\nAnd go.';
+    const text =
+      'Read this.\n<pasted_content id="a1">\nOne\nTwo\n</pasted_content id="a1">\nAnd go.';
     expect(askedIn(text)).toBe('Read this.\nOne\nTwo\nAnd go.');
   });
 

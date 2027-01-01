@@ -156,7 +156,10 @@ describe('a notice that an older version stored as a request', () => {
 
 describe('the name of a check', () => {
   it('is that of its program where a long list of settings stands in front of it', () => {
-    const settings = Array.from({ length: 9 }, (_, n) => `SETTING_${n}="/tmp/a folder/number ${n}"`);
+    const settings = Array.from(
+      { length: 9 },
+      (_, n) => `SETTING_${n}="/tmp/a folder/number ${n}"`,
+    );
     const nameOf = (command: string) =>
       pageFrom((b) => [b.turnStarted('Test it'), b.command('c1', command, PASSED, { exitCode: 0 })])
         .facts.runs[0]?.check;
