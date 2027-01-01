@@ -303,6 +303,38 @@
   .dg-path {
     margin: 0;
   }
+
+  /* The ways that led there stand in one frame, and one line leads on from it. */
+  .is-why > .dg-paths {
+    gap: 0;
+    border-radius: var(--r-ctrl);
+    background: color-mix(in srgb, var(--tone) 11%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 26%, transparent);
+  }
+
+  .is-why > .dg-paths > .dg-path {
+    background: none;
+    box-shadow: none;
+  }
+
+  .is-why > .dg-paths > .dg-path + .dg-path {
+    border-top: 1px solid color-mix(in srgb, var(--tone) 26%, transparent);
+    border-radius: 0;
+  }
+
+  .dg-flow.is-down svg {
+    display: none;
+  }
+
+  .dg-flow.is-down::before {
+    position: absolute;
+    top: 0;
+    bottom: 4px;
+    left: 50%;
+    border-left: 1px solid var(--tone);
+    margin-left: -0.5px;
+    content: "";
+  }
 }
 
 @media (forced-colors: active) {
