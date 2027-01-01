@@ -229,8 +229,9 @@ jobs:
     runs-on: ubuntu-latest
     # Downloading three engines has twice run past 20 minutes on a slow runner and killed the job
     # mid-download. Chromium alone finishes in about a minute, so this ceiling now only has to cover
-    # the nightly full-matrix run.
-    timeout-minutes: 30
+    # the full-matrix run, nightly and before a release: 18 minutes of tests behind a download that
+    # has taken 24.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
 
