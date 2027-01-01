@@ -13,15 +13,18 @@ export const EARLY_PAGES: RawPage[] = [
     blocks: [
       note("Early. Explorer reads the code by its structure and does not run it, so it can miss a connection."),
       p(
-        "Explorer is for learning how a repository is put together. Salidium draws its main parts and the connections between them. No agent session is needed, and no model is used.",
+        "Explorer is for learning how a repository is put together. Salidium draws its main parts, each above what it uses. No agent session is needed, and no model is used.",
       ),
-      p("Open Salidium and choose Explorer under More. Then choose Add under Repositories and enter the full path of a repository."),
+      p("Choose the name of a project in the session list. To add one without sessions, select the name over the map and enter the full path of its folder."),
       command("npx salidium open"),
       list(
-        "Click a part to see its files, its code and the parts it connects to.",
-        "Pick a function and follow its calls one step at a time.",
-        "Search for a file or a function by name.",
+        "Map: select a part to see its files, what it uses and what uses it. The lines of a file and the way of a call open beside the map.",
+        "Edits: what you have not committed yet, the code it can reach, and the tests it affects.",
+        "Health: findings such as exports that nothing seems to use, and the ways from a request to a dangerous call.",
+        "History: what changed from commit to commit, and which sessions changed which parts.",
+        "Compare: another repository beside this one.",
       ),
+      p("⌘ and K finds a part, a file or a function by its name. On Windows and Linux, press Ctrl and K."),
       p("For a short overview in the terminal instead, run this in the repository:"),
       command("npx salidium explore --no-open"),
       h("What it is not"),
