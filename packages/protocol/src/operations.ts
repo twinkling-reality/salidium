@@ -124,7 +124,15 @@ function effective<T extends z.ZodType>(value: T) {
     .strict();
 }
 
-export const EffectiveOperationalConfigSchema = z
+/** A daemon up to 0.10.3 still sends `ui`, and it can run on for a while after an update. */
+function withoutRetired(raw: unknown): unknown {
+  const { values } = (raw ?? {}) as { values?: unknown };
+  if (!values || typeof values !== 'object' || !('ui' in values)) return raw;
+  const { ui: _, ...kept } = values;
+  return { ...(raw as object), values: kept };
+}
+
+const CurrentEffectiveConfigSchema = z
   .object({
     contractVersion: z.literal(OPERATIONS_CONTRACT_VERSION),
     schemaVersion: z.literal(OPERATIONS_CONFIG_SCHEMA_VERSION),
@@ -168,6 +176,11 @@ export const EffectiveOperationalConfigSchema = z
       .strict(),
   })
   .strict();
+
+export const EffectiveOperationalConfigSchema = z.preprocess(
+  withoutRetired,
+  CurrentEffectiveConfigSchema,
+);
 export type EffectiveOperationalConfig = z.infer<typeof EffectiveOperationalConfigSchema>;
 
 export const MetricAvailabilitySchema = z.enum(['exact', 'unavailable']);
