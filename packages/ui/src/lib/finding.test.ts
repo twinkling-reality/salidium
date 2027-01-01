@@ -19,7 +19,7 @@ describe('the finding over the record', () => {
     ['question', 'Waiting for your answer since 15:33.'],
     ['waitsAgain', 'Waiting for you since 15:11.'],
     ['atWork', 'The tests are running.'],
-    ['atWorkLater', 'Working. 1 file changed after the tests passed.'],
+    ['atWorkLater', 'Working.'],
     ['stopped', 'You stopped it. No check recorded.'],
     ['error', 'Ended with an error.'],
     ['silent', 'Stopped without an answer. No check recorded.'],

@@ -131,9 +131,8 @@ export function findingOf(
     if (kind === 'Tests') return { text: 'The tests are running.' };
     if (kind && kind !== 'Check')
       return { text: `${startsLarge(LAST_WORD[kind] ?? kind)} is running.` };
-    if (!facts.runs.length) return { text: 'Working.' };
-    const found = checksOf(page);
-    return { ...found, text: `Working. ${found.text}` };
+    // What the last check came to stands in its line. It can be another thing in a minute.
+    return { text: 'Working.' };
   }
   const question = questionOf(page, now);
   if (question) return { text: `“${question}”`, asks: true };
