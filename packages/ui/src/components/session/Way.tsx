@@ -447,10 +447,11 @@ export function Way({ page, requests }: { page: SessionPage; requests: Requests 
     <section id={placeOf.way} className="sp-all" aria-label={NAMES.allSteps}>
       <details
         className="sp-ln-of is-wide sp-way"
-        onToggle={({ currentTarget: { open } }) => {
-          if (open) setOpened((n) => n + 1);
+        onToggle={({ currentTarget: steps }) => {
+          if (steps.open) setOpened((n) => n + 1);
           // Closed it is gone, so the keyboard goes back to where it was asked for.
-          else if (isNowhere()) document.querySelector<HTMLElement>(DETAILS)?.focus();
+          else if (isNowhere())
+            steps.closest('.sp-record')?.querySelector<HTMLElement>(DETAILS)?.focus();
         }}
       >
         <summary className="sp-ln is-text">
