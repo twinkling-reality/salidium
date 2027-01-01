@@ -2505,6 +2505,14 @@ describe('requests', () => {
     ]);
   });
 
+  it('leave out what the program told the agent while it worked', () => {
+    const { page } = sessionFrom((b) => [
+      b.turnStarted('Build it'),
+      adding(b, '<ci-monitor-event>\nAll green.\n</ci-monitor-event>'),
+    ]);
+    expect(page.turns).toMatchObject([{ asked: { text: 'Build it' }, added: [] }]);
+  });
+
   it('say where the whole text of a cut request, addition and answer is', () => {
     const cut = `Begin${mark(1_200)}end`;
     const { page, events } = sessionFrom((b) => [

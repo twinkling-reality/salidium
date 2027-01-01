@@ -358,7 +358,9 @@ export function turnOf(
     .map((one) => one?.at ?? '')
     .reduce((a, b) => (a > b ? a : b));
   const heard = around.heard?.get(id);
-  const added = most(first?.added ?? [], MOST);
+  // The program can have told the agent something meanwhile. Nobody asked for that.
+  const theirs = (first?.added ?? []).filter(({ text }) => !isNotice(text) || askedIn(text));
+  const added = most(theirs, MOST);
   const later = most(said, MOST);
   const checks = lastRuns(runs.filter(({ is }) => isOwn(is.turnId)));
   const commits = most(

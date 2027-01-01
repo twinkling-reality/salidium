@@ -61,6 +61,21 @@ describe('why a session needs the person', () => {
     }
   });
 
+  it('says only that a check may have failed where another step of its command may have', () => {
+    const may = {
+      list: { text: 'Tests may have failed' },
+      page: { text: 'Tests may have failed.' },
+    };
+    expect(saidOf({ end: 'failed', among: [], amongStep: true }).page).toEqual(may.page);
+    const { failed: example } = examplePages;
+    const run: Run = { ...base, counts: undefined, end: 'failed', among: [], amongStep: true };
+    expect(needOf({ ...example.row, run }, 'red')).toEqual(may.list);
+    const several: Run = { ...run, among: ['npm run lint'] };
+    expect(needOf({ ...example.row, run: several }, 'red')?.text).toBe(
+      'One of the checks may have failed',
+    );
+  });
+
   it('takes printed numbers for the result only where they show that all tests passed', () => {
     const counts = { passed: 27 };
     const said = (why: Run['why']) => saidOf({ end: 'unknown', why, counts }).page.text;

@@ -2,7 +2,7 @@ import { inOneLine, LABELS, type Mark, near } from '@salidium/core/facts';
 import type { SessionRow, SessionSummary } from '@salidium/protocol';
 import { Fragment, memo } from 'react';
 import { ageOf } from '../../lib/age.ts';
-import { hasFailed, isUnsure, kindOf, many } from '../../lib/checkKind.ts';
+import { hasFailed, isUnsure, kindOf, many, unsureOf } from '../../lib/checkKind.ts';
 import { NAMES } from '../names.ts';
 import { Soft, say, Time, Unseen, useAround } from '../session/parts.tsx';
 import { written } from '../session/Quoted.tsx';
@@ -84,7 +84,7 @@ export function needOf(
   if (group === 'red' && row.run) {
     const { run } = row;
     const [kind, failed] = [kindOf(run.check), run.counts?.failed];
-    if (isUnsure(run)) return { text: 'One of the checks failed' };
+    if (isUnsure(run)) return { text: unsureOf(run) };
     // What it printed passed, and the command itself ended with an error.
     if (!hasFailed(run)) return { text: `${kind} ended with an error` };
     return { text: failed ? `${many(failed, 'test')} failed` : `${kind} failed`, bad: true };

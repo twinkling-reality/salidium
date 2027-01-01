@@ -40,22 +40,45 @@ export function runOfSaid({ kind, count }: PassSaid, runs: readonly Run[]): Run 
   return another ? undefined : run;
 }
 
-/** The file or the script that a run names, when it ran a part of the checks only. */
+/** The word behind one of these is its value, and nothing that was tested. */
+const WITH_VALUE =
+  /^(?:-[cgkmnopt]|--(?:config|dir|env-file|exclude|filter|grep|import|marker|max-?workers|name|output(?:-?file)?|project|reporters?|require|retries|retry|root|setup-?files?|shard|test-?name-?pattern|timeout|workers|workspace))$/i;
+/** A program that runs tests, or a script with the name of all of them. */
+const RUNNER =
+  /^(?:tests?|vitest|jest|mocha|ava|pytest|unittest|playwright|cypress|rspec|phpunit|ctest|node|python[\d.]*)$/;
+/** Where the next command begins, or where the output goes. */
+const ENDS = /^\d*[|&;<>]/;
+const lastPart = (path: string) => path.replace(/\/+$/, '').replace(/^.*\//, '');
+
+/** The file, the folder or the script that a run names, when it ran a part of the checks only. */
 export function scopeOf({ part, command }: Pick<Run, 'part' | 'command'>): string | undefined {
   if (!part) return undefined;
-  const words = command.split(/\s+/).filter((word) => !word.startsWith('-'));
+  const all = command.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? [];
+  const isNamed = (word: string, at: number) =>
+    !word.startsWith('-') && !WITH_VALUE.test(all[at - 1] ?? '');
+  const words = all.filter(isNamed).map((word) => word.replace(/^(["'])(.*)\1$/, '$2'));
   const files = words.filter((word) =>
     /[\w-]\.(?:[cm]?[jt]sx?|py|rb|go|rs|php|java|kt|swift|cs|exs?)\b/.test(word),
   );
   const [file] = files;
-  if (file && files.length === 1) return file.slice(file.lastIndexOf('/') + 1);
+  if (file && files.length === 1) return lastPart(file);
   if (files.length > 1) return `${files.length} files`;
-  return /\brun\s+([\w:.-]+)/.exec(command)?.[1];
+  const behind = words.includes('run') ? words.slice(words.indexOf('run') + 1) : [];
+  const end = behind.findIndex((word) => ENDS.test(word));
+  const own = end < 0 ? behind : behind.slice(0, end);
+  const name = own.find((word) => /^(?:\.\/)?[a-z@][\w@:./-]*$/i.test(word) && !RUNNER.test(word));
+  return name && lastPart(name);
 }
 
 /** Nobody knows whether it was this check that failed, or another step of the same command. */
 export const isUnsure = ({ among, amongStep }: Pick<Run, 'among' | 'amongStep'>) =>
   among !== undefined || amongStep !== undefined;
+
+/** What is said of such a run. Where another step may have failed too, perhaps no check did. */
+export const unsureOf = (run: Run | ShortRun): string => {
+  if (!run.amongStep) return 'One of the checks failed';
+  return run.among?.length ? 'One of the checks may have failed' : endOf(run);
+};
 
 /** Why the numbers that stand at a run may be those of another step of its command. */
 const OF_ANOTHER: ReadonlySet<Run['why']> = new Set<Run['why']>([

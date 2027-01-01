@@ -1,6 +1,15 @@
 import { rowGroup, rowOf } from '@salidium/core/facts';
 import type { Run, SessionPage } from '@salidium/protocol';
-import { endOf, hasFailed, hasPassed, isUnsure, kindOf, many, scopeOf } from './checkKind.ts';
+import {
+  endOf,
+  hasFailed,
+  hasPassed,
+  isUnsure,
+  kindOf,
+  many,
+  scopeOf,
+  unsureOf,
+} from './checkKind.ts';
 
 /** What the record comes to, in a sentence or two. `bad`: something printed that it failed. */
 export interface Finding {
@@ -60,7 +69,9 @@ function checksOf({ facts, way }: SessionPage): Finding {
   }
   const failed = failedOf(runs);
   if (failed) return failed;
-  if (runs.some(isUnsure)) return { text: 'One of the checks failed.' };
+  const unsure = runs.filter(isUnsure);
+  const [one] = unsure.toSorted((a, b) => Number(a.amongStep ?? 0) - Number(b.amongStep ?? 0));
+  if (one) return { text: `${unsureOf(one)}.` };
   const broken = runs.find(({ broke }) => broke);
   if (broken) return { text: `${endOf(broken)}, but the command reported an error.` };
 

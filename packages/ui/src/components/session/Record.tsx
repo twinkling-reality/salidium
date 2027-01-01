@@ -86,10 +86,13 @@ function laterOf({ facts: { runs, after } }: SessionPage) {
     .toSorted((a, b) => timeOf(a.from) - timeOf(b.from));
 }
 
-function commitsOf({ turns, facts }: SessionPage): PageCommit[] {
+/** One command can make several commits, and then they have one time. */
+const keyOf = ({ at, sha = '' }: PageCommit) => `${at} ${sha}`;
+
+export function commitsOf({ turns, facts }: SessionPage): PageCommit[] {
   const known = new Map<string, PageCommit>();
   for (const one of [...turns.flatMap(({ did }) => did.commits), facts.git.last])
-    if (one && !known.has(one.at)) known.set(one.at, one);
+    if (one && !known.has(keyOf(one))) known.set(keyOf(one), one);
   return [...known.values()];
 }
 
@@ -383,12 +386,13 @@ function entriesOf(
         draw: () => <Line at={pause.from} className="is-text" name={say.hole(page, pause)} />,
       }),
     ),
-    ...commitsOf(page).map(({ at, sha, where, branch }): Entry => {
+    ...commitsOf(page).map((one): Entry => {
+      const { at, sha, where, branch } = one;
       const commit = ['Committed', where?.name && `in ${where.name}`, branch && `on ${branch}`]
         .filter(Boolean)
         .join(' ');
       return {
-        key: `commit ${at}`,
+        key: `commit ${keyOf(one)}`,
         at,
         rank: 2,
         commit,

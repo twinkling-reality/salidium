@@ -1,4 +1,6 @@
+import { examplePages } from '@salidium/core/testing/examplePages';
 import { describe, expect, it } from 'vitest';
+import { commitsOf } from './Record.tsx';
 import { type Unsure, unsureBetween } from './RecordChecks.tsx';
 
 const nothing: Unsure = { wrote: [], perhaps: [], shared: [] };
@@ -31,4 +33,21 @@ describe('what may have changed between two checks', () => {
     expect(unsureBetween(own, next)).toMatchObject({ perhaps: ['a.ts'], less: { perhaps: 4 } });
     expect(unsureBetween(next, own)).toMatchObject({ perhaps: [], less: {} });
   });
+});
+
+it('two commits of one command are two lines, and the last one is not named twice', () => {
+  const { page } = examplePages.passed;
+  const [turn] = page.turns;
+  if (!turn) throw new Error('the example has no request');
+  const at = '2027-01-01T10:00:00.000Z';
+  const commits = [
+    { sha: 'aaaaaaa', at },
+    { sha: 'bbbbbbb', at },
+  ];
+  const turns = [{ ...turn, did: { ...turn.did, commits } }];
+  const facts = {
+    ...page.facts,
+    git: { ...page.facts.git, last: { sha: 'bbbbbbb', at, changedAfter: 0 } },
+  };
+  expect(commitsOf({ ...page, turns, facts })).toEqual(commits);
 });

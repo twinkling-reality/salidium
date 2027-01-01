@@ -111,7 +111,29 @@ describe('the line of a check', () => {
     );
     expect(line({ part: true, command: 'npm run test:unit' })).toBe('48 tests passed in test:unit');
     expect(scopeOf({ part: true, command: 'pytest a_test.py b_test.py' })).toBe('2 files');
+    for (const [command, scope] of [
+      ['npx vitest run src/lib', 'lib'],
+      ['npx vitest run --coverage ./src/lib/', 'lib'],
+      ['pnpm -r run test:unit', 'test:unit'],
+      ['npx vitest run --config vitest.config.ts "src/cart.test.ts"', 'cart.test.ts'],
+      ['uv run pytest tests/unit', 'unit'],
+    ])
+      expect(scopeOf({ part: true, command: command ?? '' }), command).toBe(scope);
     expect(scopeOf({ command: 'npx vitest run src/cart.test.ts' })).toBeUndefined();
+  });
+
+  it('takes no option, and no value of one, for what was tested', () => {
+    for (const command of [
+      'npx vitest run -t name',
+      'npx vitest run -t "adds two numbers"',
+      'npx vitest run --shard=1/2',
+      'npx vitest run --config vitest.config.ts -t x',
+      'npm run test -- -t x',
+      'npm run test && git push',
+      'uv run pytest -k cart',
+      'npx vitest run 2>&1 | tail -5',
+    ])
+      expect(scopeOf({ part: true, command }), command).toBeUndefined();
   });
 
   it('claims no result that is not recorded', () => {
