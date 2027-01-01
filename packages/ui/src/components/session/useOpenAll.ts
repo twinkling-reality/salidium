@@ -7,13 +7,14 @@ import { allSteps } from './parts.tsx';
 const PARTS = ':is(.sp-main, .sp-record)';
 
 /**
- * Whether a fold stands there now. All steps are asked for in the menu, and then they stand in the
- * place of the other lines of the record.
+ * Whether the key acts on a fold. All steps are left to the menu and to Esc. While they are open they
+ * stand in the place of the other lines of the record.
  */
-function isThere(fold: Element): boolean {
-  if (!fold.closest('.sp-record')) return fold.closest(PARTS) !== null;
+function isMeant(fold: Element): boolean {
+  if (!fold.closest(PARTS)) return false;
   const steps = allSteps();
-  return Boolean(steps?.open) === Boolean(steps?.contains(fold));
+  if (!steps || !fold.closest('.sp-record')) return true;
+  return fold !== steps && steps.contains(fold) === steps.open;
 }
 
 /**
@@ -41,7 +42,7 @@ export function useOpenAll(shell: RefObject<HTMLElement | null>, turn: string | 
     const page = shell.current;
     if (!page) return;
     end();
-    const folds = Array.from(page.querySelectorAll<HTMLDetailsElement>('details')).filter(isThere);
+    const folds = Array.from(page.querySelectorAll<HTMLDetailsElement>('details')).filter(isMeant);
     const isIn = recordLine() !== undefined && !isRecordOut();
     const open = isIn || folds.some((one) => !one.open);
     if (isIn) flushSync(() => useRecordFold.setState({ open }));
@@ -54,7 +55,7 @@ export function useOpenAll(shell: RefObject<HTMLElement | null>, turn: string | 
           for (const node of addedNodes) {
             if (!(node instanceof HTMLElement)) continue;
             for (const one of [node, ...node.querySelectorAll('details')])
-              if (isFold(one) && isThere(one)) one.open = true;
+              if (isFold(one) && isMeant(one)) one.open = true;
           }
       });
       watch.current.observe(page, { childList: true, subtree: true });
