@@ -5,6 +5,7 @@ import { useAppStore } from '../store/appStore.ts';
 import { mountWithMiniDom } from '../testing/miniDom.ts';
 import { ExplanationSettings, SavedTerms } from './Settings.tsx';
 import { SettingsPanel } from './SettingsPanel.tsx';
+import { AroundPages } from './session/parts.tsx';
 
 const untouched = useAppStore.getState();
 
@@ -88,7 +89,11 @@ describe('an arrow key in Settings', () => {
         settingsOpen: true,
         settingsTab: 'models',
       });
-      const page = await mountWithMiniDom(<SettingsPanel />);
+      const page = await mountWithMiniDom(
+        <AroundPages value={{ client: {}, to() {}, at: () => '', tell() {} } as never}>
+          <SettingsPanel />
+        </AroundPages>,
+      );
       const press = page.findButtonByText(chosen);
       expect(press?.getAttribute('aria-pressed')).toBe('true');
       for (const key of ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft']) {

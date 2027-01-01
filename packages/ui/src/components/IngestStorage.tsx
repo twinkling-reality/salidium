@@ -2,22 +2,24 @@ import { formatBytes } from '@salidium/core';
 import type {
   DaemonInfo,
   LocalAlert,
+  LoginStart,
   OperationsHealthSnapshot,
   OperationsOverview,
 } from '@salidium/protocol';
 import { type ReactNode, useEffect, useState } from 'react';
 import { SILENT } from '../api/client.ts';
-import { CLI } from '../lib/cli.ts';
 import { connectedTools } from '../lib/connectedTools.ts';
+import { startsLarge } from '../lib/finding.ts';
 import { shortHome } from '../lib/format.ts';
 import { providerLabel } from '../lib/providerLabel.ts';
 import { type OperationsAction, useAppStore } from '../store/appStore.ts';
+import { errorMessage } from '../store/sessionStoreHelpers.ts';
 import { Loading } from './Loading.tsx';
 import { NAMES } from './names.ts';
-import { asSentence, Into, Press, Row, Section } from './panelParts.tsx';
+import { asSentence, Into, OnOff, Press, Row, Section } from './panelParts.tsx';
 import { AlertLimits, ReadAgents, RetentionSettings } from './RetentionSettings.tsx';
 import { StorageCompositionView } from './StorageComposition.tsx';
-import { CopyPress, Fold, keyed, Soft, say, Unseen, useEscape } from './session/parts.tsx';
+import { Fold, keyed, Soft, say, Unseen, useEscape } from './session/parts.tsx';
 
 type Health = OperationsHealthSnapshot;
 type Estimate = Health['estimates']['storageGrowth'];
@@ -273,11 +275,59 @@ export function RecordingPage({ now }: { now: number }) {
           </code>
         </Row>
       )}
-      <Row name="Start At Login">
-        <CopyPress text={`${CLI} service install`}>{NAMES.copyCommand}</CopyPress>
-      </Row>
+      <StartAtLogin />
       <LedgerSection health={health} now={now} />
     </>
+  );
+}
+
+/** Whether Salidium comes back with the computer. The first time its program is built, in seconds. */
+function StartAtLogin() {
+  const api = useAppStore((state) => state.api);
+  const [login, setLogin] = useState<LoginStart>();
+  const [wanted, setWanted] = useState<boolean>();
+  const [problem, setProblem] = useState<string>();
+  useEffect(() => {
+    let current = true;
+    api?.setupChoices().then(
+      (choices) => current && setLogin(choices.login),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [api]);
+  if (!api || !login || login.state === 'unavailable') return null;
+  const isBusy = wanted !== undefined;
+  const set = (on: boolean) => {
+    setWanted(on);
+    setProblem(undefined);
+    api
+      .setLoginStart(on)
+      .then(setLogin, (error) => setProblem(startsLarge(asSentence(errorMessage(error)))))
+      .finally(() => setWanted(undefined));
+  };
+  return (
+    <Row
+      name={NAMES.startAtLogin}
+      note={
+        login.lacks ? (
+          <>
+            Run <code>xcode-select --install</code> first.
+          </>
+        ) : (
+          problem && <span role="alert">{problem}</span>
+        )
+      }
+    >
+      {isBusy && <span role="status">{wanted ? 'Turning On' : 'Turning Off'}</span>}
+      <OnOff
+        name={NAMES.startAtLogin}
+        on={wanted ?? login.state === 'on'}
+        disabled={isBusy || login.lacks !== null}
+        set={set}
+      />
+    </Row>
   );
 }
 

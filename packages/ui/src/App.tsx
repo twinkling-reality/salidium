@@ -4,6 +4,7 @@ import { Gate } from './components/Gate.tsx';
 import { Pages } from './components/Pages.tsx';
 import { modalIsOpen } from './lib/shortcuts.ts';
 import { useAppStore } from './store/appStore.ts';
+import { lookForSetup, useSetup } from './store/setupStore.ts';
 import { THEME_KEY } from './store/storagePreferences.ts';
 
 /** The time of now, renewed twice a minute, so that what depends on it stays true. */
@@ -48,6 +49,9 @@ export function App() {
   const syncStoredTheme = useAppStore((s) => s.syncStoredTheme);
   const loadExplainer = useAppStore((s) => s.loadExplainer);
   const loadCollection = useAppStore((s) => s.loadCollection);
+  const isOwner = useAppStore((s) => s.authRealm === 'owner');
+  // A paired device has nothing to set up, and is not asked.
+  const isKnown = useSetup((s) => s.isKnown) || !isOwner;
   const [hash, replace] = useAddress();
   const now = useNow();
 
@@ -56,6 +60,10 @@ export function App() {
     loadExplainer();
     loadCollection();
   }, [api, loadExplainer, loadCollection]);
+
+  useEffect(() => {
+    if (api && isOwner) void lookForSetup(api);
+  }, [api, isOwner]);
 
   // What another tab chose for the look of the program counts here too.
   useEffect(() => {
@@ -98,7 +106,7 @@ export function App() {
   const isWaiting = !api || authRejected !== false;
   return (
     <>
-      {api && (
+      {api && isKnown && (
         // While the gate asks for a new key, the pages rest behind it with all that is open in them.
         <Activity mode={isWaiting ? 'hidden' : 'visible'}>
           <Pages hash={hash} now={now} replace={replace} />

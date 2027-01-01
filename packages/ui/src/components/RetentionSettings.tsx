@@ -69,7 +69,7 @@ const useIsBusy = () =>
   useAppStore(({ operationsPending: now }) => now !== undefined && now !== 'policy');
 
 /** What a shorter time deletes, counted before anything goes. */
-function useOlder(days: Kept | undefined) {
+export function useOlder(days: Kept | undefined) {
   const api = useAppStore((state) => state.api);
   const [preview, setPreview] = useState<StorageDeletionPreview>();
   const [isCounting, setIsCounting] = useState(false);

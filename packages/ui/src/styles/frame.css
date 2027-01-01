@@ -50,6 +50,11 @@
   white-space: nowrap;
 }
 
+/* All that rests while the setup lies over it */
+.sp-under {
+  display: contents;
+}
+
 .sp-shell {
   position: relative;
   display: flex;
