@@ -337,6 +337,10 @@ describe('sentences', () => {
     expect(countWords('大阪の値も直しますか')).toBeGreaterThan(3);
     expect(cut('one two three four five', 12)).toBe('one two…');
     expect(cut('one two three', 12)).toBe('one two three');
+    // A path without a blank in it is not left out as one word.
+    expect(cut(`Read /a/${'folder/'.repeat(20)}plan.md`, 60)).toBe(
+      `Read /a/${'folder/'.repeat(20)}`.slice(0, 60).concat('…'),
+    );
   });
 
   it('keeps the beginning of a request only when it is a long one', () => {

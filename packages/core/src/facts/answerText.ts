@@ -285,9 +285,9 @@ export function beginning(text: string): string | undefined {
   return start;
 }
 
-/** Cut words end in three dots. */
+/** Cut words end in three dots. A long path is cut in itself, or nothing would be left of it. */
 export const cut = (text: string, most: number): string =>
-  text.length > most + 4 ? `${text.slice(0, most).replace(/[\s,;(]+\S*$/, '')}…` : text;
+  text.length > most + 4 ? `${text.slice(0, most).replace(/[\s,;(]+\S{0,40}$/, '')}…` : text;
 
 /** On the page only a file outside of the project has the whole of its path. */
 export const isAbsolute = (path: string): boolean => /^(?:[\\/]|[A-Za-z]:)/.test(path);
