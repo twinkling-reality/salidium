@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.11.0 - unreleased
+## 0.11.0 - 2027-01-01
 
 The interface is made anew. A session shows its words on the left and what was recorded on the right, the
 list begins with what needs you, and the code of a project opens in the same window.
