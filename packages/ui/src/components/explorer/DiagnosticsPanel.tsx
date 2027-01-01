@@ -43,7 +43,7 @@ const KINDS: ReadonlyArray<readonly [category: string, kind: Kind]> = [
       name: ({ title, path }) => inFile(bareIn(title), path),
       end: ({ blastRadius }) => many(blastRadius.openSites, 'use'),
       note: ({ blastRadius: { fanIn, openSites } }) =>
-        `${many(fanIn, 'use')} found. ${openSites} more may be one, which could not be traced.`,
+        `${many(fanIn, 'use')} found. ${many(openSites, 'more place')} may use it, but could not be traced.`,
     },
   ],
   [
