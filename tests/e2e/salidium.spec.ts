@@ -694,15 +694,17 @@ test('long names stay inside the page', async ({ page, daemon }, testInfo) => {
     await page.keyboard.press('a');
     for (const width of [320, 1024, 1440]) {
       await page.setViewportSize({ width, height: 900 });
-      const over = await page.evaluate(() =>
-        Array.from(document.querySelectorAll('.sp *'))
-          .filter((one) => {
-            const { left, right, width } = one.getBoundingClientRect();
-            return width > 0 && !one.closest('pre') && (left < -1 || right > innerWidth + 1);
-          })
-          .map((one) => `${one.className} ${one.textContent?.slice(0, 40)}`),
-      );
-      expect(over, `${width} wide`).toEqual([]);
+      const over = () =>
+        page.evaluate(() =>
+          Array.from(document.querySelectorAll('.sp *'))
+            .filter((one) => {
+              const { left, right, width } = one.getBoundingClientRect();
+              return width > 0 && !one.closest('pre') && (left < -1 || right > innerWidth + 1);
+            })
+            .map((one) => `${one.className} ${one.textContent?.slice(0, 40)}`),
+        );
+      // The page takes a moment to follow a window that changed.
+      await expect.poll(over, `${width} wide`).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
       // Chromium wraps at a soft break even in a line that must not wrap.
       const wrapped = await page.evaluate(() =>

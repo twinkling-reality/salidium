@@ -489,8 +489,8 @@ summary.sp-ln:hover,
   width: 288px;
   max-height: calc(100vh - 72px);
   padding: 12px 14px;
-  /* Firefox stops as soon as a part of what is focused can be seen. */
-  scroll-padding-block: 12px;
+  /* Firefox stops as soon as a part of what is focused can be seen here: a whole button and the edge. */
+  scroll-padding-block: 48px;
   border-radius: var(--r-inner);
   background: var(--over);
   box-shadow: var(--rim), var(--float);

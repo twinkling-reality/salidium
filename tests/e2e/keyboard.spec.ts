@@ -150,8 +150,19 @@ test('the details work by keyboard and stay on a small screen', async ({ page, d
       await expect
         .poll(() => pop.evaluate((el) => innerHeight - el.getBoundingClientRect().bottom))
         .toBeGreaterThanOrEqual(0);
-      await items.last().focus();
-      await expect(items.last()).toBeInViewport({ ratio: 0.9 });
+      // Wherever the edge cuts through a button, all of it shows once it has the keyboard.
+      for (const item of [items.last(), items.nth(-2), items.nth(-3)])
+        for (const cut of [6, 18, 30]) {
+          await button.focus();
+          await item.evaluate((el, cut) => {
+            const box = el.closest('[role="dialog"]');
+            if (!box) throw new Error('no details');
+            const { bottom } = box.getBoundingClientRect();
+            box.scrollTop += el.getBoundingClientRect().bottom - bottom - cut;
+          }, cut);
+          await item.focus();
+          await expect(item, `cut by ${cut}`).toBeInViewport({ ratio: 0.9 });
+        }
       await page.keyboard.press('Escape');
       const shifted = await page.evaluate(() =>
         [...document.querySelectorAll('.sp, main')].reduce(
