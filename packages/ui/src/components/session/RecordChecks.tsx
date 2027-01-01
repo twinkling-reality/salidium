@@ -6,24 +6,12 @@ import { Line } from './Line.tsx';
 import { Absent, CopyPress, keyed, Printed, Raw, Soft, Some, say } from './parts.tsx';
 import { ToStep } from './ToStep.tsx';
 
-/** What limits the result of a run. That it was a part of the tests stands in its line already. */
-function limitsOf(page: SessionPage, run: Run): string[] {
-  const all = say.notes(page, run);
-  if (!scopeOf(run)) return all;
-  const others = new Set<string>(say.notes(page, { ...run, part: undefined }));
-  return all.filter((note) => others.has(note));
+/** Where a check ran, in the words of a line, and whether it covered only a part. */
+function asideOf(run: Run): string | undefined {
+  const { where } = run;
+  const folder = where?.several ? 'several folders' : where?.name;
+  return [run.part && !scopeOf(run) && 'in part', folder].filter(Boolean).join(', ') || undefined;
 }
-
-/** What limits a check that passed, where it can be said of several at once. Else `undefined`. */
-export function limitsAsOne(page: SessionPage, run: Run): string | undefined {
-  if (run.end !== 'passed') return undefined;
-  const own = limitsOf(page, { ...run, part: undefined, where: undefined });
-  return own.length ? undefined : limitsOf(page, run).join('\n');
-}
-
-/** The same, said once for all of them. */
-export const limitsOfAll = (runs: readonly Run[]): string[] =>
-  say.ofAll(runs.map((run) => (scopeOf(run) ? { ...run, part: undefined } : run)));
 
 /** The tests that failed, with what they printed. */
 function Failed({ page, run }: { page: SessionPage; run: Run }) {
@@ -62,27 +50,15 @@ function Failed({ page, run }: { page: SessionPage; run: Run }) {
 
 /**
  * The last run of a check. A line leads from it to the right: what stands below came later. What
- * failed in it and what limits its result stand below it, and what it printed opens. `isSaid`: what
- * limits it stands below several of them.
+ * failed in it stands below it. What it printed and what limits its result open with it.
  */
-export function CheckLine({
-  page,
-  run,
-  after,
-  isSaid = false,
-}: {
-  page: SessionPage;
-  run: Run;
-  after?: After;
-  isSaid?: boolean;
-}) {
+export function CheckLine({ page, run, after }: { page: SessionPage; run: Run; after?: After }) {
   const isBad = hasFailed(run);
   const again = say.again(run, say.shown(page));
   // That it is the output of this run is seen. That it is more or less than that has to be said.
   const { tail, rest, more } = run.printed ?? {};
   const output = tail || rest || more ? say.output(run) : undefined;
   const text = run.printed?.text;
-  const limits = isSaid ? [] : limitsOf(page, run);
   const held = after && say.held(after);
   // What runs it again, where files changed after it.
   const repeat = copiedCommands(say, { ...page.facts, runs: [run] })?.text;
@@ -94,6 +70,7 @@ export function CheckLine({
         wide={text !== undefined && text !== ''}
         className={`is-check ${isBad ? 'is-bad' : ''}`.trim()}
         name={isBad ? <b className="sp-bad">{end}</b> : end}
+        size={asideOf(run)}
       >
         <div className="sp-box">
           <p className="sp-box-head">
@@ -108,7 +85,7 @@ export function CheckLine({
             again,
             run.printed && say.withheld(run.printed),
             output,
-            ...say.notes(page, run).filter((note) => !limits.includes(note)),
+            ...say.notes(page, run),
             held,
           ].map(
             (note) =>
@@ -134,14 +111,11 @@ export function CheckLine({
           </div>
         </div>
       </Line>
-      {(limits.length > 0 || (run.failed?.length ?? 0) > 0) && (
+      {run.failed?.length ? (
         <div className="sp-ln-below">
           <Failed page={page} run={run} />
-          {limits.map((note) => (
-            <p key={note}>{note}</p>
-          ))}
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

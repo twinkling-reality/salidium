@@ -40,8 +40,6 @@ import {
 import {
   CheckLine,
   isSure,
-  limitsAsOne,
-  limitsOfAll,
   StartedLine,
   Unsures,
   unsureBetween,
@@ -63,10 +61,9 @@ interface Entry {
   at: string;
   rank: 0 | 1 | 2;
   file?: FileRow;
-  /** A check that passed, and what limits it in words that can be said of several at once. */
-  passed?: { run: Run; limits: string };
-  /** `isSaid`: what limits it stands below several of them. */
-  draw: (isSaid?: boolean) => ReactNode;
+  /** A check that passed, and of which nothing else has to stand there. */
+  passed?: boolean;
+  draw: () => ReactNode;
 }
 
 /** What has no time of its own stands last. */
@@ -340,15 +337,14 @@ function entriesOf(
       ([key, run]): Entry => {
         const own = lastOf.get(run.after) === run ? unsures.get(run.after) : undefined;
         const unsure = own && !isSure(own) ? own : undefined;
-        const limits = unsure ? undefined : limitsAsOne(page, run);
         return {
           key: `check ${key}`,
           at: run.at,
           rank: 1,
-          passed: limits === undefined ? undefined : { run, limits },
-          draw: (isSaid) => (
+          passed: run.end === 'passed' && !unsure,
+          draw: () => (
             <>
-              <CheckLine page={page} run={run} after={facts.after[run.after]} isSaid={isSaid} />
+              <CheckLine page={page} run={run} after={facts.after[run.after]} />
               {unsure && <UnsureLines page={page} of={unsure} later />}
             </>
           ),
@@ -505,7 +501,7 @@ function Entries({
   let [day, isFirst] = ['', true];
   /** The check behind which a fold stands. Its first file is another one once earlier ones are loaded. */
   let behind = '';
-  const put = ({ key, at, draw }: Entry, isSaid?: boolean) => {
+  const put = ({ key, at, draw }: Entry) => {
     const next = at ? say.day(at) : day;
     if (days.size > 1 && next !== day)
       out.push(
@@ -514,7 +510,7 @@ function Entries({
         </p>,
       );
     day = next;
-    out.push(<Fragment key={key}>{draw(isSaid)}</Fragment>);
+    out.push(<Fragment key={key}>{draw()}</Fragment>);
   };
   const flush = (files: readonly Entry[]) => {
     const isKept = ({ file }: Entry, at: number) =>
@@ -552,41 +548,31 @@ function Entries({
   const flushPassed = (checks: readonly Entry[]) => {
     const shown = checks.length > PASSED + 1 ? checks.slice(0, PASSED) : checks;
     const rest = checks.slice(shown.length);
-    const isSaid = checks.length > 1;
-    const limits = isSaid ? limitsOfAll(checks.flatMap(({ passed }) => passed?.run ?? [])) : [];
-    for (const one of shown) put(one, isSaid);
+    for (const one of shown) put(one);
     behind = shown[0]?.key ?? '';
     if (rest.length)
       out.push(
         <Line key={`checks ${behind}`} className="is-text" name={say.andMore(rest.length, 'check')}>
           {rest.map(({ key, draw }) => (
-            <Fragment key={key}>{draw(isSaid)}</Fragment>
+            <Fragment key={key}>{draw()}</Fragment>
           ))}
         </Line>,
       );
-    if (limits.length)
-      out.push(
-        <div className="sp-ln-below" key={`limits ${behind}`}>
-          {limits.map((note) => (
-            <p key={note}>{note}</p>
-          ))}
-        </div>,
-      );
   };
   // What stands together: changes up to the next check, or checks that passed without a change
-  // between them and with the same limits.
+  // between them.
   let together: Entry[] = [];
-  let same: string | undefined;
+  let arePassed = false;
   const end = () => {
-    if (same === undefined) flush(together);
-    else flushPassed(together);
+    if (arePassed) flushPassed(together);
+    else flush(together);
     together = [];
   };
   for (const entry of entries) {
-    const limits = entry.passed?.limits;
-    if (limits !== same || (entry.rank === 1 && limits === undefined)) end();
-    same = limits;
-    if (entry.rank === 1 && limits === undefined) {
+    const { rank, passed = false } = entry;
+    if (passed !== arePassed || (rank === 1 && !passed)) end();
+    arePassed = passed;
+    if (rank === 1 && !passed) {
       behind = entry.key;
       put(entry);
     } else together.push(entry);

@@ -20,8 +20,8 @@ const nothing: After = { changed: [], perhaps: [], wrote: [], others: [], pauses
 
 type Found = NonNullable<ReturnType<Awaited<ReturnType<typeof openPages>>['findByAttr']>>;
 
-/** The record as text, line by line, without what stands behind a press. */
-async function shows(facts: Partial<Facts>) {
+/** The record as text, line by line. `all`: also what stands behind a press. */
+async function shows(facts: Partial<Facts>, all = false) {
   const shown = await openPages(`#/s/${encodeURIComponent(page.id)}`, [
     { ...example, page: { ...page, facts: { ...page.facts, others: [], ...facts } } },
   ]);
@@ -30,7 +30,7 @@ async function shows(facts: Partial<Facts>) {
     for (const one of node.childNodes) {
       if (one.nodeType === 3) lines.push(one.nodeValue?.replaceAll('\u00a0', ' ') ?? '');
       if (one.nodeType !== 1 || (isClosed && one.tagName !== 'SUMMARY')) continue;
-      read(one, one.tagName === 'DETAILS' && !one.hasAttribute('open'));
+      read(one, !all && one.tagName === 'DETAILS' && !one.hasAttribute('open'));
     }
   };
   const record = shown.findByAttr('id', placeOf.changed);
@@ -113,24 +113,26 @@ describe('runs that passed', () => {
     expect(lines[0]).toBe('All checks passed, but the tests may have run only in part.');
   });
 
-  it('say once what limits all of them', async () => {
-    const lines = await shows({
-      runs: Array.from({ length: 14 }, (_, n) => run(`npm test -- -t part${n}`, 0)),
+  it('say in a word that they ran only a part, and in the opened line what that means', async () => {
+    const facts = {
+      runs: [
+        run('npm test', 0, { part: undefined }),
+        run('npm test -- -t cart', 0),
+        run('npx vitest run src/cart.test.ts', 0),
+        run('npm run check', 0, { part: undefined, where: { name: 'api', inside: false } }),
+      ],
       after: [nothing],
-    });
-    expect(lines.filter((line) => line === 'Tests passed')).toHaveLength(3);
-    const said = lines.filter((line) => line.includes('a part of the tests'));
-    expect(said).toEqual(['These 14 runs may have covered only a part of the tests.']);
-    expect(lines.indexOf(said[0] ?? '')).toBe(lines.indexOf('and 11 more checks') + 1);
-  });
-
-  it('keep what limits only one of them at that one', async () => {
-    const lines = await shows({
-      runs: [run('npm test', 0, { part: undefined }), run('npm test -- -t cart', 0)],
-      after: [nothing],
-    });
-    const at = lines.lastIndexOf('Tests passed');
-    expect(lines[at + 1]).toBe('This run may have covered only a part of the tests.');
+    };
+    const lines = await shows(facts);
+    const at = lines.indexOf('Tests passed');
+    expect(lines[at + 1]).not.toBe('in part');
+    expect(lines[lines.indexOf('Tests passed', at + 1) + 1]).toBe('in part');
+    expect(lines.filter((line) => line === 'in part')).toHaveLength(1);
+    expect(lines).toContain('api');
+    const said = (shown: string[]) =>
+      shown.filter((line) => /^This run (?:may have covered|took place)/.test(line)).length;
+    expect(said(lines)).toBe(0);
+    expect(said(await shows(facts, true))).toBeGreaterThan(1);
   });
 });
 
