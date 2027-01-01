@@ -62,6 +62,8 @@ export function Compare({
   useEffect(() => {
     let isLate = false;
     setError(undefined);
+    // It may hold a project that is closed from now on.
+    setAnswer(undefined);
     client.listCatalogRepos({ repoId, allowPersonal: isWide, ndaLock }).then(
       ({ repos }) => {
         if (isLate) return;
