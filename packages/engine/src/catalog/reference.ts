@@ -590,14 +590,14 @@ export function buildComparisonView(
       pushEntry({
         topic: 'Ways In And Out',
         active: {
-          summary: `${aLinks.endpoints.length} places where data comes in or goes out. The first is of the kind ${aEndpoint.kind}`,
+          summary: `Places where data comes in or goes out: ${aLinks.endpoints.length}`,
           loc: aEpLoc,
         },
         reference: {
-          summary: `${rLinks.endpoints.length} places where data comes in or goes out. The first is of the kind ${rEndpoint.kind}`,
+          summary: `Places where data comes in or goes out: ${rLinks.endpoints.length}`,
           loc: rEpLoc,
         },
-        tradeoff: `Compare how both check what comes in, by ${aEndpoint.kind} and by ${rEndpoint.kind}.`,
+        tradeoff: 'Compare how both check what comes in.',
       });
     }
   }
