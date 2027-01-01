@@ -77,6 +77,7 @@ describe('the name of a session', () => {
       undefined,
       undefined,
     ]);
+    expect(named('Background (from the session that started this one): The shop…')).toBeUndefined();
   });
 });
 
@@ -150,6 +151,8 @@ describe('a notice that an older version stored as a request', () => {
     const page = pageFrom((b) => [...noticed(b), ...noticed(b), b.turnStarted('Now the limit')]);
     expect(page).toMatchObject({ requests: 2, first: 'Now the limit' });
     expect(page.turns.map(({ asked }) => asked?.text)).toEqual([undefined, 'Now the limit']);
+    // Then it is told by what the agent said.
+    expect(pageFrom(noticed)).toMatchObject({ name: 'The build is through.' });
     expect(pageFrom(noticed).first).toBeUndefined();
   });
 });

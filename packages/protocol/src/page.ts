@@ -576,7 +576,10 @@ export interface SessionPage {
   /** Changes with anything in this answer. The page sends it back as `have`. */
   version: string;
   id: string;
-  /** The name given to it, when that says more than its first request. */
+  /**
+   * The name given to it, when that says more than its first request. Where neither is recorded, how
+   * the last answer begins.
+   */
   name?: string;
   /** How its first request begins. */
   first?: string;

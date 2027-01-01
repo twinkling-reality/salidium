@@ -27,6 +27,9 @@ const ONE_FILE = /^## ([^\n]+?): (?:\/|~|[A-Za-z]:\\)[^\n]*$/gm;
 const SENT = /^(?:Background|Task) \(from the session that started this one\):\s*/;
 const TASK = /\n\s*Task:[^\S\n]*\n?/;
 
+/** Whether this is the beginning of what one session told another one. It says why, not what. */
+export const isSent = (text: string): boolean => SENT.test(text.trim());
+
 /** Pictures and files stand as names in brackets before the words. */
 const ATTACHED = /^(?:\[(?:image|Image #\d+|[^\]\n]+\.\w{1,5})\]\s*)+/;
 

@@ -23,7 +23,7 @@ import { detectGitWork } from '../verification/classifyCommand.ts';
 import { beganAfter } from '../verification/judgeRuns.ts';
 import { judgeSession } from '../verification/judgeSession.ts';
 import { blocks, cut, inOneLine, opening, plain, replaced, sentences } from './answerText.ts';
-import { firstAsked, isNotice, namedBy } from './asked.ts';
+import { firstAsked, isNotice, isSent, namedBy } from './asked.ts';
 import { brokenOffIn, inBackground, onlyCalled, runningNow, wasLeft } from './background.ts';
 import { leavesBranch } from './branchMoves.ts';
 import { timesChanged } from './changes.ts';
@@ -845,13 +845,17 @@ function pageIn(from: Read, clock: Clock, size: Size): SessionPage {
   if (last && (status === 'works' || status === 'waits')) delete last.end;
   // What was recorded before the first request has no words.
   const first = firstAsked(requests.map(({ turns }) => turns[0]?.prompt ?? ''));
-  const given = isNotice(state.title ?? '') ? '' : oneLine(state.title ?? '');
+  const given =
+    isNotice(state.title ?? '') || isSent(state.title ?? '') ? '' : oneLine(state.title ?? '');
   // A title can be the beginning of the first request, as it was stored or as it stands here.
   const isFirst = [first, state.turns[0]?.prompt].some((text) =>
     oneLine(text ?? '')
       .toLowerCase()
       .startsWith(given.replace(/…$/, '').toLowerCase()),
   );
+  // Without the words of a request the session can only be told by what the agent said.
+  const [said = ''] = (last?.answer ?? last?.spoke)?.text.trim().split(/\n\s*\n/) ?? [];
+  const name = given && !isFirst ? given : first ? undefined : plain(opening(said));
   const steps = stepsOf(state, state.activityOrder);
   const isTitled = steps.some(({ input }) => input.kind === 'command' && input.description);
   const ended = steps.reduce((end, { startedAt, endedAt = startedAt }) => {
@@ -866,7 +870,7 @@ function pageIn(from: Read, clock: Clock, size: Size): SessionPage {
     format: PAGE_FORMAT,
     version: String(state.revision),
     id: state.sessionId,
-    ...(given && !isFirst ? { name: cut(given, 300) } : {}),
+    ...(name ? { name: cut(name, 300) } : {}),
     ...(first ? { first: cut(plain(opening(namedBy(wordsOf(first).text))), 300) } : {}),
     ...hereOf(state),
     program: state.provider,
