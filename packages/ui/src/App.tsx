@@ -3,7 +3,7 @@ import { getAuthRealm, readTokenFromHash, resolveToken } from './api/client.ts';
 import { Gate } from './components/Gate.tsx';
 import { Pages } from './components/Pages.tsx';
 import { modalIsOpen } from './lib/shortcuts.ts';
-import { APPEARANCE_KEY, useAppStore } from './store/appStore.ts';
+import { useAppStore } from './store/appStore.ts';
 import { THEME_KEY } from './store/storagePreferences.ts';
 
 /** The time of now, renewed twice a minute, so that what depends on it stays true. */
@@ -45,7 +45,7 @@ export function App() {
   const setToken = useAppStore((s) => s.setToken);
   const authRejected = useAppStore((s) => s.authRejected);
   const takeSavedKey = useAppStore((s) => s.takeSavedKey);
-  const syncStoredAppearance = useAppStore((s) => s.syncStoredAppearance);
+  const syncStoredTheme = useAppStore((s) => s.syncStoredTheme);
   const loadExplainer = useAppStore((s) => s.loadExplainer);
   const loadCollection = useAppStore((s) => s.loadCollection);
   const [hash, replace] = useAddress();
@@ -60,11 +60,11 @@ export function App() {
   // What another tab chose for the look of the program counts here too.
   useEffect(() => {
     const onStorage = ({ key }: StorageEvent) => {
-      if (key === THEME_KEY || key === APPEARANCE_KEY) syncStoredAppearance();
+      if (key === THEME_KEY) syncStoredTheme();
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [syncStoredAppearance]);
+  }, [syncStoredTheme]);
 
   // The same with a new key, which one tab gets after a restart. A tab that rested meanwhile may have
   // heard nothing of it, so it looks once more when it is seen again.

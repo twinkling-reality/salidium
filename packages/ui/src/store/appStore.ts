@@ -29,43 +29,25 @@ import {
   sortIds,
 } from './sessionStoreHelpers.ts';
 import {
-  type AppearancePreferences,
-  applyAppearance,
   applyTheme,
-  DEFAULT_APPEARANCE,
   INGEST_KEY,
   type PanelId,
   SIDEBAR_KEY,
   SINGLE_KEYS_KEY,
   STATS_KEY,
-  saveAppearance,
   storageGet,
   storageSet,
-  storedAppearance,
   storedTheme,
   THEME_KEY,
   type Theme,
-  withAtomicTheming,
 } from './storagePreferences.ts';
 
 export type SettingsTab = 'appearance' | 'models' | 'storage';
 
 export type { ConnectionStatus, LiveError, OperationsAction } from './sessionStoreHelpers.ts';
-export {
-  type AccentColor,
-  APPEARANCE_KEY,
-  type AppearancePreferences,
-  type ColorExpression,
-  type ContrastMode,
-  DEFAULT_APPEARANCE,
-  type InterfaceDensity,
-  type PanelId,
-  type SurfaceTheme,
-  type Theme,
-} from './storagePreferences.ts';
+export type { PanelId, Theme } from './storagePreferences.ts';
 
 applyTheme(storedTheme());
-applyAppearance(storedAppearance());
 
 interface AppState {
   api: ApiClient | undefined;
@@ -77,7 +59,6 @@ interface AppState {
   settingsOpen: boolean;
   settingsTab: SettingsTab;
   theme: Theme;
-  appearance: AppearancePreferences;
   /** Shortcuts that are one bare key, such as `j` for the next session. */
   singleKeyShortcuts: boolean;
   sessions: Record<string, SessionSummary>;
@@ -128,10 +109,8 @@ interface AppState {
   closeSettings(): void;
   toggleSettings(tab?: SettingsTab): void;
   setTheme(theme: Theme): void;
-  setAppearance(patch: Partial<AppearancePreferences>): void;
   setSingleKeyShortcuts(on: boolean): void;
-  resetAppearance(): void;
-  syncStoredAppearance(): void;
+  syncStoredTheme(): void;
   removeSession(id: string): void;
   setListConnection(s: ConnectionStatus): void;
   setDaemonError(e: { message: string; unreachable: boolean } | undefined): void;
@@ -159,7 +138,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? 'models'
         : 'appearance',
   theme: storedTheme(),
-  appearance: storedAppearance(),
   singleKeyShortcuts: storageGet(SINGLE_KEYS_KEY) !== '0',
   sessions: {},
   sessionOrder: [],
@@ -553,48 +531,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     applyTheme(theme, { atomic: true });
     set({ theme });
   },
-  setAppearance: (patch) =>
-    set((s) => {
-      const appearance: AppearancePreferences = {
-        ...s.appearance,
-        ...patch,
-      };
-      saveAppearance(appearance);
-      applyAppearance(appearance, { atomic: true });
-      return { appearance };
-    }),
   setSingleKeyShortcuts: (singleKeyShortcuts) => {
     storageSet(SINGLE_KEYS_KEY, singleKeyShortcuts ? '1' : '0');
     set({ singleKeyShortcuts });
   },
-  resetAppearance: () => {
-    const nextTheme: Theme = 'system';
-    const nextAppearance: AppearancePreferences = { ...DEFAULT_APPEARANCE };
-    storageSet(THEME_KEY, nextTheme);
-    saveAppearance(nextAppearance);
-    withAtomicTheming(
-      () => {
-        applyTheme(nextTheme);
-        applyAppearance(nextAppearance);
-      },
-      { atomic: true },
-    );
-    set({
-      theme: nextTheme,
-      appearance: nextAppearance,
-    });
-  },
-  syncStoredAppearance: () => {
+  syncStoredTheme: () => {
     const theme = storedTheme();
-    const appearance = storedAppearance();
-    withAtomicTheming(
-      () => {
-        applyTheme(theme);
-        applyAppearance(appearance);
-      },
-      { atomic: true },
-    );
-    set({ theme, appearance });
+    applyTheme(theme, { atomic: true });
+    set({ theme });
   },
   toggleSidebar: () =>
     set((s) => {

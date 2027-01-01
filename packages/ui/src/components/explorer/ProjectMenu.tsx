@@ -121,10 +121,10 @@ export function ProjectMenu({ project }: { project: Project }) {
         />
         <Choice
           name="Names"
-          value={prefs.framing === 'plain' ? 'plain' : 'code'}
+          value={prefs.framing}
           options={FRAMINGS}
           testId="customize-lang"
-          choose={(framing) => prefer({ framing, referenceTech: '' })}
+          choose={(framing) => prefer({ framing })}
         />
         <label className="ex-check">
           <input

@@ -1,6 +1,5 @@
 import type { Loc } from '@salidium/views';
 import type { ChangeReviewDto, GraphSubsystemDto } from '../../api/explorerClient.ts';
-import { isToolingSubsystem } from './moduleCopy.ts';
 
 /** Folders that only hold others, and say nothing about what is in them. */
 const HOLDERS = new Set(['packages', 'apps', 'crates', 'modules', 'libs', 'src', 'lib', 'source']);
@@ -8,6 +7,15 @@ const HOLDERS = new Set(['packages', 'apps', 'crates', 'modules', 'libs', 'src',
 const MOST = 16;
 /** So few are not left out, because the press for them would take as much room as they do. */
 const FEW = 2;
+
+const TOOLING =
+  /(?:^|\/)(?:tests?|__tests__|specs?|e2e|evals?|bench(?:marks?)?|scripts?|docs?|bin|demo|examples?|verify|fixtures?|\.github)(?:\/.*)?$|^\(root\)$/i;
+
+/** Tests, scripts and documents, or a small folder that nothing uses and that uses nothing. */
+function isTooling({ label, metrics, fileCount }: GraphSubsystemDto): boolean {
+  const isAlone = metrics.fanIn === 0 && metrics.fanOut === 0;
+  return TOOLING.test(label) || (isAlone && fileCount <= 5 && !label.includes('/'));
+}
 
 const isIn = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
 
@@ -54,7 +62,7 @@ export function drawnOf(
   all: boolean,
 ): GraphSubsystemDto[] {
   if (all) return [...parts];
-  const core = parts.filter((one) => !isToolingSubsystem(one));
+  const core = parts.filter((one) => !isTooling(one));
   const first = new Set((core.length < 2 ? parts : core).slice(0, MOST));
   const drawn = parts.filter((one) => first.has(one) || always.has(one.id));
   return parts.length - drawn.length <= FEW ? [...parts] : drawn;

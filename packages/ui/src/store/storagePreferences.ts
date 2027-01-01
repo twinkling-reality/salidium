@@ -1,31 +1,8 @@
 export const SIDEBAR_KEY = 'salidium.sidebar';
 export const THEME_KEY = 'salidium.theme';
-export const APPEARANCE_KEY = 'salidium.appearance.v1';
 export const STATS_KEY = 'salidium.stats';
 export const INGEST_KEY = 'salidium.ingest';
 export const SINGLE_KEYS_KEY = 'salidium.singleKeyShortcuts';
-
-export type SurfaceTheme = 'studio' | 'paper' | 'slate';
-export type AccentColor = 'default' | 'ember' | 'emerald' | 'cobalt' | 'plum' | 'graphite';
-export type ColorExpression = 'minimal' | 'balanced' | 'vivid';
-export type InterfaceDensity = 'compact' | 'comfortable' | 'spacious';
-export type ContrastMode = 'auto' | 'high';
-
-export interface AppearancePreferences {
-  surface: SurfaceTheme;
-  accent: AccentColor;
-  expression: ColorExpression;
-  density: InterfaceDensity;
-  contrast: ContrastMode;
-}
-
-export const DEFAULT_APPEARANCE: AppearancePreferences = {
-  surface: 'studio',
-  accent: 'default',
-  expression: 'balanced',
-  density: 'comfortable',
-  contrast: 'auto',
-};
 
 export function storageGet(key: string): string | null {
   try {
@@ -54,10 +31,10 @@ let themeFrameA: number | undefined;
 let themeFrameB: number | undefined;
 
 /**
- * Suppresses unrelated CSS transitions for two animation frames so theme, surface, accent,
- * expression, contrast, and density changes repaint atomically without border tearing.
+ * Suppresses unrelated CSS transitions for two animation frames so that a change of the theme
+ * repaints at once.
  */
-export function withAtomicTheming(mutate: () => void, options?: { atomic?: boolean }): void {
+function withAtomicTheming(mutate: () => void, options?: { atomic?: boolean }): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   const useAtomic = Boolean(options?.atomic) && typeof requestAnimationFrame === 'function';
@@ -95,83 +72,9 @@ export function applyTheme(theme: Theme, options?: { atomic?: boolean }): void {
   }, options);
 }
 
-/**
- * Syncs surface theme, accent color, color expression, interface density, and contrast onto
- * `document.documentElement.dataset`. Default values are omitted so `:root` defaults stay clean.
- */
-export function applyAppearance(
-  appearance: AppearancePreferences,
-  options?: { atomic?: boolean },
-): void {
-  withAtomicTheming(() => {
-    const root = document.documentElement;
-    if (appearance.surface === 'studio') delete root.dataset.surface;
-    else root.dataset.surface = appearance.surface;
-
-    if (appearance.accent === 'default') delete root.dataset.accent;
-    else root.dataset.accent = appearance.accent;
-
-    if (appearance.expression === 'balanced') delete root.dataset.expression;
-    else root.dataset.expression = appearance.expression;
-
-    if (appearance.density === 'comfortable') delete root.dataset.density;
-    else root.dataset.density = appearance.density;
-
-    if (appearance.contrast === 'auto') delete root.dataset.contrast;
-    else root.dataset.contrast = appearance.contrast;
-  }, options);
-}
-
 export function storedTheme(): Theme {
   const t = storageGet(THEME_KEY);
   return t === 'light' || t === 'dark' ? t : 'system';
-}
-
-export function sanitizeAppearance(raw: unknown): AppearancePreferences {
-  if (!raw || typeof raw !== 'object') return { ...DEFAULT_APPEARANCE };
-  const record = raw as Record<string, unknown>;
-  const surface: SurfaceTheme =
-    record.surface === 'paper' || record.surface === 'slate' ? record.surface : 'studio';
-  const accent: AccentColor =
-    record.accent === 'ember' ||
-    record.accent === 'emerald' ||
-    record.accent === 'cobalt' ||
-    record.accent === 'plum' ||
-    record.accent === 'graphite'
-      ? record.accent
-      : 'default';
-  const expression: ColorExpression =
-    record.expression === 'minimal' || record.expression === 'vivid'
-      ? record.expression
-      : 'balanced';
-  const density: InterfaceDensity =
-    record.density === 'compact' || record.density === 'spacious' ? record.density : 'comfortable';
-  const contrast: ContrastMode = record.contrast === 'high' ? 'high' : 'auto';
-  return { surface, accent, expression, density, contrast };
-}
-
-export function storedAppearance(): AppearancePreferences {
-  const raw = storageGet(APPEARANCE_KEY);
-  if (!raw) return { ...DEFAULT_APPEARANCE };
-  try {
-    return sanitizeAppearance(JSON.parse(raw));
-  } catch {
-    return { ...DEFAULT_APPEARANCE };
-  }
-}
-
-export function saveAppearance(appearance: AppearancePreferences): void {
-  storageSet(APPEARANCE_KEY, JSON.stringify(appearance));
-}
-
-export function isDefaultAppearance(appearance: AppearancePreferences): boolean {
-  return (
-    appearance.surface === DEFAULT_APPEARANCE.surface &&
-    appearance.accent === DEFAULT_APPEARANCE.accent &&
-    appearance.expression === DEFAULT_APPEARANCE.expression &&
-    appearance.density === DEFAULT_APPEARANCE.density &&
-    appearance.contrast === DEFAULT_APPEARANCE.contrast
-  );
 }
 
 /** What can be opened beside the page of a session. */

@@ -250,43 +250,6 @@ export const OnOff = ({
   />
 );
 
-/** On or off in one press, as the old look of the Explorer was switched. */
-export function Switch({
-  label,
-  note,
-  on,
-  off,
-  testId,
-  set,
-}: {
-  label: string;
-  note?: ReactNode;
-  on: boolean;
-  off?: boolean;
-  testId?: string;
-  set(on: boolean): void;
-}) {
-  return (
-    <div className="sp-switch">
-      <button
-        type="button"
-        role="switch"
-        aria-checked={on}
-        aria-disabled={off || undefined}
-        data-testid={testId}
-        onKeyDown={onlyOnce}
-        onClick={() => {
-          if (!off) set(!on);
-        }}
-      >
-        <span>{label}</span>
-        <i aria-hidden="true">{on ? 'On ✓' : 'Off'}</i>
-      </button>
-      {note && <p className="sp-note">{note}</p>}
-    </div>
-  );
-}
-
 /** One of several, from the list that the system opens. */
 export function Select({
   name,
