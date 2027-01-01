@@ -24,7 +24,7 @@ import { onlyDrops, type PutBack, putBack } from './putBack.ts';
 import { endsOf, most } from './size.ts';
 import type { TellsOf } from './staged.ts';
 import { isCut, NO_TURN, readable, type Told } from './told.ts';
-import { pathIn, type Trees, treesOf } from './trees.ts';
+import { pathIn, projectFolder, type Trees, treesOf } from './trees.ts';
 
 // Changed files, their lines, commands that may have written, paths and times.
 
@@ -60,7 +60,7 @@ export function hereOf({ cwd, repoRoot, worktree }: RunState): Here {
   const shown = cwd.replace(/^\/private(?=\/tmp(?:\/|$))/, '');
   const home = /^\/(?:Users|home)\/[^/]+/.exec(shown)?.[0];
   return {
-    ...{ cwd: shown, project: nameOf(worktree?.mainRoot ?? repoRoot ?? shown) },
+    ...{ cwd: shown, project: nameOf(worktree?.mainRoot ?? projectFolder(repoRoot ?? shown)) },
     ...(home ? { home } : {}),
   };
 }

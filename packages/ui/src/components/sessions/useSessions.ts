@@ -1,5 +1,5 @@
 import { isOwnSummary } from '@salidium/core';
-import { ROW_GROUPS, type RowGroup, rowGroup } from '@salidium/core/facts';
+import { projectFolder, ROW_GROUPS, type RowGroup, rowGroup } from '@salidium/core/facts';
 import {
   type Found,
   ROW_VERSION,
@@ -307,7 +307,7 @@ export function projectOf({ worktree, repoRoot, cwd }: SessionSummary): {
   name: string;
   root: string;
 } {
-  const root = worktree?.mainRoot ?? repoRoot ?? cwd;
+  const root = worktree?.mainRoot ?? projectFolder(repoRoot ?? cwd);
   return { name: root.slice(root.lastIndexOf('/') + 1), root };
 }
 

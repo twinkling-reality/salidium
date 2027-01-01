@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { basename, createRedactor } from '@salidium/core';
+import { projectFolder } from '@salidium/core/facts';
 import type { Found } from '@salidium/protocol';
 import type { StoredWords } from '../storage/pageTables.ts';
 import {
@@ -205,7 +206,7 @@ const hasSameNames = (one: SearchedSession, other: SearchedSession): boolean =>
   (['title', 'mainRoot', 'repoRoot', 'cwd'] as const).every((name) => one[name] === other[name]);
 
 const shownOf = ({ title, mainRoot, repoRoot, cwd, at }: SearchedSession) => {
-  const root = mainRoot ?? repoRoot ?? cwd ?? '';
+  const root = mainRoot ?? projectFolder(repoRoot ?? cwd ?? '');
   return {
     ...(title ? { title: cleanTitle(title) } : {}),
     project: basename(root),

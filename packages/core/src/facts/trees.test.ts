@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { sessionFrom, type Tell } from '../testing/examplePagesBuilder.ts';
 import { recordedLines } from './copied.ts';
+import { projectFolder } from './trees.ts';
 import { wordsIn } from './words.ts';
 
 const say = wordsIn('UTC');
@@ -39,6 +40,14 @@ const session = (cwd: string, ...tells: Tell[]) =>
     b.turnStarted('Do it'),
     ...tells.flatMap((tell) => [...tell(b)]),
   ]);
+
+describe('the name of the project', () => {
+  it('is that of the main folder, also where only the folder of a copy is recorded', () => {
+    for (const cwd of [MAIN, COPY, `${COPY}/packages/ui`, `${MAIN}/.worktrees/two`])
+      expect(session(cwd).page.project, cwd).toBe('app');
+    expect(projectFolder('/repo/worktrees/app')).toBe('/repo/worktrees/app');
+  });
+});
 
 describe('changes in another working tree of the project', () => {
   const line = (...tells: Tell[]) => {
