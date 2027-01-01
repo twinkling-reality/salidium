@@ -6,6 +6,7 @@ import { isReadHere } from './putBack.ts';
 import {
   type Change,
   followed,
+  inOrder,
   isBefore,
   type Spot,
   type Staging,
@@ -118,7 +119,8 @@ export function notCommitted(
   const all = stagingIn(state, told, root);
   const read = new Set(all.flatMap(({ takes, callId }) => (takes ? [callId] : [])));
   const { git, scripts } = unreadIn(state, work, told, calls, read);
-  const steps = [...all.filter(({ takes, callId }) => !takes || calls.has(callId)), ...git];
+  const own = all.filter(({ takes, callId }) => !takes || calls.has(callId));
+  const steps = [...own, ...git].sort(inOrder);
   const inCalls = Map.groupBy(
     steps.filter(({ takes }) => takes),
     ({ callId }) => callId,

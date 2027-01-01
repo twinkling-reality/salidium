@@ -73,7 +73,7 @@ export type { PreciseBuild, PreciseFailure, PreciseLimits } from './precise/run.
 export * from './precise/scip.ts';
 export * from './remote/remote-snapshot.ts';
 export * from './repo/git.ts';
-export { findGit, type GitProgramOptions, gitProgram } from './repo/gitProgram.ts';
+export { findGit, type GitProgramOptions, gitOfTools, gitProgram } from './repo/gitProgram.ts';
 export { newFilesBelow } from './repo/newFiles.ts';
 export * from './repo/registry.ts';
 export { NotRemovedError, notRemoved, removeTree } from './repo/removeTree.ts';

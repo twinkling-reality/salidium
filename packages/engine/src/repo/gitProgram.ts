@@ -12,6 +12,8 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path';
 
 const WINDOWS = process.platform === 'win32';
 
+const APPLE = '/usr/bin/git';
+
 /** Apple's git first: this user cannot overwrite it, and it is the version tested. */
 const USUAL_PLACES: readonly string[] = WINDOWS
   ? [
@@ -20,7 +22,7 @@ const USUAL_PLACES: readonly string[] = WINDOWS
         join(process.env.LOCALAPPDATA, 'Programs', 'Git', 'cmd', 'git.exe'),
     ].filter((place): place is string => Boolean(place))
   : [
-      '/usr/bin/git',
+      APPLE,
       '/opt/homebrew/bin/git',
       '/usr/local/bin/git',
       '/home/linuxbrew/.linuxbrew/bin/git',
@@ -69,9 +71,38 @@ function othersCanWrite({ mode, gid }: Stats): boolean {
   return (mode & 0o020) !== 0 && gid !== own;
 }
 
+/** Where a Mac keeps the chosen developer tools, and where it looks when none were chosen. */
+const TOOLS: readonly string[] = [
+  '/var/db/xcode_select_link',
+  '/Applications/Xcode.app/Contents/Developer',
+  '/Library/Developer/CommandLineTools',
+];
+
+/**
+ * The git of the developer tools on a Mac. `/usr/bin/git` only looks for this one and starts it, and
+ * that takes twice as long as most questions to git. Undefined when somebody other than the system
+ * can change it, or when it is not where it is expected: then `/usr/bin/git` has to find it.
+ */
+export function gitOfTools(places: readonly string[] = TOOLS, owner = 0): string | undefined {
+  const tools = places.find((place) => existsSync(place));
+  if (!tools) return undefined;
+  try {
+    const git = realpathSync(join(tools, 'usr', 'bin', 'git'));
+    accessSync(git, constants.X_OK);
+    const isSafe = [git, dirname(git)].every((path) => {
+      const { uid, mode } = statSync(path);
+      return uid === owner && (mode & 0o022) === 0;
+    });
+    return isSafe ? git : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** A git that can be started, or the sentence that says why there is none. */
 export function findGit(options: GitProgramOptions = {}): { git: string } | { why: string } {
   const usual = (options.usualPlaces ?? USUAL_PLACES).find((place) => existsSync(place));
+  if (usual === APPLE && process.platform === 'darwin') return { git: gitOfTools() ?? usual };
   if (usual) return { git: usual };
 
   const environment = options.environment ?? process.env;

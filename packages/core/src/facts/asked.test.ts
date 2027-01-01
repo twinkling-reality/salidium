@@ -106,6 +106,12 @@ describe('the name of a request', () => {
     expect(namedBy('[image]')).toBe('[image]');
   });
 
+  it('is the goal itself, without its command', () => {
+    expect(namedBy('/goal Ship the basket.')).toBe('Ship the basket.');
+    expect(namedBy('/goal')).toBe('/goal');
+    expect(namedBy('/goals are written here')).toBe('/goals are written here');
+  });
+
   it('comes from the first request that has words', () => {
     expect(firstAsked([NOTICE, '[image]', '/goal', 'Ship the basket.'])).toBe('Ship the basket.');
     expect(firstAsked([NOTICE, '/goal'])).toBe('/goal');

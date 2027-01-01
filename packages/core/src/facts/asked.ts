@@ -104,10 +104,13 @@ export function taskIn(asked: string): string {
   return text || asked;
 }
 
+/** What stands behind this command is what the person wants. */
+const GOAL = /^\/goal\s+(?=\S)/;
+
 /** The words that can name a request: without what came with it, and a heading without its text. */
 export function namedBy(asked: string): string {
   const task = taskIn(asked);
-  const words = task.replace(ATTACHED, '').trim() || task;
+  const words = task.replace(ATTACHED, '').trim().replace(GOAL, '') || task;
   return /^#{1,6}\s+(\S[^\n]*)/.exec(words)?.[1] ?? words;
 }
 
