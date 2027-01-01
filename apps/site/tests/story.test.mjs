@@ -131,8 +131,10 @@ const keepWords = (page) =>
   });
 
 /** Half a second without one frame. */
-const rests = (page) =>
-  page.waitForFunction(
+const rests = async (page) => {
+  // The quiet counts from now on. Before it, nobody had moved anything yet.
+  await page.evaluate(() => void (window.since = performance.now()));
+  await page.waitForFunction(
     () => {
       const { frames, performance } = window;
       if (window.lastFrames !== frames) Object.assign(window, { lastFrames: frames, since: performance.now() });
@@ -141,6 +143,7 @@ const rests = (page) =>
     null,
     { timeout: 30_000, polling: 50 },
   );
+};
 
 /** What the story asks the server for. */
 const scripts = (page) =>

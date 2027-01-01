@@ -11,7 +11,7 @@
  */
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 
 import {
   collisionKey,
@@ -282,11 +282,6 @@ export interface VfsOptions {
 }
 
 const LIB_NAME = /^lib(\.[a-z0-9]+)*\.d\.ts$/;
-
-/** The compiler's own lib folder: the platform package beside the `typescript` package. */
-export function compilerLibDir(exePath: string): string {
-  return dirname(exePath);
-}
 
 export interface MutableVirtualFs extends VirtualFs {
   /** Atomically swaps the backing snapshot, extra virtual configs, and optional overlay while resetting read stats. */

@@ -55,11 +55,6 @@ export interface CheckIssue {
   sourceId?: string;
 }
 
-export interface CheckResult {
-  ok: boolean;
-  issues: CheckIssue[];
-}
-
 export interface CommitLoc {
   path: string;
   startLine: number;
@@ -3088,50 +3083,6 @@ export const NO_FACT_BASE: NoView = {
 };
 
 /** Path-like words in prose: \`dir/file.ext\` or \`file.ext\` with a code or config extension, an optional \`:line\`. */
-// Starts only where a path starts (not after each `/`), so a long run of segments is one try (unit 24b2).
-const PATH_WORDS =
-  /(?<![\w@./-])(?:[\w@.-]+\/)*[\w@-][\w@.-]*\.(?:ts|tsx|js|jsx|mjs|cjs|json|py|rs|go|swift|md|yaml|yml|toml|sh)(?::\d+(?:-\d+)?)?(?![\w/])/g;
-
-/**
- * The lead's form (unit 24b, lead from the first real frame): one sentence that states the answer,
- * and it does not repeat where the answer is (a cited file); that goes in the view and sources. A
- * file that is itself the answer (\`writes operations-config.json\`) is fine, and a clarification
- * names each candidate's file as the prompt asks. Issues, never a refusal: the answer stands.
- */
-export function leadIssues(
-  lead: string,
-  establishes: Establishes = 'answer',
-  cited: readonly SourceRef[] = [],
-): CheckIssue[] {
-  const issues: CheckIssue[] = [];
-  // Code in backticks, decimals and common abbreviations do not end a sentence.
-  const masked = lead
-    .replace(/`[^`]*`/g, 'x')
-    .replace(/\d\.\d/g, '0')
-    .replace(/\b(?:e\.g|i\.e|vs|etc|approx)\./gi, 'x');
-  const sentences = masked.split(/(?<=[.!?])\s+(?=\S)/).filter((x) => x.trim().length > 0).length;
-  if (sentences > 1)
-    issues.push({
-      kind: 'lead',
-      detail: `the lead is ${sentences} sentences; it should be one that states the answer`,
-    });
-  if (establishes !== 'clarify') {
-    const files = new Set(
-      cited.filter((c) => !c.found).flatMap((c) => [c.path, c.path.split('/').at(-1) as string]),
-    );
-    const named = (lead.replace(/`([^`]*)`/g, '$1').match(PATH_WORDS) ?? []).map((w) =>
-      w.replace(/:\d+(?:-\d+)?$/, ''),
-    );
-    if (named.some((w) => files.has(w) || files.has(w.split('/').at(-1) as string))) {
-      issues.push({
-        kind: 'lead',
-        detail:
-          'the lead repeats where the answer is (a cited file); that belongs in the view and sources',
-      });
-    }
-  }
-  return issues;
-}
 
 /**
  * The view for a finished answer on the single-source path (24a): built from its evidence, then

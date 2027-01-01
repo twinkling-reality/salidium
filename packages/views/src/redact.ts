@@ -3513,12 +3513,6 @@ const PAIR_BLOCK = /^\s*variable\s+"([\w-]{3,120})"\s*\{\s*$/;
 const PAIR_VALUE =
   /^\s*(?:-\s+)?["']?(?:value|default|default_?value|parameter_?value)["']?\s{0,40}[:=]\s{0,40}/i;
 const PAIR_VALUE_ELEMENT = /^(\s*<(?:string|value)>)([^<]*)/i;
-/** Whether a line gives only the name, or only the value, of a pair that is written on two lines. */
-export function pairLine(line: string): 'name' | 'value' | null {
-  if (line.length > 400) return null;
-  if (PAIR_NAME.test(line) || PAIR_ELEMENT.test(line) || PAIR_BLOCK.test(line)) return 'name';
-  return PAIR_VALUE.test(line) || PAIR_VALUE_ELEMENT.test(line) ? 'value' : null;
-}
 
 /** `function dbPassword() {`, `def get_password():`: what it hands out stands on a line below. */
 const FUNCTION_START =

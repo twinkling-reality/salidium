@@ -61,8 +61,6 @@ import {
 import { SymbolIndex } from '../symbols/symbols.ts';
 import { canMountFromTrustZone, type RecallPolicyInput, type TrustZone } from '../trust-zones.ts';
 
-export type SourceRole = 'primary' | 'reference';
-
 export interface ReferenceMount {
   readonly role: 'reference';
   readonly readOnly: true;
@@ -140,23 +138,6 @@ export class ReferenceHydrationError extends Error {
 
 const SOURCE_ID_RE = /^[0-9a-f]{16}$/;
 const MAX_SUBSYSTEM_HINTS = 16;
-
-/**
- * RoomMemory isolation guard: `role: 'reference'` sources are ephemeral and strictly read-only,
- * so they NEVER teach lessons into active `RoomMemory` or source glossaries.
- */
-export function learnIntoRoomMemoryGuarded(
-  memory: RoomMemory,
-  role: SourceRole,
-  sourceId: string,
-  roomId: string | undefined,
-  lesson: Lesson,
-): { room: boolean; source: boolean } {
-  if (role === 'reference') {
-    return { room: false, source: false };
-  }
-  return memory.learn(sourceId, roomId, lesson);
-}
 
 /**
  * Manages ephemeral read-only reference mounts, staged Stage A / Stage B hydration,

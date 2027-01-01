@@ -88,14 +88,6 @@ export const DEFAULT_LIMITS: SnapshotLimits = {
   timeoutMs: 120_000,
 };
 
-/** Unit 53: wider snapshot ceiling for giant repositories served by the persistent SQLite store. */
-export const STORE_SNAPSHOT_LIMITS: SnapshotLimits = {
-  maxBlobBytes: 1_000_000,
-  maxEntries: 100_000,
-  maxTotalBytes: 600_000_000,
-  timeoutMs: 180_000,
-};
-
 export interface ManifestFile {
   path: string;
   blob: string;

@@ -1545,8 +1545,6 @@ function fnv1a(s: string): string {
   return h.toString(16);
 }
 
-export const REDACTION_RULE_IDS = RULES.map((r) => r.id);
-
 const LABELS: ReadonlySet<string> = new Set(RULES.map((rule) => rule.label));
 
 /**

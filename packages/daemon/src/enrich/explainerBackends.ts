@@ -410,9 +410,6 @@ function createCodexExplainerBackend(resolvedCommand?: string): ExplainerBackend
   };
 }
 
-export const claudeExplainerBackend = createClaudeExplainerBackend();
-export const codexExplainerBackend = createCodexExplainerBackend();
-
 /**
  * The writers `auto` may choose between. `ollama` is deliberately absent: a local model is used
  * only when it is selected by name, never as a fallback for a missing CLI.

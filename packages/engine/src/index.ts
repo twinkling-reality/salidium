@@ -11,7 +11,6 @@ import { sourceGaps } from './precise/coverage.ts';
 import { SCIP_OF_UNKNOWN_STATE, scipNotes, scipRefusedText } from './precise/notes.ts';
 
 export * from './analytics/analytics.ts';
-export * from './boundary.ts';
 export * from './cache/index-cache.ts';
 export * from './catalog/fingerprint.ts';
 export { identifyRepo, otherWorktrees } from './catalog/identity.ts';

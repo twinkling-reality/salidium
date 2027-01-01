@@ -6,7 +6,6 @@ import { excludeReason } from './exclude.ts';
 import { isEnvTemplate } from './redact.ts';
 
 export const COMMIT = /^[0-9a-f]{40}$/;
-export const MAX_FIELD_CHARS = 16 * 1024;
 export const MAX_CITATIONS = 200;
 
 const MAX_PATH = 1024;

@@ -1777,30 +1777,6 @@ export function extractLinks(
 }
 
 /**
- * The same, yielding to the event loop every `sliceMs` (between files and manifests), for the warm
- * path. An aborted signal ends it at the next step with `partial` set.
- */
-export async function extractLinksAsync(
-  sourceId: string,
-  snapshot: SnapshotLike,
-  options: ExtractOptions = {},
-  signal?: AbortSignal,
-  sliceMs = 8,
-): Promise<SourceLinks> {
-  const stop = { now: false };
-  const steps = extractSteps(sourceId, snapshot, options, stop);
-  let since = performance.now();
-  for (let r = steps.next(); ; r = steps.next()) {
-    if (r.done) return r.value;
-    if (signal?.aborted) stop.now = true;
-    if (performance.now() - since >= sliceMs) {
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      since = performance.now();
-    }
-  }
-}
-
-/**
  * Extracts endpoints and packages over a sanitized live working-tree overlay on top of
  * `baseSnapshot`, enforcing exact `working-tree.ts` redaction and confinement parity without
  * mutating `baseSnapshot`.

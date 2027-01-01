@@ -158,13 +158,6 @@ export const SCHEMA = {
  */
 const EXPLAINER_MARKER = '[salidium-explainer]';
 
-/**
- * The explainer runs in its own directory so its transcript is identifiable from the very first
- * event. Recognising it by prompt text was too late: the session's opening summary carries no
- * title yet, so it reached the client before it could be filtered and stayed there.
- */
-export const EXPLAINER_DIR_SUFFIX = '.salidium/explainer';
-
 export const PROMPT = [
   EXPLAINER_MARKER,
   "You describe a coding agent's session so a developer who did not watch it can understand it in",
