@@ -223,7 +223,10 @@ describe('history kept against a choice', () => {
     copyFileSync(config, `${config}.kept`);
     writeFileSync(config, '{');
     expect(await startOnce()).toBe(90);
-    writeFileSync(config, readFileSync(`${config}.kept`, 'utf8').replace('90', '30'));
+    const kept = JSON.parse(readFileSync(`${config}.kept`, 'utf8'));
+    expect(kept.settings.retention.days).toBe(90);
+    kept.settings.retention.days = 30;
+    writeFileSync(config, JSON.stringify(kept));
     expect(await startOnce()).toBe(30);
   });
 });
