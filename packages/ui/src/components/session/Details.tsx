@@ -1,6 +1,7 @@
 import { copiedForAgent, copiedRecord, LABELS, near } from '@salidium/core/facts';
 import type { SessionPage } from '@salidium/protocol';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { many } from '../../lib/checkKind.ts';
 import { copyText } from '../../lib/copy.ts';
 import { downloadSessionExport } from '../../lib/sessionExport.ts';
 import { useAppStore } from '../../store/appStore.ts';
@@ -32,7 +33,7 @@ function Fact({
   children?: ReactNode;
 }) {
   const known = of.filter((one) => one);
-  if (!known.length && !children) return null;
+  if (!known.length && ![children].flat().some(Boolean)) return null;
   return (
     <>
       <dt>{name}</dt>
@@ -58,6 +59,40 @@ function Counted({ says, children }: { says?: string; children: ReactNode }) {
       </summary>
       {children}
     </details>
+  );
+}
+
+/** A few words under a name. Where more is known than they say, they open it. */
+function Brief({
+  name,
+  says,
+  of,
+  children,
+}: {
+  name: string;
+  says?: string;
+  of: ReadonlyArray<string | undefined>;
+  children?: ReactNode;
+}) {
+  const known = of.filter((one) => one);
+  if (!says) return <Fact name={name} of={known} />;
+  if (!known.length && ![children].flat().some(Boolean)) return <Fact name={name} of={[says]} />;
+  return (
+    <>
+      <dt>{name}</dt>
+      <dd>
+        <Counted says={says}>
+          <div className="sp-pop-more">
+            {known.map((one) => (
+              <p key={one}>
+                <Soft text={one ?? ''} />
+              </p>
+            ))}
+            {children}
+          </div>
+        </Counted>
+      </dd>
+    </>
   );
 }
 
@@ -87,9 +122,12 @@ function Facts({ page }: { page: SessionPage }) {
   const { facts, files, from, to = page.last } = page;
   const { wrote, perhaps, shared, less } = files;
   const shown = say.shown(page);
-  const git = [say.branch(page), say.commits(page), say.behind(facts), say.leftOut(facts)];
   const sum = [say.files(files.sum), say.lines(files.sum, true)].filter(Boolean).join(', ');
   const together = (list: ReadonlyArray<string | undefined>) => list.filter(Boolean).join(' ');
+  const has = (list: ReadonlyArray<string | false | undefined>) => list.filter(Boolean).join(', ');
+  const changed = files.sum.files > 0 && has([many(files.sum.files, 'file'), say.lines(files.sum)]);
+  const { commits, unsure: open, elsewhere } = facts.git;
+  const isCommitted = commits > 0 || open?.commits || elsewhere;
   const unsure = { wrote, perhaps, shared, less };
   // Without a check the record names them itself.
   const isNamed = facts.runs.length > 0 && !isSure(unsure);
@@ -98,11 +136,30 @@ function Facts({ page }: { page: SessionPage }) {
   return (
     <dl>
       <Fact name={LABELS.agent} of={[say.agent(page)]} />
-      <Fact name={LABELS.git} of={[together([...git, say.pushed(page)])]} />
-      <Fact
-        name={LABELS.changed}
+      <Brief
+        name={LABELS.git}
+        says={has([
+          page.branch,
+          commits > 0 && many(commits, 'commit'),
+          files.sum.files > 0 && !isCommitted && 'no commit',
+          facts.git.pushed !== undefined && 'pushed',
+        ])}
         of={[
-          together([sum || say.noFiles(page), say.folder(files)]),
+          page.switched ? say.branch(page) : undefined,
+          isCommitted ? say.commits(page) : undefined,
+          say.behind(facts),
+          say.leftOut(facts),
+          say.pushed(page),
+        ]}
+      />
+      <Brief
+        name={LABELS.changed}
+        says={changed || ((sum || say.noFiles(page)) && 'No files')}
+        of={[
+          together([
+            sum.replace(/ lines?$/, '') === changed ? undefined : sum || say.noFiles(page),
+            say.folder(files),
+          ]),
           say.passed(files),
           isNamed ? undefined : say.maybe(files),
         ]}
@@ -112,8 +169,8 @@ function Facts({ page }: { page: SessionPage }) {
             <Unsures page={page} of={unsure} later={false} />
           </Counted>
         )}
-        <Outside page={page} />
-      </Fact>
+        {say.outside(files) && <Outside page={page} />}
+      </Brief>
       <Fact name={NAMES.checks} of={[say.none(facts), say.cutOff(facts), say.uncompared(facts)]} />
       <Fact name={NAMES.background} of={[say.background(facts)]} />
       <Fact name={LABELS.plan} of={[say.plan(facts)]} />
@@ -267,7 +324,6 @@ export function Details({
         ref={box}
         hidden={!open}
       >
-        {page && <Facts page={page} />}
         {page && (
           <>
             <div className="sp-pop-acts">
@@ -293,6 +349,8 @@ export function Details({
           {putAway && press(isAway ? NAMES.restore : NAMES.archive, putAway)}
           {page && remove && press(NAMES.delete, remove, { className: 'is-bad' })}
         </div>
+        {/* Last, because nobody knows how long it is, and a press has to stay where it was. */}
+        {page && <Facts page={page} />}
         {byHand !== undefined && <ByHand text={byHand} onClose={closeByHand} />}
       </div>
       <span className="sr-only" aria-live="polite">
