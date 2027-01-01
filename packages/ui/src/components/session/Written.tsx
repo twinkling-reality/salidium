@@ -158,12 +158,13 @@ const OFFERED = 'salidium.explanations.offered';
 
 /**
  * The offer of a drawing where explanations are off. Once it was followed no page makes it again, and
- * none makes it where the agent waits for the person.
+ * none makes it while the agent works or waits for the person.
  */
 export function NoneWritten({ page }: { page: SessionPage }) {
   const openSettings = useAppStore((s) => s.openSettings);
   const [isOffered] = useState(() => storageGet(OFFERED) !== null);
-  if (isOffered || page.written.state !== 'off' || page.state === 'waits') return null;
+  const isOver = page.state !== 'waits' && page.state !== 'works';
+  if (isOffered || !isOver || page.written.state !== 'off') return null;
   return (
     <p className="sp-unwritten">
       <button
