@@ -37,16 +37,16 @@ export type RegistryErrorCode =
   | 'unsafe-git-folder';
 
 const MESSAGES: Record<RegistryErrorCode, string> = {
-  'invalid-path': 'the path is not valid',
-  'not-absolute': 'the path must be absolute',
-  'not-found': 'the folder does not exist',
-  'not-a-folder': 'the path is not a folder',
-  'too-broad': 'pick a project folder, not the home folder, the disk root or a folder above home',
-  sensitive: 'that folder holds credentials or keys and cannot be registered',
-  'not-a-git-repository': 'the folder is not the top of a git repository',
+  'invalid-path': 'This path is not valid.',
+  'not-absolute': 'The path has to begin with a slash.',
+  'not-found': 'This folder does not exist.',
+  'not-a-folder': 'This is not a folder.',
+  'too-broad': 'Choose the folder of one project, not the home folder or one above it.',
+  sensitive: 'This folder holds passwords or keys, so it cannot be added.',
+  'not-a-git-repository': 'This is not the top folder of a git repository.',
   'not-a-worktree':
-    "the folder's .git file points to a repository that does not list it as a worktree",
-  'unsafe-git-folder': "the folder's .git borrows objects or refs from outside it",
+    'The .git file in this folder points to a repository that does not know it as a worktree.',
+  'unsafe-git-folder': 'The .git of this folder uses files from outside of it.',
 };
 
 /** A refusal with a message that is safe to show: it never contains the path. */
