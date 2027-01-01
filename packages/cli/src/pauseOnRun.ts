@@ -43,6 +43,7 @@ export const PAUSE_POLICY = {
   '__usage-backfill': 'worker',
   '__storage-composition': 'worker',
   '__explorer-index': 'worker',
+  '__login-start': 'worker',
   up: 'starts-daemon',
   start: 'starts-daemon',
   open: 'starts-daemon',

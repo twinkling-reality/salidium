@@ -57,7 +57,13 @@ export {
   revokeConsumerCredential,
 } from './consumer/credentials.ts';
 export { CONSUMER_DISCOVERY_FILE, consumerDiscoveryPath } from './consumer/discovery.ts';
-export type { DaemonHandle, DaemonJson, StartDaemonOptions, StoredSettings } from './daemon.ts';
+export type {
+  DaemonHandle,
+  DaemonJson,
+  LoginStartControl,
+  StartDaemonOptions,
+  StoredSettings,
+} from './daemon.ts';
 export {
   defaultUiDist,
   readDaemonJson,
@@ -244,6 +250,7 @@ export {
 export { effectiveCadence } from './sessions/sessionCoordinator.ts';
 export { type AnotherAgent, SessionPages } from './sessions/sessionPage.ts';
 export { storedPage } from './sessions/storedPage.ts';
+export { finishSetup, setupComesUp } from './setup/firstStart.ts';
 export { compactionShortage } from './storage/compactionRoom.ts';
 export {
   type ErasedCopies,

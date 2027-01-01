@@ -44,7 +44,14 @@
 
 :root {
   color-scheme: light dark;
+}
 
+/*
+ * `data-tone` is a part of the page that lies on nothing but itself. Its layers are solid in the Mac
+ * window too, and with a value it is light or dark whatever the page is.
+ */
+:root,
+[data-tone] {
   /* Type: six sizes, three weights (400, 500, 600) */
   --font-sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "Geist Mono", "SF Mono", ui-monospace, Menlo, monospace;
@@ -124,11 +131,13 @@
   --line: light-dark(#8e8e97, #6a6a73);
 }
 
-:root[data-theme="light"] {
+:root[data-theme="light"],
+[data-tone="light"] {
   color-scheme: light;
 }
 
-:root[data-theme="dark"] {
+:root[data-theme="dark"],
+[data-tone="dark"] {
   color-scheme: dark;
 }
 
@@ -144,7 +153,8 @@
 
 @media (prefers-contrast: more) {
   :root,
-  :root[data-glass] {
+  :root[data-glass],
+  [data-tone] {
     --ink: light-dark(#000000, #ffffff);
     --ink-2: light-dark(rgb(0 0 0 / 88%), rgb(255 255 255 / 92%));
     --ink-3: light-dark(rgb(0 0 0 / 78%), rgb(255 255 255 / 82%));

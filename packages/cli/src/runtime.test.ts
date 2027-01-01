@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { resolveBrowserLaunch, validateSalidiumPort } from './runtime.ts';
+import { canOpenBrowser, resolveBrowserLaunch, validateSalidiumPort } from './runtime.ts';
 
 const temporaryDirectories: string[] = [];
 
@@ -54,5 +54,21 @@ describe('CLI runtime boundaries', () => {
     expect(launch?.command).toBe(join(resolvedSystemBin, 'open'));
     expect(launch?.args).toEqual(['http://127.0.0.1:47822/']);
     expect(launch?.environment.PATH).toBe(resolvedSystemBin);
+  });
+
+  it.each([
+    ['darwin', {}, true],
+    ['win32', {}, true],
+    ['linux', { DISPLAY: ':0' }, true],
+    ['linux', { WAYLAND_DISPLAY: 'wayland-0' }, true],
+    ['linux', {}, false],
+    ['darwin', { SSH_CONNECTION: '10.0.0.2 50000 10.0.0.1 22' }, false],
+    ['linux', { DISPLAY: 'localhost:10.0', SSH_TTY: '/dev/pts/1' }, false],
+  ] as const)('knows on %s with %j whether a browser opens: %s', (platform, environment, opens) => {
+    const resolveExecutable = () => '/usr/bin/opener';
+    expect(canOpenBrowser({ platform, environment, resolveExecutable })).toBe(opens);
+    expect(canOpenBrowser({ platform, environment, resolveExecutable: () => undefined })).toBe(
+      false,
+    );
   });
 });

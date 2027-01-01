@@ -391,6 +391,10 @@ export interface SalidiumStore {
    * call. Returns whether nothing is left.
    */
   eraseForgotten?(options?: { sliceMs?: number; sessionId?: string }): boolean;
+  /** The sessions in which something happened since then. */
+  sessionsSince?(since: string): string[];
+  /** What is kept of a session from since then, in bytes. */
+  bytesSince?(sessionId: string, since: string): number;
   previewStorageDeletion?(
     scope: StorageDeletionScope,
     now?: Date,

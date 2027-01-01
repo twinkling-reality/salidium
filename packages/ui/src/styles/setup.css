@@ -1,0 +1,1151 @@
+/*
+ * The setup of the first start. It fills the window, one choice at a time, and the picture beside it
+ * shows what the choice does.
+ */
+.su {
+  --ground: light-dark(#efeff2, #0e0e10);
+  --left: clamp(32px, 7.5vw, 132px);
+  --side: min(400px, 34vw);
+
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: var(--ground);
+  color: var(--ink);
+  overflow: hidden;
+  isolation: isolate;
+  outline: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.su[data-gone="gone"] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 420ms var(--ease-out);
+}
+
+/*
+ * Words, mark and presses take the opposite of what lies under them, so one layer is right on light,
+ * on dark and across the line between the two.
+ */
+.su-over {
+  --pale: rgb(255 255 255 / 66%);
+
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  color: #ffffff;
+  mix-blend-mode: difference;
+  pointer-events: none;
+}
+
+.su-over :is(button, label) {
+  pointer-events: auto;
+}
+
+/* The mark goes through every picture. */
+.su-mark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100px;
+  height: 100px;
+  transform-origin: 0 0;
+  transition:
+    transform 760ms var(--ease-out),
+    opacity 300ms;
+}
+
+.su-mark.is-away {
+  opacity: 0;
+}
+
+.su-mark svg {
+  display: block;
+  overflow: visible;
+}
+
+.su-mark path {
+  transition: transform 1100ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.su[data-at="wait"] .su-mark path {
+  transform: translateX(-620px);
+}
+
+.su[data-at="wait"] .su-mark path + path {
+  transform: translateX(620px);
+}
+
+/* Until it has its place it does not fly there. */
+.su[data-at="wait"] .su-mark {
+  transition: none;
+}
+
+/* The name */
+.su-title {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  transition: opacity 260ms;
+}
+
+.su-title > div {
+  transform: translateY(142px);
+}
+
+.su-title h1 {
+  font-size: clamp(34px, 4vw, 52px);
+  letter-spacing: -0.035em;
+  line-height: 1.1;
+}
+
+.su-title p {
+  margin-top: 10px;
+  color: var(--pale);
+  font-size: 17px;
+  line-height: 26px;
+}
+
+.su-title p + p {
+  margin-top: 34px;
+  color: inherit;
+  font-size: 15px;
+}
+
+.su-title :is(h1, p) {
+  transition: opacity 620ms 640ms;
+}
+
+.su[data-at="wait"] .su-title :is(h1, p),
+.su[data-at="step"] .su-title,
+.su[data-gone] .su-title {
+  opacity: 0;
+}
+
+.su[data-at="title"] .su-title p + p {
+  animation: su-breathe 2.6s 1.6s ease-in-out infinite;
+}
+
+@keyframes su-breathe {
+  50% {
+    opacity: 0.7;
+  }
+}
+
+/* One choice */
+.su-side {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--left);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: var(--side);
+  padding-bottom: 20px;
+}
+
+.su-side h2 {
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.su-list {
+  --row: 54px;
+
+  position: relative;
+  margin: 20px 0 26px -18px;
+  padding-left: 18px;
+}
+
+/* The bar beside the chosen one. It gets wider with the keyboard. */
+.su-list > i {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 3px;
+  height: var(--row);
+  padding: 11px 0;
+  background: #ffffff;
+  background-clip: content-box;
+  transform: translateY(calc(var(--at) * var(--row)));
+  transition:
+    transform 340ms var(--ease-out),
+    width var(--fast);
+}
+
+.su-list:has(:focus-visible) > i {
+  width: 6px;
+}
+
+.su-list label {
+  display: block;
+  width: fit-content;
+  height: var(--row);
+  color: var(--pale);
+  font-size: clamp(26px, 2.7vw, 38px);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  line-height: var(--row);
+  white-space: nowrap;
+  transition:
+    color var(--mid),
+    transform 340ms var(--ease-out);
+}
+
+.su-list label:hover {
+  color: rgb(255 255 255 / 84%);
+}
+
+.su-list label:has(:checked) {
+  color: #ffffff;
+  transform: translateX(6px);
+}
+
+.su-say {
+  max-width: 360px;
+  min-height: 70px;
+  font-size: 15px;
+  line-height: 23px;
+}
+
+.su-say code {
+  white-space: nowrap;
+}
+
+.su-fact {
+  max-width: 360px;
+  min-height: 84px;
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid rgb(255 255 255 / 22%);
+}
+
+.su-fact dt {
+  color: var(--pale);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.su-fact dd {
+  margin-top: 4px;
+  font-size: 20px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.015em;
+  line-height: 27px;
+}
+
+.su-fact code {
+  font: 400 14px / 24px var(--font-mono);
+  letter-spacing: 0;
+}
+
+.su-fact code:not(:only-child) {
+  display: block;
+}
+
+.su-side > * {
+  animation: su-in 460ms 90ms var(--ease-out) backwards;
+}
+
+.su-side > .su-list {
+  animation-delay: 135ms;
+}
+
+.su-side > .su-say {
+  animation-delay: 180ms;
+}
+
+.su-side > .su-fact {
+  animation-delay: 225ms;
+}
+
+@keyframes su-in {
+  from {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+}
+
+/* How far it is, and the two presses that lead on */
+.su-way {
+  position: absolute;
+  top: 35px;
+  left: var(--left);
+  display: flex;
+  gap: 6px;
+}
+
+/* Here the Mac window has its three buttons. */
+:root[data-window] .su-way {
+  top: 57px;
+}
+
+.su-way i {
+  position: relative;
+  width: 34px;
+  height: 3px;
+  background: rgb(255 255 255 / 26%);
+  overflow: hidden;
+}
+
+.su-way i::before {
+  position: absolute;
+  inset: 0;
+  background: #ffffff;
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition: transform 460ms var(--ease-out);
+  content: "";
+}
+
+.su-way i.is-done::before {
+  transform: none;
+}
+
+.su-back,
+.su-next {
+  position: absolute;
+  bottom: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.su-back {
+  left: var(--left);
+  padding-right: 12px;
+  color: rgb(255 255 255 / 76%);
+}
+
+.su-back:hover {
+  color: #ffffff;
+}
+
+.su-next {
+  right: 32px;
+  padding: 0 12px 0 18px;
+  background: #ffffff;
+  color: #000000;
+}
+
+.su-next[aria-disabled="true"] {
+  opacity: 0.5;
+}
+
+.su kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px currentcolor;
+  font: 500 11px / 1 var(--font-sans);
+  opacity: 0.8;
+}
+
+.su-over button:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 3px;
+}
+
+.su :is(.su-back, .su-next, .su-way) {
+  transition: opacity 260ms;
+}
+
+.su:is([data-at="wait"], [data-gone]) :is(.su-back, .su-next, .su-way) {
+  opacity: 0;
+}
+
+/*
+ * Look: each half of the screen as it would be. The two come in from their sides and meet at the mark.
+ * They are boxes and not cut out with `clip-path`, which Firefox draws eight times a second.
+ */
+.su-pane {
+  position: absolute;
+  inset: 0 100% 0 0;
+  z-index: 3;
+  overflow: hidden;
+  background: light-dark(#efeff2, #0e0e10);
+  color: var(--ink);
+  visibility: hidden;
+  transition:
+    inset 620ms var(--ease-out),
+    visibility 0s 620ms;
+}
+
+.su-pane[data-tone="dark"] {
+  inset: 0 0 0 100%;
+}
+
+.su[data-step="look"] .su-pane {
+  inset: 0 calc(100% - var(--cut)) 0 0;
+  visibility: visible;
+  transition: inset 620ms var(--ease-out);
+}
+
+.su[data-step="look"] .su-pane[data-tone="dark"] {
+  inset: 0 0 0 var(--cut);
+}
+
+.su-pane.is-wiped {
+  opacity: 0;
+  transition: opacity 320ms 480ms;
+}
+
+.su-app {
+  position: absolute;
+  width: 1280px;
+  height: 800px;
+  border-radius: 12px;
+  background: var(--frame);
+  box-shadow:
+    0 0 0 1px var(--seam),
+    0 30px 80px rgb(0 0 0 / 22%);
+  overflow: hidden;
+  transform-origin: 0 0;
+}
+
+.su-app .sp-hero-mark {
+  display: block;
+  width: 34px;
+  height: 34px;
+}
+
+.su-folder {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+}
+
+.su-look {
+  position: absolute;
+  right: 0;
+  bottom: 92px;
+  left: 0;
+  display: grid;
+  justify-items: center;
+}
+
+.su-look .su-list {
+  --col: clamp(104px, 17vw, 250px);
+
+  display: flex;
+  margin: 0;
+  padding: 0;
+}
+
+.su-look .su-list label {
+  width: var(--col);
+  text-align: center;
+}
+
+.su-look .su-list label:has(:checked) {
+  transform: none;
+}
+
+.su-look .su-list > i {
+  top: auto;
+  bottom: 0;
+  width: var(--col);
+  height: 3px;
+  padding: 0 calc(var(--col) / 2 - 22px);
+  transform: translateX(calc(var(--at) * var(--col)));
+}
+
+.su-look .su-list:has(:focus-visible) > i {
+  height: 5px;
+}
+
+/* The pictures. Each is drawn on 800 by 640 and then made to fit. */
+.su-scene {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: calc(var(--left) + var(--side));
+  z-index: 2;
+  opacity: 0;
+  transform: scale(0.94);
+  visibility: hidden;
+  transition:
+    opacity 300ms,
+    transform 620ms var(--ease-out),
+    visibility 0s 300ms;
+  pointer-events: none;
+}
+
+.su-scene.is-past {
+  transform: scale(1.08);
+}
+
+.su-scene.is-here {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  transition:
+    opacity 460ms 120ms,
+    transform 760ms var(--ease-out),
+    visibility 0s;
+}
+
+/* The last picture goes into the page: its sheet becomes that of the page. */
+.su[data-gone] .su-scene {
+  opacity: 0;
+  transition: opacity 300ms;
+}
+
+.su-set {
+  position: absolute;
+  width: 800px;
+  height: 640px;
+  transform-origin: 0 0;
+}
+
+.su-spot {
+  position: absolute;
+}
+
+.su-app .su-spot {
+  position: static;
+}
+
+.su-sheet {
+  border-radius: var(--r-sheet);
+  background: var(--sheet);
+  box-shadow:
+    0 0 0 1px var(--seam),
+    var(--lift);
+}
+
+/* A terminal */
+.su-term {
+  position: absolute;
+  left: 420px;
+  width: 372px;
+  padding: 18px 20px 20px;
+  font: 400 13px / 21px var(--font-mono);
+}
+
+.su-term h3 {
+  margin-bottom: 10px;
+  font: 500 15px / 22px var(--font-sans);
+}
+
+.su-term p {
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.su-term .ask {
+  margin-top: 12px;
+  color: var(--ink);
+}
+
+.su-term b {
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: var(--fill);
+  color: var(--on-fill);
+}
+
+/* Agents: what each of them says reaches Salidium. */
+.su-agents .su-term {
+  top: 366px;
+}
+
+.su-agents .su-term:nth-last-child(2) {
+  top: 78px;
+}
+
+.su-agents.is-one .su-term {
+  top: 222px;
+}
+
+.su-agents .su-spot {
+  top: 98px;
+  left: 94px;
+  width: 104px;
+  height: 104px;
+}
+
+.su-agents.is-one .su-spot {
+  top: 152px;
+}
+
+.su-got {
+  position: absolute;
+  top: 236px;
+  left: 0;
+  width: 292px;
+  padding: 12px 0;
+}
+
+.is-one > .su-got {
+  top: 290px;
+}
+
+.su-got li {
+  display: grid;
+  padding: 9px 20px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.su-got span {
+  display: grid;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.su-got span > * {
+  grid-area: 1 / 1;
+  transition:
+    opacity 240ms,
+    transform 420ms var(--ease-out);
+}
+
+.su-got em {
+  color: var(--ink);
+  font-style: normal;
+  font-weight: 500;
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.su-got s {
+  text-decoration: none;
+}
+
+.su-got .is-told em {
+  opacity: 1;
+  transform: none;
+}
+
+.su-got .is-told s {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+.su-wire {
+  position: absolute;
+  width: 800px;
+  height: 640px;
+  fill: none;
+  stroke: var(--seam-2);
+  stroke-width: 1.5;
+  overflow: visible;
+}
+
+.su-wire .go {
+  stroke: var(--ink);
+  stroke-dasharray: 26 400;
+  stroke-dashoffset: 26;
+  animation: su-go 2.4s linear infinite;
+}
+
+.su-wire g + g .go {
+  animation-delay: -1.1s;
+}
+
+@keyframes su-go {
+  to {
+    stroke-dashoffset: -240;
+  }
+}
+
+.su-wire .tell {
+  stroke: var(--how);
+  stroke-width: 2;
+  stroke-dasharray: 260;
+  stroke-dashoffset: 260;
+  transition: stroke-dashoffset 560ms var(--ease-out);
+}
+
+.su-wire .is-told .tell {
+  stroke-dashoffset: 0;
+}
+
+/* Background: a computer, and what goes on there when the window is closed */
+.su-mac {
+  position: absolute;
+  top: 88px;
+  left: 20px;
+  width: 760px;
+  height: 464px;
+  border-radius: 16px;
+  background: light-dark(#cfd3da, #23262c);
+  box-shadow:
+    0 0 0 1px var(--seam-2),
+    var(--float);
+  overflow: hidden;
+}
+
+.su-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 18px;
+  height: 30px;
+  padding: 0 16px;
+  background: light-dark(#f4f4f6, #131315);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.su-bar .su-spot {
+  position: relative;
+  width: 17px;
+  height: 17px;
+}
+
+.su-mac > * {
+  transition:
+    opacity 260ms,
+    transform 420ms var(--ease-out);
+}
+
+.su-mac .su-app {
+  top: 62px;
+  left: 130px;
+}
+
+.su-mac:not([data-phase="open"]) .su-app {
+  opacity: 0;
+  transform: translateY(40px) scale(0.94);
+}
+
+.su-mac .su-term {
+  top: 150px;
+  left: 60px;
+  width: 400px;
+  border-radius: 12px;
+  padding: 14px 18px 18px;
+}
+
+.su-mac .is-away {
+  opacity: 0;
+}
+
+.su-mac .late {
+  transition: opacity 240ms;
+}
+
+.su-mac[data-phase="open"] .late {
+  opacity: 0;
+}
+
+.su-mac[data-phase="closed"] .late:nth-child(4) {
+  transition-delay: 620ms;
+}
+
+.su-mac[data-phase="closed"] .late:nth-child(5) {
+  transition-delay: 1240ms;
+}
+
+.su-term .caret {
+  display: inline-block;
+  width: 8px;
+  height: 16px;
+  margin-left: 2px;
+  background: var(--ink);
+  vertical-align: -3px;
+  animation: su-caret 1.1s steps(1) infinite;
+}
+
+@keyframes su-caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+.su-tell {
+  position: absolute;
+  top: 36px;
+  right: 88px;
+  padding: 8px 16px 9px;
+  border-radius: 9px;
+  background: var(--over);
+  box-shadow:
+    0 0 0 1px var(--seam),
+    var(--lift);
+  font-size: 14px;
+  line-height: 20px;
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+.su-tell.is-there {
+  opacity: 1;
+  transform: none;
+}
+
+.su-dark {
+  position: absolute;
+  inset: 0;
+  background: #000000;
+  opacity: 0;
+}
+
+.su-mac[data-phase="off"] .su-dark {
+  opacity: 1;
+}
+
+/*
+ * History: every sheet is one session, the oldest at the far end. How small a sheet is and where it
+ * stands is worked out here, because Safari draws such a stack flat with `preserve-3d`.
+ */
+.su-deep {
+  position: absolute;
+  top: 330px;
+  left: 120px;
+  width: 500px;
+  height: 330px;
+}
+
+.su-deep > * {
+  --far: calc(1 / (1 + var(--i) * 0.076));
+
+  z-index: calc(40 - var(--i));
+  transform: translate(
+      calc(248px * (1 - var(--far))),
+      calc(-311px * (1 - var(--far)) - 12px * var(--i) * var(--far))
+    )
+    scale(var(--far)) translateY(var(--falls, 0));
+}
+
+.su-page {
+  position: absolute;
+  inset: 0;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--sheet), var(--ground) calc(var(--i) * 2.6%));
+  box-shadow:
+    0 0 0 1px var(--seam),
+    0 -6px 24px light-dark(rgb(0 0 0 / 5%), rgb(0 0 0 / 30%));
+  text-align: center;
+  transform-origin: 0 0;
+  transition:
+    opacity 340ms,
+    transform 560ms cubic-bezier(0.5, 0, 0.9, 0.5);
+  transition-delay: calc(var(--i) * 9ms);
+}
+
+.su-page.is-gone {
+  --falls: 60px;
+
+  opacity: 0;
+  transition-delay: calc((26 - var(--i)) * 16ms);
+}
+
+.su-page .su-spot {
+  top: 15px;
+  left: 229px;
+  width: 42px;
+  height: 42px;
+}
+
+.su-page b {
+  display: block;
+  margin-top: 13px;
+  color: color-mix(in srgb, var(--ink), transparent calc(var(--i) * 2.6%));
+  font-size: 15px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.su-page:first-child b {
+  margin-top: 70px;
+  font-size: 21px;
+  letter-spacing: -0.02em;
+  line-height: 28px;
+}
+
+.su-page :is(p, li) {
+  width: 404px;
+  margin: 0 auto;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 22px;
+  text-align: start;
+}
+
+.su-page p {
+  margin: 12px auto 9px;
+}
+
+.su-page li {
+  padding-top: 7px;
+}
+
+.su-deep time {
+  position: absolute;
+  top: 6px;
+  left: 524px;
+  color: var(--ink-3);
+  font-size: calc(14px * (1 + var(--i) * 0.076));
+  font-weight: 500;
+  line-height: 1.5;
+  transform-origin: -524px -6px;
+  transition:
+    color var(--mid),
+    opacity 300ms;
+}
+
+.su-deep time.is-end {
+  color: var(--ink);
+}
+
+.su-deep time.is-gone {
+  opacity: 0;
+}
+
+/* Explanations: the page of a session, and what a model adds to it */
+.su-read {
+  position: absolute;
+  top: 44px;
+  left: 90px;
+  width: 600px;
+  min-height: 900px;
+  padding: 76px 48px 40px;
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.su-read .su-spot {
+  top: 25px;
+  left: 281px;
+  width: 38px;
+  height: 38px;
+}
+
+.su-read h3 {
+  font-size: 22px;
+  letter-spacing: -0.02em;
+  line-height: 30px;
+  text-align: center;
+}
+
+.su-read > p {
+  margin-top: 16px;
+}
+
+.su-read .ask {
+  width: fit-content;
+  margin: 22px 0 4px auto;
+  padding: 9px 15px;
+  border-radius: 12px;
+  background: var(--wash);
+  color: var(--ink-2);
+}
+
+.su-more {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 560ms var(--ease-out),
+    opacity 300ms;
+}
+
+.su-more.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows 620ms var(--ease-out),
+    opacity 460ms 160ms;
+}
+
+.su-more > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.su-more .dg-part {
+  margin-top: 14px;
+}
+
+.su-more .dg-part:last-child {
+  padding-bottom: 6px;
+}
+
+.su-more h2 {
+  font-size: 14px;
+}
+
+.su-more .dg-cells > li {
+  min-height: 52px;
+  font-size: 14px;
+  line-height: 19px;
+}
+
+.su-grow {
+  position: absolute;
+  z-index: 4;
+  border-radius: var(--r-sheet);
+  background: var(--sheet);
+  box-shadow: var(--rim), var(--lift);
+}
+
+@media (max-width: 899px) {
+  .su {
+    --left: 26px;
+  }
+
+  .su-side {
+    top: auto;
+    right: 26px;
+    bottom: 84px;
+    justify-content: flex-end;
+    width: auto;
+    padding: 0;
+  }
+
+  .su-scene {
+    bottom: 456px;
+    left: 0;
+    overflow: hidden;
+  }
+
+  .su-app {
+    width: 430px;
+  }
+
+  .su-mac .su-app {
+    left: 278px;
+  }
+
+  .su-list {
+    --row: 42px;
+
+    margin: 10px 0 12px -14px;
+    padding-left: 14px;
+  }
+
+  .su-list label {
+    font-size: 26px;
+  }
+
+  .su-say {
+    min-height: 46px;
+  }
+
+  .su-fact {
+    min-height: 76px;
+    margin-top: 10px;
+    padding-top: 10px;
+  }
+
+  .su-fact dd {
+    font-size: 18px;
+    line-height: 25px;
+  }
+
+  .su-back,
+  .su-next {
+    bottom: 20px;
+    height: 44px;
+  }
+
+  .su-back {
+    left: 20px;
+  }
+
+  .su-next {
+    right: 20px;
+    padding-right: 18px;
+  }
+
+  .su .su-way {
+    top: auto;
+    bottom: 41px;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+  .su-way i {
+    width: 18px;
+  }
+
+  .su-look {
+    bottom: 96px;
+  }
+
+  .su-look .su-list label {
+    font-size: 22px;
+  }
+
+  .su kbd {
+    display: none;
+  }
+}
+
+@media (max-height: 640px) and (min-width: 900px) {
+  .su-list {
+    --row: 44px;
+
+    margin: 12px 0 14px -18px;
+  }
+
+  .su-fact {
+    margin-top: 12px;
+    padding-top: 12px;
+  }
+}
+
+/* It stands still, so a light that runs along the wire would only be a stroke on it. */
+@media (prefers-reduced-motion: reduce) {
+  .su-wire .go {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .su-over {
+    color: CanvasText;
+    mix-blend-mode: normal;
+  }
+
+  .su-list > i,
+  .su-way i.is-done::before {
+    background-color: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .su-way i {
+    height: 6px;
+    border: 1px solid CanvasText;
+  }
+
+  .su-over button {
+    padding: 0 14px;
+    border: 1px solid;
+  }
+
+  .su-pane {
+    border-inline: 1px solid CanvasText;
+  }
+
+  .su-sheet,
+  .su-page,
+  .su-mac,
+  .su-app {
+    border: 1px solid CanvasText;
+  }
+
+  .su-wire {
+    stroke: CanvasText;
+  }
+}

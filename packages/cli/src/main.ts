@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parentPort } from 'node:worker_threads';
 import { localTime } from '@salidium/core';
 import {
+  type DaemonHandle,
   DEFAULT_OPERATIONAL_CONFIG,
   DEFAULT_PORT,
   endStop,
@@ -53,6 +54,7 @@ import {
   runHooksCommand,
   runUpCommand,
   serviceCommand,
+  serviceOptions,
 } from './commands/service.ts';
 import { runSetupCommand } from './commands/setup.ts';
 import {
@@ -84,6 +86,8 @@ import { runUninstallCommand } from './commands/uninstall.ts';
 import { runVerifyCommand } from './commands/verify.ts';
 import { runConsumerCommand } from './consumerCommand.ts';
 import { explanationMode } from './explanationMode.ts';
+import { anotherRunsAtLogin, loginStartControl } from './loginStart.ts';
+import { leaveMacOSServiceAtLogin, startMacOSServiceAtLogin } from './macosService.ts';
 import { nearestCommands } from './nearestCommands.ts';
 import { clearsPauseOnRun, startsDaemon } from './pauseOnRun.ts';
 import { plainText } from './render.ts';
@@ -92,7 +96,7 @@ import { namedSession } from './showSession.ts';
 const HELP = `salidium: see each session of Claude Code and Codex on one page, instead of a transcript to scroll.
 
 Usage:
-  salidium                      Connect detected agents on first run, then start and open Salidium
+  salidium                      Start and open Salidium. The first time, its setup opens in your browser
   salidium start                Start the daemon in the background
   salidium daemon               Run the daemon in the foreground
   salidium stop                 Stop the background daemon
@@ -246,8 +250,8 @@ Add --help to any command to see only its own lines; nothing runs.
 ${SHORT_NAME_NOTE}
 
 First-run options:
-  --yes, -y                    Approve detected provider configuration without a prompt
-  --no-open                    Start Salidium without opening a browser
+  --yes, -y                    Connect the agents found here and leave the setup out
+  --no-open                    Start Salidium without opening a browser, and ask here instead
 
 Environment:
   SALIDIUM_HOME          State directory (default ~/.salidium)
@@ -394,11 +398,18 @@ async function main(argv: string[]): Promise<number> {
     case 'daemon': {
       validateDaemonEnvironment();
       if (!argv.includes('--no-resume')) endStop(salidiumHome);
-      const handle = await startDaemon({
-        home: salidiumHome,
-        version: VERSION,
-        onOrphaned: () => shutdown(),
-      });
+      let handle: DaemonHandle;
+      try {
+        handle = await startDaemon({
+          home: salidiumHome,
+          version: VERSION,
+          onOrphaned: () => shutdown(),
+          setup: { login: loginStartControl(serviceOptions) },
+        });
+      } catch (error) {
+        if (await anotherRunsAtLogin(error)) return 0;
+        throw error;
+      }
       const shutdown = () => void handle.stop().then(() => process.exit(0));
       process.on('SIGINT', shutdown);
       process.on('SIGTERM', shutdown);
@@ -459,6 +470,13 @@ async function main(argv: string[]): Promise<number> {
         if (!resolve(path).startsWith(`${resolve(salidiumHome)}${sep}`))
           throw new Error('explorer index must be inside the Salidium state directory');
       makeStoredIndex({ snapshotDir: resolve(arg), snapshotsRoot: resolve(snapshotsRoot), repoId });
+      return 0;
+    }
+    // The button for it in the setup and in Settings. The compiler behind it takes seconds.
+    case '__login-start': {
+      if (arg === 'on') startMacOSServiceAtLogin(serviceOptions);
+      else if (arg === 'off') leaveMacOSServiceAtLogin(serviceOptions);
+      else throw new Error('start at login is turned on or off');
       return 0;
     }
     case 'start': {

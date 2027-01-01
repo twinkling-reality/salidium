@@ -39,7 +39,7 @@ const isPart = (runs: readonly Run[]) => {
   const tests = runs.filter(isTests);
   return tests.length > 0 && tests.every(({ part }) => part);
 };
-const startsLarge = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+export const startsLarge = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 function failedOf(runs: readonly Run[]): Finding | undefined {
   const failed = runs.filter(hasFailed);

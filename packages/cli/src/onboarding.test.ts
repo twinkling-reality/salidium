@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -129,6 +129,24 @@ describe('first-run onboarding', () => {
     expect(harness.output()).toMatch(/No supported coding agents detected/);
     expect(existsSync(join(context.userHome, '.claude'))).toBe(false);
     expect(existsSync(join(context.userHome, '.codex'))).toBe(false);
+  });
+
+  it('asks only about what is broken where the window asks for the rest', async () => {
+    const context = contextFor('claude-code');
+    const quiet = outputHarness();
+    const left = await runFirstRunOnboarding(context, quiet.io, { repairOnly: true });
+    expect([left.consent, quiet.prompts(), quiet.output()]).toEqual(['not-needed', 0, '']);
+
+    await runFirstRunOnboarding(context, outputHarness().io);
+    const settings = join(context.userHome, '.claude', 'settings.json');
+    const { hooks } = JSON.parse(readFileSync(settings, 'utf8'));
+    const [first] = Object.keys(hooks);
+    delete hooks[first ?? ''];
+    writeFileSync(settings, JSON.stringify({ hooks }));
+    const broken = outputHarness();
+    const repaired = await runFirstRunOnboarding(context, broken.io, { repairOnly: true });
+    expect([repaired.consent, broken.prompts()]).toEqual(['approved', 1]);
+    expect(Object.keys(JSON.parse(readFileSync(settings, 'utf8')).hooks)).toContain(first);
   });
 
   it('preserves consent when the user declines', async () => {

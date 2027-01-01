@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SETTINGS_KEY } from '../lib/shortcuts.ts';
 import { useMedia } from '../lib/useMedia.ts';
 import { type SettingsTab, type Theme, useAppStore } from '../store/appStore.ts';
+import { openSetup } from '../store/setupStore.ts';
 import { DOCS } from './Controls.tsx';
 import {
   AgentsPage,
@@ -13,9 +14,10 @@ import {
 } from './IngestStorage.tsx';
 import { NAMES } from './names.ts';
 import { Panel, PanelPresence } from './Panel.tsx';
-import { Choice, GoIn, Into, OnOff, type Place, Row, Section } from './panelParts.tsx';
+import { Choice, GoIn, Into, OnOff, type Place, Press, Row, Section } from './panelParts.tsx';
 import { ExplanationSettings, UsagePage } from './Settings.tsx';
 import { useOpenPage } from './session/openPage.ts';
+import { useAround } from './session/parts.tsx';
 import { KEYS } from './session/usePageKeys.ts';
 
 const MODES: ReadonlyArray<{ value: Theme; label: string }> = [
@@ -97,6 +99,19 @@ function OpenSettings() {
   );
 }
 
+/** The setup of the first start once more. It begins with what is set now. */
+function OpenSetup() {
+  const api = useAppStore((s) => s.api);
+  const close = useAppStore((s) => s.closeSettings);
+  const { tell } = useAround();
+  const open = async () => {
+    if (!api) return;
+    close();
+    await openSetup(api).catch(() => tell({ text: 'The setup could not be opened.' }));
+  };
+  return <Press act={() => void open()}>{NAMES.setup}</Press>;
+}
+
 /** A paired device changes nothing but how it looks and reacts itself. */
 function List({ tab, paired, now }: { tab: SettingsTab; paired: boolean; now: number }) {
   const theme = useAppStore((s) => s.theme);
@@ -135,6 +150,7 @@ function List({ tab, paired, now }: { tab: SettingsTab; paired: boolean; now: nu
         </>
       )}
       <Row name="Help">
+        {!paired && <OpenSetup />}
         <a className="sp-btn" href={DOCS} target="_blank" rel="noreferrer">
           Documentation
         </a>

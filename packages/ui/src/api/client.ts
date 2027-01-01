@@ -8,6 +8,7 @@ import type {
   ExplainerSettings,
   ExplainerSettingsRequest,
   LocalAlertState,
+  LoginStart,
   OllamaModels,
   OperationalConfigPatch,
   OperationsOverview,
@@ -15,6 +16,8 @@ import type {
   QueueInspection,
   SessionFreshness,
   SessionSnapshot,
+  SetupChoices,
+  SetupPace,
   StorageCompactResult,
   StorageDeletionPreview,
   StorageDeletionResult,
@@ -27,10 +30,14 @@ import {
   CrossLaneOverlapSchema,
   EffectiveOperationalConfigSchema,
   LocalAlertStateSchema,
+  LoginStartSchema,
   OllamaModelsSchema,
   OperationsOverviewSchema,
   PersonalizationSettingsSchema,
   SessionFreshnessSchema,
+  SetupChoicesSchema,
+  SetupPaceSchema,
+  SetupSchema,
   StorageCompactResultSchema,
   StorageDeletionPreviewSchema,
   StorageDeletionResultSchema,
@@ -345,6 +352,48 @@ export class ApiClient {
         };
       },
     );
+  }
+
+  /** Whether nobody has gone through the setup yet. */
+  async setupIsPending(): Promise<boolean> {
+    return SetupSchema.parse(await this.get('/api/setup')).pending;
+  }
+
+  /** Somebody finished the setup or left it out. */
+  async finishSetup(): Promise<void> {
+    await this.putSetup('/api/setup', { pending: false });
+  }
+
+  async setupChoices(): Promise<SetupChoices> {
+    return SetupChoicesSchema.parse(await this.get('/api/setup/choices'));
+  }
+
+  async setupPace(): Promise<SetupPace> {
+    return SetupPaceSchema.parse(await this.get('/api/setup/pace'));
+  }
+
+  /** It answers once the program for the menu bar is built, which takes seconds the first time. */
+  async setLoginStart(on: boolean): Promise<LoginStart> {
+    return LoginStartSchema.parse(await this.putSetup('/api/setup/login', { on }));
+  }
+
+  private async putSetup(path: string, body: unknown): Promise<unknown> {
+    const res = await fetch(path, {
+      method: 'PUT',
+      headers: { ...this.headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).catch(() => {
+      throw new ApiError(SILENT, 0);
+    });
+    if (res.status === 401) {
+      this.onUnauthorized?.();
+      throw new ApiError('unauthorized', 401);
+    }
+    if (!res.ok) {
+      const payload = (await res.json().catch(() => undefined)) as { error?: string } | undefined;
+      throw new ApiError(payload?.error ?? reported(res.status), res.status);
+    }
+    return res.json();
   }
 
   snapshot(sessionId: string): Promise<SessionSnapshot> {

@@ -13,22 +13,49 @@ also before Salidium itself has started. Run it in another folder, or install Sa
 `npm install -g salidium` and run `salidium`. See [Which programs Salidium
 starts](../SECURITY.md#which-programs-salidium-starts).
 
-On first run, Salidium detects Claude Code and Codex from their local commands or state directories.
-It shows the settings files it wants to update and asks one combined permission question. Approved
+The first time, a setup opens in your browser. Press any key to begin, and Enter on each screen to
+take what is chosen:
+
+| Screen | What you choose | Chosen at first |
+| --- | --- | --- |
+| Look | Light, dark, or as your computer is set. | As your computer |
+| Agents | Which agents Salidium connects, with the settings files that change. | All that were found |
+| Background | Whether Salidium starts when you log in, with an icon in the menu bar. macOS only. | Start At Login |
+| History | How long sessions are kept. | Forever |
+| Explanations | Whether a model writes why and how the work was done. | Off |
+
+Only the look changes at once. Everything else is done when you press **Start** on the last screen, and
+**Esc** goes back. **Skip Setup** on the first screen changes nothing. The setup comes once. It does not
+come after an update, in a folder that Salidium used before, or on a paired device. **Settings > Help >
+Setup** opens it again, with what is set now.
+
+A shorter history can have something to delete at once. The setup then says how many sessions go, and the
+button of that screen deletes them: this does not wait for **Start**, and going back does not bring them
+back. A session that you opened within the last day is not counted. It goes later, when its time is over.
+
+**At Your Pace** on the screen for the history is an estimate of the room your sessions take each year,
+from what Salidium recorded of the last 7 days. It is left out when that is nothing. Salidium does
+not limit the room it takes: it warns you at 5 GB, and deletes only what the history you chose allows.
+
+Salidium detects Claude Code and Codex from their local commands or state directories. Approved
 connections are merged with existing settings; unrelated hooks are preserved. A settings file that is
 a link, as in a dotfiles folder, stays a link, and the file behind it is the one that changes. If that
 file is missing or read-only, Salidium says so and changes nothing. If Salidium changes Codex hooks,
 approve them once in `/hooks` before Codex runs them. Salidium cannot see that approval: only Codex
 knows it, and Salidium never starts Codex to ask.
 
-The same setup asks whether a model may write an explanation of each session: why the work was done
-and how. **Local only** is selected by default and makes no model calls. **When done** makes one call
-after a session ends or goes quiet. **Each reply** writes a new explanation after every reply of the
-agent.
+A model may write an explanation of each session: why the work was done and how. **Off** makes no model
+calls. **When Done** makes one call after a session ends or goes quiet. **Each Reply** writes a new
+explanation after every reply of the agent. The calls go through your installed agent and count toward
+your usage.
+
+Where no browser can open, as over SSH, the terminal asks about the agents and the explanations
+instead. So it does with `--no-open`. With `--yes` Salidium connects the agents it finds, keeps
+explanations off and leaves the setup out.
 
 Later runs start or find the daemon and reopen the interface. A non-interactive terminal never waits
-for input or changes provider settings unless `--yes` is present. Use `--no-open` when a browser
-should not open.
+for input or changes provider settings unless `--yes` is present. The setup then comes up once somebody
+opens the page.
 
 The browser tab is a control panel, not the background service. Closing it does not stop Salidium
 or collection. Run `salidium open` to return to the same local service, `salidium status` to see its
@@ -42,8 +69,9 @@ available from the CLI without a browser window.
 ### Always-on mode on macOS
 
 Closing the browser leaves an already-running daemon alone, but by itself it cannot restart a
-process after a crash or the next login. Install the optional macOS supervisor and menu-bar control
-to cover those cases:
+process after a crash or the next login. Turn on **Start At Login**, in the setup or under **Settings >
+Recording**, to cover those cases. The menu-bar icon appears at once, and the process that runs now stays
+until you log in the next time. To have it supervised at once, run:
 
 ```bash
 salidium service install
@@ -99,7 +127,7 @@ state, and `salidium service status` reports the login service and menu bar dire
 The installer copies the current packaged CLI and UI into `~/.salidium/service/current`, then
 compiles the small AppKit menu helper locally with Apple's Swift compiler. It fails before changing
 the active login service if the compiler is unavailable; install Xcode Command Line Tools and retry
-in that case. Re-run `salidium service install` after upgrading Salidium to replace the stable copy.
+in that case. The first `npx salidium@latest` after a new release replaces the copy too.
 The service starts with the Node.js of that installation. If you remove that Node.js, for example an
 old version in nvm, Salidium cannot start any more after the next login; `salidium status`,
 `salidium service status`, `salidium doctor` and the menu then say so, and
@@ -118,7 +146,7 @@ other operating systems.
 
 ### Upgrading from 0.9.0
 
-Run `npx salidium@latest` once, or `npx salidium@latest service install` if you use always-on mode. It
+Run `npx salidium@latest` once, also if Salidium starts when you log in. It
 takes the place of the running version and keeps your sessions, your settings and the connection to
 your agents. An open page signs out, as at every start.
 
@@ -154,8 +182,8 @@ start. Automatic retention is deferred, and retention application, compaction, a
 optimization refuse to run, until preparation is complete.
 
 An installed macOS always-on service runs a stable copy of the packaged CLI and interface. After
-upgrading the package, run `salidium service install` to stage and activate the new copy before
-starting or restarting that service. The update preserves the event store, queue, settings,
+upgrading the package, run `salidium` once: it stages and activates the new copy, as `salidium service
+install` does, and the old one runs until then. The update preserves the event store, queue, settings,
 and other local data; installation enables and starts the updated login items.
 
 ## Running and stopping
@@ -886,7 +914,7 @@ the limit while it runs.
 
 | Command | Purpose |
 | --- | --- |
-| `salidium` | Connect detected agents on first run, then start and open Salidium. |
+| `salidium` | Start and open Salidium. The first time, its setup opens in your browser. |
 | `salidium start` / `salidium daemon` | Start in the background or run in the foreground. |
 | `salidium setup [--companion]` | Connect the agents found here, start Salidium, and pair another device if you ask for it. |
 | `salidium open` | Open the running interface with the current token. `--no-open` prints its address instead. |

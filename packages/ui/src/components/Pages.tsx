@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PageClient } from '../api/pageClient.ts';
 import { useAppStore } from '../store/appStore.ts';
+import { useSetup } from '../store/setupStore.ts';
 import { Explorer } from './explorer/Explorer.tsx';
 import { isExplorer } from './explorer/place.ts';
 import { RawRecord } from './RawRecord.tsx';
@@ -82,19 +83,23 @@ export function Pages({ hash, now, replace }: Address & { now: number }) {
     const tell = (one: Notice) => setNotice({ ...one, at: window.location.hash });
     return { client: new PageClient(api.authToken, refused), to: addressOf, at, tell };
   }, [api]);
+  const setup = useSetup((s) => s.open);
   const noticed = useMemo(() => ({ notice, close: () => setNotice(undefined) }), [notice]);
   if (!around) return null;
   return (
     <AroundPages value={around}>
-      <Noticed value={noticed}>
-        {isExplorer(hash) && !paired ? (
-          <Explorer now={now} />
-        ) : (
-          <Sessions hash={hash} now={now} replace={replace} />
-        )}
-      </Noticed>
-      <SettingsPanel />
-      <RawRecord />
+      <div className="sp-under" inert={setup !== undefined}>
+        <Noticed value={noticed}>
+          {isExplorer(hash) && !paired ? (
+            <Explorer now={now} />
+          ) : (
+            <Sessions hash={hash} now={now} replace={replace} />
+          )}
+        </Noticed>
+        <SettingsPanel />
+        <RawRecord />
+      </div>
+      {setup && <setup.View facts={setup.facts} />}
       {/* The same words for those who hear them. A line that comes in with its words is not read out everywhere. */}
       <p className="sr-only" role="status">
         {notice?.text}

@@ -34,6 +34,13 @@ describe('terminal UI', () => {
     expect(output).not.toContain('menu bar');
   });
 
+  it('leads to the setup in the browser, also when none opens, and says how to end it', () => {
+    const output = new TerminalUi(false).setup('http://127.0.0.1:1/#token=t');
+    expect(output).toContain('├─ ↗ http://127.0.0.1:1/#token=t\n');
+    expect(output).toContain('If none opens, go to this address.');
+    expect(output).toContain('npx salidium stop');
+  });
+
   it('uses ANSI colour only for an eligible terminal', () => {
     const output = new TerminalUi(true).header(true);
     expect(output).toContain('\u001b[48;2;59;91;219m');

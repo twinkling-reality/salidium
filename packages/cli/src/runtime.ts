@@ -50,3 +50,18 @@ export function resolveBrowserLaunch(
     environment: { ...environment, PATH: safePath },
   };
 }
+
+/**
+ * Whether a browser opens where the person sits who typed the command. Over SSH it would open on
+ * the other computer, and without a desktop nowhere.
+ */
+export function canOpenBrowser(options: RuntimePlatformOptions = {}): boolean {
+  const environment = options.environment ?? process.env;
+  const platform = options.platform ?? process.platform;
+  if (environment.SSH_CONNECTION || environment.SSH_TTY) return false;
+  const hasDesktop =
+    platform === 'darwin' ||
+    platform === 'win32' ||
+    Boolean(environment.DISPLAY || environment.WAYLAND_DISPLAY);
+  return hasDesktop && resolveBrowserLaunch('', options) !== undefined;
+}

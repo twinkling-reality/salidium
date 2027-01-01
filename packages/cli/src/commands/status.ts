@@ -25,7 +25,7 @@ import type {
   QueueInspection,
 } from '@salidium/protocol';
 import { refusal } from '../daemonAnswer.ts';
-import { inspectMacOSService, serviceStateProblem } from '../macosService.ts';
+import { daemonItemState, inspectMacOSService, serviceStateProblem } from '../macosService.ts';
 import {
   checkDaemonCanStart,
   collectionStatus,
@@ -251,7 +251,7 @@ export async function statusCommand(options: {
         if (service.supported)
           process.stdout.write(
             service.installed
-              ? `Always-on: ${service.enabled ? 'Enabled' : 'Disabled'} · daemon ${service.daemonLoaded ? 'loaded' : 'not loaded'} · menu bar ${service.menuLoaded ? 'loaded' : 'not loaded'}\n`
+              ? `Always-on: ${service.enabled ? 'Enabled' : 'Disabled'} · daemon ${daemonItemState(service)} · menu bar ${service.menuLoaded ? 'loaded' : 'not loaded'}\n`
               : service.manifestInvalid
                 ? `Always-on: Invalid installation manifest (${service.paths.manifest})\n`
                 : service.leftBehind

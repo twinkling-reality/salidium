@@ -526,6 +526,47 @@ export const CollectionControlRequestSchema = z.object({
 });
 export type CollectionControlRequest = z.infer<typeof CollectionControlRequestSchema>;
 
+/** Whether Salidium starts by itself when somebody logs in. */
+export const LoginStartSchema = z.object({
+  /** `unavailable`: not on this system, or not from this copy of the program. */
+  state: z.enum(['on', 'off', 'unavailable']),
+  /** What has to be installed on the computer before it can be turned on. */
+  lacks: z.literal('developer-tools').nullable(),
+});
+export type LoginStart = z.infer<typeof LoginStartSchema>;
+
+/** PUT /api/setup/login */
+export const LoginStartRequestSchema = z.object({ on: z.boolean() }).strict();
+
+/** GET /api/setup: every page of the owner asks this first, so nothing else is in it. */
+export const SetupSchema = z.object({
+  /** Nobody has gone through it yet, in a Salidium folder that was new. */
+  pending: z.boolean(),
+});
+export type Setup = z.infer<typeof SetupSchema>;
+
+/** PUT /api/setup: somebody finished it or left it out. */
+export const SetupDoneSchema = z.object({ pending: z.literal(false) }).strict();
+
+/** GET /api/setup/choices: what can be chosen on this computer. */
+export const SetupChoicesSchema = z.object({
+  /** The agents that can report as they work, and the file in which they are told to. */
+  agents: z.array(
+    z.object({ id: ProviderIdSchema, found: z.boolean(), settingsPath: z.string().min(1) }),
+  ),
+  login: LoginStartSchema,
+});
+export type SetupChoices = z.infer<typeof SetupChoicesSchema>;
+
+/** GET /api/setup/pace: how much room the work of this computer takes. Adding it up takes a moment. */
+export const SetupPaceSchema = z.object({
+  /** The sessions from before Salidium came are still being read. */
+  reading: z.boolean(),
+  /** What a day of the last seven took. Null while that is not known, or when nothing happened. */
+  bytesPerDay: z.number().nonnegative().nullable(),
+});
+export type SetupPace = z.infer<typeof SetupPaceSchema>;
+
 /**
  * When Salidium asks a model to explain a session.
  *

@@ -122,6 +122,17 @@ export class TerminalUi {
     return `\n  ${this.tone('◆', 'accent')}  ${this.bold(label)}\n  ${this.rail(urlRail)} ${this.tone(mark, 'accent')} ${this.tone(url, 'accent')}\n${next}\n`;
   }
 
+  /** The first start goes on in the browser, where the setup is. */
+  setup(url: string): string {
+    return [
+      this.section('Setup'),
+      `  ${this.rail('├─')} ${this.tone('↗', 'accent')} ${this.tone(url, 'accent')}\n`,
+      this.copy('It goes on in your browser. If none opens, go to this address.'),
+      this.close('→', 'Salidium keeps running in the background. Stop it with npx salidium stop.'),
+      '\n',
+    ].join('');
+  }
+
   running(explanations: string, detail: string): string {
     return [
       this.section('Running'),

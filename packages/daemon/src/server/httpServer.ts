@@ -26,6 +26,7 @@ import type {
   ExplainerSettings,
   ExplainerSettingsRequest,
   LocalAlertState,
+  LoginStart,
   MaintenanceState,
   OllamaModels,
   OperationalConfigPatch,
@@ -34,6 +35,8 @@ import type {
   QueueInspection,
   SemanticChange,
   SessionSummary,
+  SetupChoices,
+  SetupPace,
   StorageCompactResult,
   StorageComposition,
   StorageDeletionPreview,
@@ -44,7 +47,9 @@ import type {
 import {
   CollectionControlRequestSchema,
   ExplainerSettingsRequestSchema,
+  LoginStartRequestSchema,
   OperationalConfigPatchSchema,
+  SetupDoneSchema,
   StorageDeletionRequestSchema,
   StorageDeletionScopeSchema,
 } from '@salidium/protocol';
@@ -110,6 +115,14 @@ export interface HttpServerDeps {
       expectedSessions: number | undefined,
     ) => AppliedStorageDeletion | Promise<AppliedStorageDeletion>;
     compactStorage?: () => Promise<StorageCompactResult>;
+  };
+  /** What comes up at the first start, and what it can change that no other route does. */
+  setup?: {
+    isPending: () => boolean;
+    choices: () => SetupChoices;
+    pace: () => Promise<SetupPace>;
+    finish: () => void;
+    setLoginStart: (on: boolean) => Promise<LoginStart>;
   };
   projectMapRepositories?: {
     allow: (root: string) => Promise<{ root: string; allowedAt: string; added: boolean }>;
@@ -841,6 +854,32 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       }
       return json(res, 405, { error: 'method not allowed' });
     }
+    if (url.pathname === '/api/setup' && deps.setup) {
+      if (req.method === 'GET') return json(res, 200, { pending: deps.setup.isPending() });
+      if (req.method !== 'PUT') return json(res, 405, { error: 'method not allowed' });
+      if (!SetupDoneSchema.safeParse(await readJson(req)).success)
+        return json(res, 400, { error: 'invalid setup request' });
+      deps.setup.finish();
+      return json(res, 200, { pending: deps.setup.isPending() });
+    }
+    if (url.pathname === '/api/setup/choices' && deps.setup) {
+      if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' });
+      return json(res, 200, deps.setup.choices());
+    }
+    if (url.pathname === '/api/setup/pace' && deps.setup) {
+      if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' });
+      return json(res, 200, await deps.setup.pace());
+    }
+    if (url.pathname === '/api/setup/login' && deps.setup) {
+      if (req.method !== 'PUT') return json(res, 405, { error: 'method not allowed' });
+      const parsed = LoginStartRequestSchema.safeParse(await readJson(req));
+      if (!parsed.success) return json(res, 400, { error: 'invalid setup request' });
+      try {
+        return json(res, 200, await deps.setup.setLoginStart(parsed.data.on));
+      } catch (error) {
+        return json(res, 400, { error: error instanceof Error ? error.message : String(error) });
+      }
+    }
     const hookRoute = /^\/api\/collection\/hooks\/([^/]+)$/.exec(url.pathname);
     if (hookRoute?.[1] && deps.collection) {
       const provider = decodeSegment(hookRoute[1]);
@@ -1422,6 +1461,16 @@ function revisionHeader(req: IncomingMessage): number | undefined | 'invalid' {
   if (Array.isArray(raw) || !/^\d+$/.test(raw)) return 'invalid';
   const value = Number(raw);
   return Number.isSafeInteger(value) ? value : 'invalid';
+}
+
+/** What a small request says, or undefined when it is no JSON, which no schema takes. */
+async function readJson(req: IncomingMessage): Promise<unknown> {
+  const body = await readBody(req, MAX_SETTINGS_BODY_BYTES);
+  try {
+    return JSON.parse(body);
+  } catch {
+    return undefined;
+  }
 }
 
 function readBody(req: IncomingMessage, limit: number): Promise<string> {
