@@ -10,10 +10,29 @@ import { Flows } from './Flows.tsx';
 import { Few, File, Group, Loading, type OpenCode, Row, readAlike, Trouble } from './parts.tsx';
 
 /** What the engine puts before the name of a finding is what its group says already. */
-const nameIn = (title: string) => title.replace(/^[^:]+: /, '').replace(/ \(open=\d+\)$/, '');
+const nameIn = (title: string) => title.replace(/^[^:]+: /, '');
 
 /** And what kind of thing has the name does not help to find it. */
 const bareIn = (title: string) => nameIn(title).replace(/^\S+ (?=\S)/, '');
+
+/** Why it is not proved that nothing uses an export, in words for the codes of the engine. */
+const REASONS: Readonly<Record<string, string>> = {
+  'build-partial': 'not all files could be read',
+  'unresolved-same-name': 'something with the same name is used',
+  'used-as-value': 'it is handed on as a value',
+  'external-base': 'it comes from a package',
+  accessor: 'it is read like a field',
+  'unresolved-import': 'an import leads nowhere',
+  structural: 'its form fits another type',
+  'runtime-protocol': 'the language itself can call it',
+  'module-object': 'its whole file is handed on',
+  'computed-key': 'a name is put together while it runs',
+  'passed-outside': 'it is handed to other code',
+  decorated: 'a decorator may register it',
+  'named-outside': 'a file that is not compiled names it',
+  'not-only-called': 'it can be used without a call',
+  cut: 'the search stopped at its limit',
+};
 
 const inFile = (name: string, path: string): ReactNode => (
   <>
@@ -87,7 +106,7 @@ function Unused({
                   title: qualified,
                   locs: [loc],
                   note: reasons.length
-                    ? `Nothing was found that uses it. It is not proved, because of ${reasons.join(', ')}.`
+                    ? `Nothing was found that uses it, but that is not proved: ${reasons.map((one) => REASONS[one] ?? one).join(', ')}.`
                     : 'Nothing uses it.',
                 })
               }

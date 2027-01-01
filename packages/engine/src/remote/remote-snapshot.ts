@@ -1503,8 +1503,8 @@ export function buildGuidedTour(input: BuildGuidedTourInput): BuildGuidedTourRes
     if (usedPaths.has(epLoc.path)) continue;
     addStep(
       'entry',
-      `Entrypoint in ${epLoc.path}`,
-      `Subsystem ${sub.label} anchors entry flow in ${epLoc.path}.`,
+      `Start of ${sub.label}`,
+      `${sub.label} begins in ${epLoc.path}.`,
       'entrypoint',
       epLoc,
       sub.evidenceRefs.filter((r) => r.path !== epLoc.path).slice(0, 2),
@@ -1519,8 +1519,8 @@ export function buildGuidedTour(input: BuildGuidedTourInput): BuildGuidedTourRes
     if (!loc || usedPaths.has(loc.path)) continue;
     addStep(
       'ext',
-      `Extension point ${loc.path}`,
-      `Defines extension boundary in ${loc.path} for ${item.subsystem}.`,
+      `Extension point in ${item.subsystem}`,
+      `Other code builds on what ${loc.path} defines.`,
       'extension-point',
       loc,
       item.locs.slice(1, 3),
@@ -1535,8 +1535,8 @@ export function buildGuidedTour(input: BuildGuidedTourInput): BuildGuidedTourRes
     if (!loc || usedPaths.has(loc.path)) continue;
     addStep(
       'hub',
-      `Core hub ${loc.path}`,
-      `Central module in ${item.subsystem} coordinating callers in ${loc.path}.`,
+      `Center of ${item.subsystem}`,
+      `Much of the other code uses ${loc.path}.`,
       'core-hub',
       loc,
       item.locs.slice(1, 3),
@@ -1555,13 +1555,7 @@ export function buildGuidedTour(input: BuildGuidedTourInput): BuildGuidedTourRes
       startLine: 1,
       endLine: Math.min(maxLines, 20),
     };
-    addStep(
-      'mod',
-      `Module ${f.path}`,
-      `Source module ${f.path} in repository snapshot.`,
-      'module',
-      loc,
-    );
+    addStep('mod', `File ${f.path}`, `One more file of this project.`, 'module', loc);
   }
 
   // Edge case: tiny 1-file repo still needs at least `tourStepsMin` (2) valid stops if possible.
@@ -1580,13 +1574,7 @@ export function buildGuidedTour(input: BuildGuidedTourInput): BuildGuidedTourRes
         startLine: start,
         endLine: Math.min(maxLines, start + 15),
       };
-      addStep(
-        'part',
-        `Section in ${f.path}`,
-        `Verified code section in ${f.path}.`,
-        'section',
-        loc,
-      );
+      addStep('part', `Part of ${f.path}`, `One part of this file.`, 'section', loc);
     }
   }
 

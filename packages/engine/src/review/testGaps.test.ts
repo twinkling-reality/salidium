@@ -47,7 +47,7 @@ describe('the tests of a changed file', () => {
     expect(report.boundaryTestGaps).toMatchObject([
       {
         path: 'src/lonely.ts',
-        reason: 'Modified file exports public symbols with no detected test coverage',
+        reason: 'Other files use this changed file, and no test was found that covers it',
       },
     ]);
     expect(report.summary.riskLevel).toBe('medium');

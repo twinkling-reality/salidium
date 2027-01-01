@@ -23,6 +23,7 @@ import { gitSync } from '../repo/git.ts';
 import type { OpenSnapshot } from '../repo/snapshot.ts';
 import type { WorkingTreeOverlay } from '../repo/working-tree.ts';
 import { type Decl, SymbolIndex } from '../symbols/symbols.ts';
+import { counted } from '../util/counted.ts';
 import { analyzeBoundaryDataflow, type BoundaryDataflowReport } from './dataflow.ts';
 import { analyzeUnreferencedExports, type UnreferencedExportsReport } from './dead-code.ts';
 
@@ -367,14 +368,14 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
         }
 
         const implLabel =
-          implBackend === 'polyglot' ? 'structurally resolved' : 'compiler-resolved';
+          implBackend === 'polyglot' ? 'found by its form' : 'found by the compiler';
         extItems.push({
           id: nextId('EXT'),
           category: 'extension-point',
           severity: 'info',
           title: `${extKind} ${d.qualified}`,
           detail: cleanText(
-            `Verified ${extKind} extension point in ${f.path} (${implCount} ${implLabel} implementation(s), ${fanIn} reference/caller site(s)).`,
+            `Other code builds on this ${extKind} in ${f.path}: ${counted(implCount, 'implementation')} (${implLabel}) and ${counted(fanIn, 'use')}.`,
           ),
           subsystem: subsystemOfPath(f.path, depth),
           path: f.path,
@@ -514,9 +515,9 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
             grp.kind === 'http' || grp.kind === 'bridge' || grp.kind === 'interface'
               ? 'high'
               : 'medium',
-          title: `Unmatched ${grp.kind} consumer: ${grp.key}`,
+          title: `Called but not found (${grp.kind}): ${grp.key}`,
           detail: cleanText(
-            `${grp.uses.length} consumer site(s) call ${grp.kind} contract "${grp.key}" with no matching provider found in scope.`,
+            `${counted(grp.uses.length, 'place')} ${grp.uses.length === 1 ? 'calls' : 'call'} "${grp.key}" (${grp.kind}), and nothing was found that answers.`,
           ),
           subsystem: subsystemOfPath(ep.path, depth),
           path: ep.path,
@@ -554,9 +555,9 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
           id: nextId('CTR'),
           category: 'unmatched-contract',
           severity: 'medium',
-          title: `Unconsumed ${grp.kind} provider: ${grp.key}`,
+          title: `Offered but not called (${grp.kind}): ${grp.key}`,
           detail: cleanText(
-            `${grp.provides.length} provider site(s) expose ${grp.kind} contract "${grp.key}" with no detected consumer in scope.`,
+            `${counted(grp.provides.length, 'place')} ${grp.provides.length === 1 ? 'offers' : 'offer'} "${grp.key}" (${grp.kind}), and nothing was found that calls it.`,
           ),
           subsystem: subsystemOfPath(ep.path, depth),
           path: ep.path,
@@ -579,9 +580,9 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
         id: nextId('CTR'),
         category: 'unmatched-contract',
         severity: 'medium',
-        title: `Ambiguous ${cand.kind} contract: ${cand.key}`,
+        title: `Not sure what answers (${cand.kind}): ${cand.key}`,
         detail: cleanText(
-          `Cross-service link "${cand.key}" resolved only as candidate (${cand.rule}, ${cand.targets} possible target(s)).`,
+          `"${cand.key}" may lead to ${counted(cand.targets, 'place')} (${cand.rule}). Which one answers is not proved.`,
         ),
         subsystem: subsystemOfPath(cand.loc.path, depth),
         path: cand.loc.path,
@@ -632,9 +633,9 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
             reasons.includes('computed-key')
               ? 'high'
               : 'medium',
-          title: `Soundness hotspot: ${d.kind} ${d.name} (open=${tier.open})`,
+          title: `Uses not traced: ${d.kind} ${d.name}`,
           detail: cleanText(
-            `${d.path}:${d.line} has ${tier.open} open/unproved site(s) alongside ${tier.found} resolved caller(s) (reasons: ${reasons.join(', ')}; buildComplete=${precise.buildComplete}).`,
+            `${d.path}:${d.line}: ${counted(tier.found, 'use')} found. ${counted(tier.open, 'more place')} may use it, but could not be traced (reasons: ${reasons.join(', ')}; buildComplete=${precise.buildComplete}).`,
           ),
           subsystem: subsystemOfPath(d.path, depth),
           path: d.path,
@@ -737,9 +738,9 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
           (churn >= 10 && totalFanIn >= 6)
             ? 'high'
             : 'medium',
-        title: `Complexity/churn hub: ${f.path}`,
+        title: `Large and much used: ${f.path}`,
         detail: cleanText(
-          `${f.path} spans ${f.lines} lines, ${decls.length} declarations, ${totalFanIn} caller sites across ${callerFileSet.size} files${churn > 0 ? `, and ${churn} recent commits` : ''}.`,
+          `${f.path} has ${counted(f.lines, 'line')} and ${counted(decls.length, 'declaration')}. It is used in ${counted(totalFanIn, 'place')} in ${counted(callerFileSet.size, 'file')}${churn > 0 ? `, and ${counted(churn, 'recent commit')} changed it` : ''}.`,
         ),
         subsystem: subsystemOfPath(f.path, depth),
         path: f.path,
@@ -846,12 +847,12 @@ export function analyzeRepoDiagnostics(input: RepoDiagnosticsInput): RepoDiagnos
         id: nextId('TST'),
         category: 'boundary-test-gap',
         severity: eps.length >= 3 ? 'high' : 'medium',
-        title: `Untested boundary handler: ${path}`,
+        title: `No test found: ${path}`,
         detail: cleanText(
-          `${path} provides ${eps.length} protocol boundary endpoint(s) (${eps
+          `${path} answers ${counted(eps.length, 'call')} from outside (${eps
             .slice(0, 3)
             .map((e) => e.key)
-            .join(', ')}) with no detected test caller or test suite match.`,
+            .join(', ')}), and no test was found for it.`,
         ),
         subsystem: subsystemOfPath(path, depth),
         path,

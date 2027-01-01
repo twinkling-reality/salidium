@@ -492,20 +492,20 @@ export function buildComparisonView(
     const rHit = pickTopicLoc(input.reference, input.topic);
     if (aHit && rHit) {
       pushEntry({
-        topic: `Focus: ${input.topic.trim().slice(0, 60)}`,
+        topic: input.topic.trim().slice(0, 60),
         active: {
           summary: aHit.symbolName
-            ? `Implemented around \`${aHit.symbolName}\` in \`${aHit.loc.path}\``
-            : `Primary match in \`${aHit.loc.path}\``,
+            ? `Mostly in \`${aHit.symbolName}\` in \`${aHit.loc.path}\``
+            : `Mostly in \`${aHit.loc.path}\``,
           loc: aHit.loc,
         },
         reference: {
           summary: rHit.symbolName
-            ? `Implemented around \`${rHit.symbolName}\` in \`${rHit.loc.path}\``
-            : `Primary match in \`${rHit.loc.path}\``,
+            ? `Mostly in \`${rHit.symbolName}\` in \`${rHit.loc.path}\``
+            : `Mostly in \`${rHit.loc.path}\``,
           loc: rHit.loc,
         },
-        tradeoff: `Compare control flow and error handling between \`${aHit.loc.path}\` and \`${rHit.loc.path}\`.`,
+        tradeoff: `Compare how \`${aHit.loc.path}\` and \`${rHit.loc.path}\` do it, also when something fails.`,
       });
     }
   }
@@ -514,19 +514,19 @@ export function buildComparisonView(
   const activeLang = activeStats.languages[0]?.language ?? 'source';
   const refLang = refStats.languages[0]?.language ?? 'source';
   pushEntry({
-    topic: 'Codebase Footprint',
+    topic: 'Size',
     active: {
-      summary: `${activeStats.productFiles} product files (${activeStats.totalFiles} total), primary ${activeLang}`,
+      summary: `${activeStats.productFiles} files of code without tests (${activeStats.totalFiles} files in all), mostly ${activeLang}`,
       loc: activePrimary,
     },
     reference: {
-      summary: `${refStats.productFiles} product files (${refStats.totalFiles} total), primary ${refLang}`,
+      summary: `${refStats.productFiles} files of code without tests (${refStats.totalFiles} files in all), mostly ${refLang}`,
       loc: refPrimary,
     },
     tradeoff:
       activeStats.productFiles > refStats.productFiles
-        ? `${input.active.label} spans a larger product surface than ${input.reference.label}.`
-        : `${input.reference.label} spans an equal or larger product surface than ${input.active.label}.`,
+        ? `${input.active.label} is larger than ${input.reference.label}.`
+        : `${input.reference.label} is as large as ${input.active.label}, or larger.`,
   });
 
   // 3. Subsystem & Module Topology
@@ -542,19 +542,19 @@ export function buildComparisonView(
     : null;
   if (aTopMod && rTopMod && aModLoc && rModLoc) {
     pushEntry({
-      topic: 'Module Topology',
+      topic: 'Parts',
       active: {
-        summary: `${activeArch.modules.length} modules and ${activeArch.edges.length} internal edges, anchored by ${aTopMod.name}`,
+        summary: `${activeArch.modules.length} parts with ${activeArch.edges.length} links between them. The largest is ${aTopMod.name}`,
         loc: aModLoc,
       },
       reference: {
-        summary: `${refArch.modules.length} modules and ${refArch.edges.length} internal edges, anchored by ${rTopMod.name}`,
+        summary: `${refArch.modules.length} parts with ${refArch.edges.length} links between them. The largest is ${rTopMod.name}`,
         loc: rModLoc,
       },
       tradeoff:
         activeArch.edges.length <= refArch.edges.length
-          ? `${input.active.label} exhibits equal or lower inter-module edge density than ${input.reference.label}.`
-          : `${input.active.label} has denser cross-module coupling than ${input.reference.label}.`,
+          ? `${input.active.label} has as many links between its parts as ${input.reference.label}, or fewer.`
+          : `${input.active.label} has more links between its parts than ${input.reference.label}.`,
     });
   }
 
@@ -588,16 +588,16 @@ export function buildComparisonView(
       verifiedNums.add(aLinks.endpoints.length);
       verifiedNums.add(rLinks.endpoints.length);
       pushEntry({
-        topic: 'Protocol Boundaries',
+        topic: 'Ways In And Out',
         active: {
-          summary: `${aLinks.endpoints.length} boundary endpoints detected (kind: ${aEndpoint.kind})`,
+          summary: `${aLinks.endpoints.length} places where data comes in or goes out. The first is of the kind ${aEndpoint.kind}`,
           loc: aEpLoc,
         },
         reference: {
-          summary: `${rLinks.endpoints.length} boundary endpoints detected (kind: ${rEndpoint.kind})`,
+          summary: `${rLinks.endpoints.length} places where data comes in or goes out. The first is of the kind ${rEndpoint.kind}`,
           loc: rEpLoc,
         },
-        tradeoff: `Inspect boundary contract discipline across ${aEndpoint.kind} and ${rEndpoint.kind} surfaces.`,
+        tradeoff: `Compare how both check what comes in, by ${aEndpoint.kind} and by ${rEndpoint.kind}.`,
       });
     }
   }
@@ -609,16 +609,16 @@ export function buildComparisonView(
     verifiedNums.add(aSeam.count);
     verifiedNums.add(rSeam.count);
     pushEntry({
-      topic: 'Extension Seams',
+      topic: 'Extension Points',
       active: {
-        summary: `${aSeam.count} structural types, led by ${aSeam.kind} \`${aSeam.name}\``,
+        summary: `${aSeam.count} types on which other code can build. The first is the ${aSeam.kind} \`${aSeam.name}\``,
         loc: aSeam.loc,
       },
       reference: {
-        summary: `${rSeam.count} structural types, led by ${rSeam.kind} \`${rSeam.name}\``,
+        summary: `${rSeam.count} types on which other code can build. The first is the ${rSeam.kind} \`${rSeam.name}\``,
         loc: rSeam.loc,
       },
-      tradeoff: `Evaluate adapter boundaries around \`${aSeam.name}\` vs \`${rSeam.name}\`.`,
+      tradeoff: `Compare what \`${aSeam.name}\` and \`${rSeam.name}\` ask of the code that builds on them.`,
     });
   }
 

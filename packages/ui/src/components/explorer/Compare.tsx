@@ -17,8 +17,7 @@ type Side = CompareResponseDto['view']['entries'][number]['active'];
 
 /** What the engine found in one of them. The file stands below where it names something in it. */
 function Found({ of: { summary, loc }, open }: { of: Side; open?: () => void }) {
-  // The kind it names is that of the first one, and not of all that it counts.
-  const pieces = summary.replace(/ \(kind: [^)]*\)$/, '').split('`');
+  const pieces = summary.split('`');
   return (
     <td>
       <p>
