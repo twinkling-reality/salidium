@@ -204,6 +204,11 @@ summary.sp-ln:hover,
   gap: 10px;
 }
 
+.sp-now {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .sp-day {
   color: var(--ink-3);
   font-size: var(--text-s);
@@ -211,7 +216,7 @@ summary.sp-ln:hover,
   line-height: 32px;
 }
 
-/* Below a line, where nothing has to be pressed to see it: what failed, and what limits the result */
+/* Below a line, where nothing has to be pressed to see it: what failed */
 .sp-ln-below {
   margin: 0 0 8px 42px;
   color: var(--ink-2);
@@ -485,6 +490,9 @@ summary.sp-ln:hover,
 
 .sp-pop dl {
   display: grid;
+  margin-top: 9px;
+  padding-top: 10px;
+  border-top: 1px solid var(--seam);
   grid-template-columns: 82px minmax(0, 1fr);
   row-gap: 6px;
   line-height: 18px;
@@ -533,7 +541,11 @@ summary.sp-ln:hover,
   transform: none;
 }
 
-.sp-pop details > :is(.sp-names, .sp-note) {
+.sp-pop-more > * + * {
+  margin-top: 6px;
+}
+
+.sp-pop details > :is(.sp-names, .sp-note, .sp-pop-more) {
   padding-top: 4px;
   color: var(--ink-2);
 }

@@ -1,5 +1,5 @@
 import { type ExamplePage, examplePages } from '@salidium/core/testing/examplePages';
-import type { After, Facts, Run } from '@salidium/protocol';
+import type { After, Facts, PageTurn, Run } from '@salidium/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { closePages, openPages } from '../../testing/openPages.tsx';
 import { placeOf } from './parts.tsx';
@@ -21,9 +21,9 @@ const nothing: After = { changed: [], perhaps: [], wrote: [], others: [], pauses
 type Found = NonNullable<ReturnType<Awaited<ReturnType<typeof openPages>>['findByAttr']>>;
 
 /** The record as text, line by line. `all`: also what stands behind a press. */
-async function shows(facts: Partial<Facts>, all = false) {
+async function shows(facts: Partial<Facts>, all = false, turns: PageTurn[] = page.turns) {
   const shown = await openPages(`#/s/${encodeURIComponent(page.id)}`, [
-    { ...example, page: { ...page, facts: { ...page.facts, others: [], ...facts } } },
+    { ...example, page: { ...page, turns, facts: { ...page.facts, others: [], ...facts } } },
   ]);
   const lines: string[] = [];
   const read = (node: Found, isClosed = false) => {
@@ -133,6 +133,52 @@ describe('runs that passed', () => {
       shown.filter((line) => /^This run (?:may have covered|took place)/.test(line)).length;
     expect(said(lines)).toBe(0);
     expect(said(await shows(facts, true))).toBeGreaterThan(1);
+  });
+});
+
+describe('a run on other files than those that the agent left', () => {
+  it('says in its line how it ended and what was different', async () => {
+    const short = (failed: number) => {
+      const { after: _, rerun, ...one } = run('npm test', 0, { part: undefined });
+      return {
+        ...one,
+        end: failed ? ('failed' as const) : ('passed' as const),
+        counts: { failed },
+      };
+    };
+    const facts: Partial<Facts> = {
+      apart: [
+        { kind: 'trial', run: short(2), file: '/a/long/way/to/size.ts', was: 'up', now: 'down' },
+        { kind: 'stash', run: { ...short(0), at: after(1) } },
+        { kind: 'other', run: { ...short(0), at: after(2) }, on: 'main' },
+      ],
+    };
+    const lines = await shows(facts);
+    expect(lines).toContain('2 tests failed with a temporary change in size.ts');
+    expect(lines).toContain('Tests passed with the changes put aside');
+    expect(lines).toContain('Tests passed on main');
+    expect(lines.join()).not.toContain('/a/long/way');
+    expect((await shows(facts, true)).join()).toContain('With “down” instead of “up”');
+  });
+});
+
+describe('commits that follow one another', () => {
+  const turnsWith = (n: number, more: object = {}): PageTurn[] => {
+    const [turn] = page.turns;
+    if (!turn) throw new Error('the example has no request');
+    const commits = Array.from({ length: n }, (_, at) => ({ at: after(at / 10), ...more }));
+    return [{ ...turn, did: { ...turn.did, commits } }];
+  };
+  const facts: Partial<Facts> = { runs: [], after: [], git: { commits: 0 } };
+
+  it('are one line where there are more than three, and stand in it one by one', async () => {
+    const closed = await shows(facts, false, turnsWith(12, { branch: 'main' }));
+    expect(closed).toContain('12 commits on main');
+    expect(closed).not.toContain('Committed on main');
+    const open = await shows(facts, true, turnsWith(12, { branch: 'main' }));
+    expect(open.filter((line) => line === 'Committed on main')).toHaveLength(12);
+    const few = await shows(facts, false, turnsWith(3));
+    expect(few.filter((line) => line === 'Committed')).toHaveLength(3);
   });
 });
 

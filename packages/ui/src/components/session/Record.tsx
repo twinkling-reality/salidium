@@ -1,4 +1,4 @@
-import { cut, inOneLine, near } from '@salidium/core/facts';
+import { inOneLine, near } from '@salidium/core/facts';
 import type {
   ChangedFile,
   OtherChange,
@@ -15,7 +15,7 @@ import {
   useLayoutEffect,
   useRef,
 } from 'react';
-import { many } from '../../lib/checkKind.ts';
+import { endOfApart, many } from '../../lib/checkKind.ts';
 import { fileNames } from '../../lib/fileNames.ts';
 import { type Finding, findingOf } from '../../lib/finding.ts';
 import { useAppStore } from '../../store/appStore.ts';
@@ -63,6 +63,8 @@ interface Entry {
   file?: FileRow;
   /** A check that passed, and of which nothing else has to stand there. */
   passed?: boolean;
+  /** What a commit says. */
+  commit?: string;
   draw: () => ReactNode;
 }
 
@@ -364,7 +366,13 @@ function entriesOf(
         key: `apart ${one.run.at}`,
         at: one.run.at,
         rank: 0,
-        draw: () => <Line at={one.run.at} className="is-text" name={say.tried(one, shown)} />,
+        draw: () => (
+          <Line at={one.run.at} className="is-text" name={endOfApart(one)}>
+            <div className="sp-box">
+              <p className="sp-note">{say.tried(one, shown)}</p>
+            </div>
+          </Line>
+        ),
       }),
     ),
     ...facts.pauses.map(
@@ -375,26 +383,18 @@ function entriesOf(
         draw: () => <Line at={pause.from} className="is-text" name={say.hole(page, pause)} />,
       }),
     ),
-    ...commitsOf(page).map(
-      ({ at, sha, where, branch }): Entry => ({
+    ...commitsOf(page).map(({ at, sha, where, branch }): Entry => {
+      const commit = ['Committed', where?.name && `in ${where.name}`, branch && `on ${branch}`]
+        .filter(Boolean)
+        .join(' ');
+      return {
         key: `commit ${at}`,
         at,
         rank: 2,
-        draw: () => (
-          <Line
-            at={at}
-            of={sha && `commit-${sha}`}
-            name={
-              <Soft
-                text={['Committed', where?.name && `in ${where.name}`, branch && `on ${branch}`]
-                  .filter(Boolean)
-                  .join(' ')}
-              />
-            }
-          />
-        ),
-      }),
-    ),
+        commit,
+        draw: () => <Line at={at} of={sha && `commit-${sha}`} name={<Soft text={commit} />} />,
+      };
+    }),
     ...(facts.git.pushed
       ? [
           {
@@ -440,6 +440,37 @@ function entriesOf(
         ]
       : []),
   ].toSorted(inTime);
+}
+
+/** So many commits in a row stand there. More of them, with nothing between them, are one line. */
+const COMMITS = 3;
+
+function withCommitsFolded(entries: readonly Entry[]): Entry[] {
+  const groups: Array<[Entry, ...Entry[]]> = [];
+  for (const one of entries) {
+    const last = groups.at(-1);
+    const isSame =
+      one.commit && last?.[0].commit === one.commit && say.day(one.at) === say.day(last[0].at);
+    if (last && isSame) last.push(one);
+    else groups.push([one]);
+  }
+  return groups.flatMap((group): Entry[] => {
+    const [{ key, at, rank, commit = '' }] = group;
+    if (group.length <= COMMITS) return group;
+    const name = `${many(group.length, 'commit')}${commit.replace('Committed', '')}`;
+    return [
+      {
+        ...{ key: `${key} and more`, at, rank },
+        draw: () => (
+          <Line at={at} name={<Soft text={name} />}>
+            {group.map(({ key, draw }) => (
+              <Fragment key={key}>{draw()}</Fragment>
+            ))}
+          </Line>
+        ),
+      },
+    ];
+  });
 }
 
 function otherEntry(page: SessionPage, of: OtherSet): Entry {
@@ -529,12 +560,12 @@ function Entries({
         <div className="sp-further" key={`further ${behind}`}>
           <Line
             className="is-text"
-            name={say.andMore(n, 'file')}
+            name={many(n, 'earlier file')}
             onOpen={further > 0 && !isLoaded ? load : undefined}
           >
             {further > 0 && (
               <button type="button" className="sp-press" onClick={load}>
-                {say.andMore(further, 'file')}
+                {many(further, 'earlier file')}
               </button>
             )}
             {hidden.map(({ key, draw }) => (
@@ -703,7 +734,7 @@ export function Record({
           {facts.runs.length > 0 && <Unseen>{`${say.lastRun(facts)}: `}</Unseen>}
           <Numbers page={page} />
           <Entries
-            entries={entriesOf(page, all, nameOf, absent, load)}
+            entries={withCommitsFolded(entriesOf(page, all, nameOf, absent, load))}
             more={Math.max(0, more - absent.named.length - absent.more)}
             isLoaded={isLoaded}
             load={load}
@@ -721,10 +752,20 @@ export function Record({
               name={
                 <>
                   <span className="sp-works" role="img" aria-label={NAMES.working} />
-                  <Soft text={cut(near(page.now.command, page), 80)} />
+                  <span className="sp-now">
+                    {inOneLine(page.now.title ?? near(page.now.command, page))}
+                  </span>
                 </>
               }
-            />
+            >
+              <div className="sp-box">
+                <p className="sp-box-head">
+                  <code>
+                    <Soft text={near(page.now.command, page)} />
+                  </code>
+                </p>
+              </div>
+            </Line>
           )}
           <Way page={page} requests={requests} />
         </div>

@@ -1,5 +1,5 @@
 import { withoutSettings } from '@salidium/core/facts';
-import type { Run, ShortRun } from '@salidium/protocol';
+import type { Apart, Run, ShortRun } from '@salidium/protocol';
 
 const KINDS: ReadonlyArray<[of: RegExp, kind: string]> = [
   [/\b(?:tsc|vue-tsc|mypy|pyright|type-?check|ty check)\b/i, 'Type check'],
@@ -60,11 +60,11 @@ export const hasFailed = (run: Run | ShortRun): boolean =>
       !OF_ANOTHER.has(run.why)));
 
 /** It passed, or what it printed shows that all of its tests did. */
-export const hasPassed = ({ end, why, counts }: Run): boolean =>
+export const hasPassed = ({ end, why, counts }: Run | ShortRun): boolean =>
   end === 'passed' || (end === 'unknown' && why === 'tests-only' && Boolean(counts?.passed));
 
-/** How one check ended, in the few words of a line. What limits that stands below it. */
-export function endOf(run: Run): string {
+/** How one check ended, in the few words of a line. What limits that stands in it. */
+export function endOf(run: Run | ShortRun): string {
   const { check, counts } = run;
   const called = calledOf(check);
   if (isUnsure(run)) return `${called} may have failed`;
@@ -74,4 +74,15 @@ export function endOf(run: Run): string {
   const what = kindOf(check) === 'Tests' && n ? many(n, 'test') : called;
   const scope = scopeOf(run);
   return `${what} ${isBad ? 'failed' : 'passed'}${scope ? ` in ${scope}` : ''}`;
+}
+
+/** The same of a check that ran on other files than those that the agent left. */
+export function endOfApart({ kind, run, file = '', on }: Apart): string {
+  const name = file.slice(file.lastIndexOf('/') + 1);
+  const how = {
+    trial: `with a temporary change in ${name}`,
+    stash: 'with the changes put aside',
+    other: `on ${on ?? 'another branch'}`,
+  }[kind];
+  return `${endOf(run)} ${how}`;
 }

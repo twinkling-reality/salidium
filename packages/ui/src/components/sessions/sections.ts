@@ -128,7 +128,11 @@ export function sectionsOf(groups: readonly Group[], now: number, found?: Found)
   }
   const names = namesOf(new Set(projects.keys()));
   return [
-    { key: 'needs', title: NAMES.needsYou, list: needs.sort((a, b) => waitsFirst(a, b) || byNewest(a, b)) },
+    {
+      key: 'needs',
+      title: NAMES.needsYou,
+      list: needs.sort((a, b) => waitsFirst(a, b) || byNewest(a, b)),
+    },
     ...inOrder(projects, all).map(([root, list]): Section => {
       const isCode = list.some(({ session }) => session?.repoRoot || session?.worktree);
       const { name } = projectIn(list[0] as Shown);
