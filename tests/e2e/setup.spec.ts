@@ -473,6 +473,8 @@ test('everything has its room in every window', async ({ page, first }) => {
         right: Math.min(one.right, scene?.right ?? 0),
         bottom: Math.min(one.bottom, scene?.bottom ?? 0),
       }));
+      if (words.length > 0 && document.querySelector('.su-look'))
+        pictures.push(...box('.su-pane .su-app'));
       const presses = box('.su-back, .su-next');
       const others = [...presses, ...box('.su-way'), ...pictures];
       const found: string[] = [];
@@ -488,6 +490,15 @@ test('everything has its room in every window', async ({ page, first }) => {
             word.top < one.bottom - 1
           )
             found.push(`over the words at ${Math.round(one.left)} ${Math.round(one.top)}`);
+      for (const way of box('.su-way'))
+        for (const one of pictures)
+          if (
+            one.left < way.right + 8 &&
+            way.left < one.right + 8 &&
+            one.top < way.bottom + 8 &&
+            way.top < one.bottom + 8
+          )
+            found.push(`a picture at the lines at ${Math.round(way.top)}`);
       for (const press of presses)
         for (const one of pictures)
           if (
@@ -502,7 +513,11 @@ test('everything has its room in every window', async ({ page, first }) => {
   for (const name of ['Look', 'Agents', 'Background', 'History', 'Explanations']) {
     await page.keyboard.press('Enter');
     await expect(page.getByRole('radiogroup', { name, exact: true })).toBeVisible();
-    for (const [width, height] of [
+    // Its own window on a Mac has three buttons at the top, so the lines stand lower there.
+    for (const [width, height, isMac] of [
+      [1440, 900, true],
+      [1024, 681, true],
+      [900, 600, true],
       [1440, 900],
       [1920, 1080],
       [1280, 800],
@@ -513,8 +528,13 @@ test('everything has its room in every window', async ({ page, first }) => {
       [390, 844],
       [360, 740],
     ] as const) {
+      await page.evaluate(
+        (on) => document.documentElement.toggleAttribute('data-window', on),
+        isMac === true,
+      );
       await page.setViewportSize({ width, height });
-      await expect.poll(overlaps, { message: `${name} at ${width} by ${height}` }).toEqual([]);
+      const where = `${name} at ${width} by ${height}${isMac ? ' in the Mac window' : ''}`;
+      await expect.poll(overlaps, { message: where }).toEqual([]);
     }
   }
 });

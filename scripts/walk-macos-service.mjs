@@ -974,11 +974,11 @@ async function firstStart(home, version) {
     person.logout();
     person.login();
     await sleep(15_000);
-    const item1 = item(DAEMON);
+    const second = item(DAEMON);
     must(await isSame(old), 'a login ended the Salidium that still ran');
     must(
-      !running(item1.pid) && item1.lastExit === 0 && item1.runs === 1,
-      `launchd starts a second Salidium again and again: ${JSON.stringify(item1)}`,
+      !running(second.pid) && second.lastExit === '0' && second.runs === 1,
+      `launchd starts a second Salidium again and again: ${JSON.stringify(second)}`,
     );
 
     person.logout();

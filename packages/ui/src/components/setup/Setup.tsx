@@ -72,10 +72,12 @@ function arrange(stage: HTMLElement, isSlim: boolean, now: StepId | undefined): 
   if (mini) mini.style.scale = String(isSlim ? 205 / 430 : 500 / 1280);
 
   // The window of the program stands in the middle, its mark on the line between light and dark.
+  // It begins below the lines that say how far one is, which stand lower in the Mac window.
+  const way = stage.querySelector<HTMLElement>('.su-way');
+  const top = isSlim ? 34 : Math.max(52, way ? way.offsetTop + way.offsetHeight + 14 : 0);
   const look = isSlim
     ? Math.min((height - 250) / 800, (width - 48) / 430)
-    : Math.min((height - 268) / 800, (width - 120) / 1280);
-  const top = isSlim ? 34 : 52;
+    : Math.min((height - 216 - top) / 800, (width - 120) / 1280);
   for (const app of stage.querySelectorAll<HTMLElement>('.su-pane > .su-app')) {
     const spot = app.querySelector<HTMLElement>('.su-spot');
     if (!spot) continue;
