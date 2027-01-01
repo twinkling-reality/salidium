@@ -736,6 +736,8 @@ export interface SessionRow {
   v: number;
   name?: string;
   first?: string;
+  /** The branch on which it worked last. */
+  branch?: string;
   /** How its last request begins, when it has more than one. */
   latest?: string;
   requests: number;

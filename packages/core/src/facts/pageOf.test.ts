@@ -3037,6 +3037,7 @@ describe('the branch', () => {
     const state = stateOf(events, { id: b.sessionId, program: 'codex', cwd: '/repo/app' });
     const page = pageOf(state, Date.parse('2026-08-16T12:00:00.000Z'), toldIn(events));
     expect(page).toMatchObject({ branch: 'later', switched: true });
+    expect(rowOf(page).branch).toBe('later');
     expect(page.facts.runs.map(({ branch }) => branch)).toEqual(['main']);
   });
 
