@@ -13,7 +13,7 @@ npx salidium
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="apps/site/public/walkthrough-dark.gif">
-  <img src="apps/site/public/walkthrough-light.gif" alt="Salidium in use, in four pictures: the page of a session with the request, the agent's answer and a shaded box that says 118 tests passed and stripe.ts changed after them; the changed lines of that file; the output of the test run; and another session, in which 3 tests failed.">
+  <img src="apps/site/public/walkthrough-light.gif" alt="Salidium in use, in four pictures: the page of a session with a drawing of why and how the work was done, and beside it the record, which says that 2 files changed after the tests passed; the changed lines of one of these files; the test run that came before; and another session, in which 3 of 211 tests failed.">
 </picture>
 
 Salidium is [MIT-licensed](LICENSE), open source, and local-first. The event store and the interface
@@ -40,7 +40,7 @@ adding telemetry or a cloud dependency.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="apps/site/public/report-dark.png">
-  <img src="apps/site/public/report-light.png" alt="The page of one session: the request at the top, below it the agent's answer, a written explanation and the changed files, and beside them a shaded box with what Salidium recorded: 118 tests passed, two files changed after that run, the branch and the commit.">
+  <img src="apps/site/public/report-light.png" alt="The page of one session: a generated explanation with a drawing of why and how at the top, below it the request and the agent's answer, and beside them what Salidium recorded, by time: two files changed, 118 tests passed, two more files changed after that run, and the commit.">
 </picture>
 
 Supported agents: Claude Code and Codex. Node.js 24 or newer is required. On first run Salidium
