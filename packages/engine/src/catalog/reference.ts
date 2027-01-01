@@ -403,7 +403,7 @@ function pickTopicLoc(
 
 function pickExtensionSeam(
   ctx: ComparisonRepoContext,
-): { loc: Loc; kind: string; name: string; count: number } | null {
+): { loc: Loc; kind: string; name: string; count: number; isAll: boolean } | null {
   const symbols = ctx.symbols;
   if (!symbols) return null;
   const seams = symbols.decls.filter(
@@ -429,8 +429,18 @@ function pickExtensionSeam(
     Math.min(primary.endLine, primary.line + 12),
   );
   if (!loc) return null;
-  return { loc, kind: primary.kind, name: primary.name, count: seams.length };
+  return {
+    loc,
+    kind: primary.kind,
+    name: primary.name,
+    count: seams.length,
+    isAll: !symbols.stats.partial,
+  };
 }
+
+/** The count ends when its time is over, and then there can be more. */
+const waysOf = ({ endpoints, stats }: ReturnType<typeof extractLinks>): string =>
+  `Places where data comes in or goes out: ${stats.partial ? 'at least ' : ''}${endpoints.length}`;
 
 /**
  * Deterministically builds and double-verifies a `ComparisonView` (`kind: 'comparison'`) across
@@ -590,11 +600,11 @@ export function buildComparisonView(
       pushEntry({
         topic: 'Ways In And Out',
         active: {
-          summary: `Places where data comes in or goes out: ${aLinks.endpoints.length}`,
+          summary: waysOf(aLinks),
           loc: aEpLoc,
         },
         reference: {
-          summary: `Places where data comes in or goes out: ${rLinks.endpoints.length}`,
+          summary: waysOf(rLinks),
           loc: rEpLoc,
         },
         tradeoff: 'Compare how both check what comes in.',
@@ -611,11 +621,11 @@ export function buildComparisonView(
     pushEntry({
       topic: 'Extension Points',
       active: {
-        summary: `${aSeam.count} types on which other code can build. The first is the ${aSeam.kind} \`${aSeam.name}\``,
+        summary: `${aSeam.isAll ? '' : 'At least '}${aSeam.count} types on which other code can build. The first is the ${aSeam.kind} \`${aSeam.name}\``,
         loc: aSeam.loc,
       },
       reference: {
-        summary: `${rSeam.count} types on which other code can build. The first is the ${rSeam.kind} \`${rSeam.name}\``,
+        summary: `${rSeam.isAll ? '' : 'At least '}${rSeam.count} types on which other code can build. The first is the ${rSeam.kind} \`${rSeam.name}\``,
         loc: rSeam.loc,
       },
       tradeoff: `Compare what \`${aSeam.name}\` and \`${rSeam.name}\` ask of the code that builds on them.`,
