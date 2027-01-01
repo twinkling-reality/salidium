@@ -1,9 +1,7 @@
-import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
 import { CLI } from '../lib/cli.ts';
 import { useAppStore } from '../store/appStore.ts';
-import { NAMES } from './names.ts';
 import { asSentence, Command, Press } from './panelParts.tsx';
-import { CopyPress, Fold } from './session/parts.tsx';
+import { Fold } from './session/parts.tsx';
 import type { Allowing } from './WhereItSits.tsx';
 
 /** A path as one shell word, so the command can be pasted as shown. */
@@ -60,12 +58,6 @@ export function RepoAccessCard({
         <Command text={command} />
         <p className="sp-label">Take It Back</p>
         <Command text={`${CLI} map revoke ${shellWord(root)}`} />
-        <CopyPress
-          className="sp-press"
-          text={buildSetupAgentPrompt('repo-map-allow', { command, repoPath: root })}
-        >
-          {NAMES.copyForAgent}
-        </CopyPress>
       </Fold>
     </>
   );

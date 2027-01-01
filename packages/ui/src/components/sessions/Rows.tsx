@@ -33,7 +33,10 @@ function Others({
       open={isOpen}
       onToggle={(event) => setOpen(id, event.currentTarget.open)}
     >
-      <summary>{summary}</summary>
+      <summary>
+        <span>{summary}</span>
+        <Icon name="down" />
+      </summary>
       {isOpen && children()}
     </details>
   );

@@ -12,10 +12,6 @@
   margin-top: 52px;
 }
 
-.gate > .sp-begin {
-  width: 100%;
-}
-
 /* A command or a field, with its press at the end */
 .gate-line {
   display: flex;
@@ -86,8 +82,7 @@
     min-height: 52px;
   }
 
-  .gate-line :is(.sp-act, .sp-btn),
-  .gate-agent {
+  .gate-line :is(.sp-act, .sp-btn) {
     height: 38px;
   }
 }

@@ -18,15 +18,6 @@ export function Top({ fold }: { fold?: () => void }) {
         Salidium
       </a>
       {paired && <ReadOnly />}
-      <button
-        type="button"
-        className="sp-icon"
-        aria-label={NAMES.settings}
-        title={NAMES.settings}
-        onClick={() => toggleSettings('appearance')}
-      >
-        <Icon name="settings" />
-      </button>
       {fold && (
         <button
           type="button"
@@ -38,6 +29,15 @@ export function Top({ fold }: { fold?: () => void }) {
           <Icon name="panel" />
         </button>
       )}
+      <button
+        type="button"
+        className="sp-icon"
+        aria-label={NAMES.settings}
+        title={NAMES.settings}
+        onClick={() => toggleSettings('appearance')}
+      >
+        <Icon name="settings" />
+      </button>
     </header>
   );
 }

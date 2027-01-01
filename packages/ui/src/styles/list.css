@@ -26,7 +26,7 @@
 }
 
 .sp-find input::placeholder {
-  color: var(--ink-3);
+  color: var(--ink-2);
   opacity: 1;
 }
 
@@ -116,6 +116,7 @@
 
 .sp-group > .sp-others > summary {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   margin: 0 4px;
   padding: 0 6px;
@@ -128,6 +129,17 @@
 
 .sp-group > .sp-others > summary::-webkit-details-marker {
   display: none;
+}
+
+.sp-others > summary .ico {
+  width: 13px;
+  height: 13px;
+  transform: rotate(-90deg);
+  transition: transform var(--mid) var(--ease-out);
+}
+
+.sp-others[open] > summary .ico {
+  transform: none;
 }
 
 .sp-group > .sp-others > summary:hover {
@@ -233,8 +245,9 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
-  max-width: 460px;
+  gap: 10px;
+  width: 100%;
+  max-width: 428px;
   margin: auto;
   padding: 32px 24px 48px;
   font-size: var(--text-l);
@@ -247,21 +260,39 @@
 }
 
 .sp-begin h1 {
-  margin-top: 4px;
+  margin-top: 10px;
   font-size: var(--text-title);
   letter-spacing: -0.025em;
   line-height: 34px;
 }
 
-.sp-begin > .sp-act {
-  margin-top: 6px;
+.sp-begin > p {
+  color: var(--ink-2);
 }
 
-.sp-begin-more {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 4px 22px;
+.sp-begin > .sp-btn {
+  font-size: var(--text-m);
+}
+
+/* The agents on this computer, each with the press that connects it */
+.sp-agents {
+  width: 100%;
+  min-height: 95px;
+  margin: 18px 0 10px;
+  padding: 0 16px;
+  border-radius: var(--r-inner);
+  background: var(--wash);
+  font-size: var(--text-m);
+  line-height: 20px;
+  text-align: left;
+}
+
+.sp-agents .sp-set:first-child {
+  border-top: 0;
+}
+
+.sp-agents .sp-btn {
+  margin-right: -8px;
 }
 
 @media (max-width: 1099px) {
@@ -298,10 +329,8 @@
     min-height: 44px;
   }
 
-  .sp-begin .sp-act,
-  .sp-begin .sp-out {
-    min-height: 36px;
-    line-height: 36px;
+  .sp-begin .sp-btn {
+    height: 36px;
   }
 }
 

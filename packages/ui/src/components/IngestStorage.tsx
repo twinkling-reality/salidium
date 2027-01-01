@@ -7,7 +7,6 @@ import type {
 } from '@salidium/protocol';
 import { type ReactNode, useEffect, useState } from 'react';
 import { SILENT } from '../api/client.ts';
-import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
 import { CLI } from '../lib/cli.ts';
 import { connectedTools } from '../lib/connectedTools.ts';
 import { shortHome } from '../lib/format.ts';
@@ -275,7 +274,6 @@ export function RecordingPage({ now }: { now: number }) {
         </Row>
       )}
       <Row name="Start At Login">
-        <CopyPress text={buildSetupAgentPrompt('service-install')}>{NAMES.copyForAgent}</CopyPress>
         <CopyPress text={`${CLI} service install`}>{NAMES.copyCommand}</CopyPress>
       </Row>
       <LedgerSection health={health} now={now} />
@@ -283,8 +281,10 @@ export function RecordingPage({ now }: { now: number }) {
   );
 }
 
-/** An agent, whether it is connected, and the presses that change this. */
-export function AgentRow({ agent }: { agent: Agent }) {
+const canConnect = ({ id }: Agent) => id === 'claude-code' || id === 'codex';
+
+/** An agent, whether it is connected, and the presses that change this. `first`: it was never used. */
+export function AgentRow({ agent, first = false }: { agent: Agent; first?: boolean }) {
   const connect = useAppStore((state) => state.connectHooks);
   const disconnect = useAppStore((state) => state.disconnectHooks);
   const isBusy = useAppStore((state) => state.operationsPending !== undefined);
@@ -292,17 +292,17 @@ export function AgentRow({ agent }: { agent: Agent }) {
   useEscape(isAsked, () => setIsAsked(false));
   const status = agent.hookStatus ?? 'not-configured';
   const name = nameOf(agent);
-  const isKnown = agent.id === 'claude-code' || agent.id === 'codex';
+  const isOffered = canConnect(agent) && status !== 'configured';
   return (
     <Row name={name}>
-      <span>{lackOf(agent) ?? 'Connected'}</span>
-      {isKnown && status !== 'configured' && (
+      {!(first && isOffered) && <span>{lackOf(agent) ?? 'Connected'}</span>}
+      {isOffered && (
         <Press off={isBusy} act={() => void connect(agent.id)}>
           {status === 'not-configured' ? 'Connect' : 'Repair'}
           <Unseen>{` ${name}`}</Unseen>
         </Press>
       )}
-      {(status === 'configured' || status === 'partial') && (
+      {!first && (status === 'configured' || status === 'partial') && (
         <Press
           off={isBusy}
           className={isAsked ? 'sp-btn is-bad' : 'sp-btn'}
@@ -317,6 +317,23 @@ export function AgentRow({ agent }: { agent: Agent }) {
         </Press>
       )}
     </Row>
+  );
+}
+
+/** Before the first session: whether what an agent does can be seen here, and the press for it. */
+export function ConnectAgents() {
+  useOverview(true);
+  const info = useAppStore((state) => state.collectionInfo);
+  const agents = info?.providers.filter(canConnect);
+  // Until they are known their place is kept, so that nothing above them moves.
+  if (agents?.length === 0) return null;
+  return (
+    <div className="sp-agents" aria-busy={!agents}>
+      {agents?.map((agent) => (
+        <AgentRow key={agent.id} agent={agent} first />
+      ))}
+      <Doing />
+    </div>
   );
 }
 
