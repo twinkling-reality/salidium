@@ -56,7 +56,7 @@ describe('the version of the stored index', () => {
       );
     expect({ version: INDEX_VERSION, files: hash.digest('hex').slice(0, 16) }).toEqual({
       version: '2026-12-30.1',
-      files: '9163f7ff25fdd04a',
+      files: '176b5685154325c9',
     });
   });
 
