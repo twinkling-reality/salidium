@@ -243,31 +243,31 @@ describe('daemon', () => {
     const changedResponse = await api<EffectiveOperationalConfig>('/api/operations/config', {
       method: 'PUT',
       headers: { 'If-Match': String(overview.config.revision) },
-      body: JSON.stringify({ ui: { operationsDetail: 'expanded' } }),
+      body: JSON.stringify({ alerts: { cooldownMinutes: 45 } }),
     });
     expect(changedResponse.status).toBe(200);
     const changed = EffectiveOperationalConfigSchema.parse(changedResponse.body);
     expect(changed.revision).toBe(overview.config.revision + 1);
-    expect(changed.values.ui.operationsDetail).toMatchObject({
-      value: 'expanded',
+    expect(changed.values.alerts.cooldownMinutes).toMatchObject({
+      value: 45,
       source: 'stored',
     });
 
     const stale = await api<{ error: string }>('/api/operations/config', {
       method: 'PUT',
       headers: { 'If-Match': String(overview.config.revision) },
-      body: JSON.stringify({ ui: { operationsDetail: 'summary' } }),
+      body: JSON.stringify({ alerts: { cooldownMinutes: 50 } }),
     });
     expect(stale).toEqual({ status: 409, body: { error: 'configuration changed' } });
 
     const restoredResponse = await api<EffectiveOperationalConfig>(
-      '/api/operations/config?key=ui.operationsDetail',
+      '/api/operations/config?key=alerts.cooldownMinutes',
       { method: 'DELETE', headers: { 'If-Match': String(changed.revision) } },
     );
     expect(restoredResponse.status).toBe(200);
     const restored = EffectiveOperationalConfigSchema.parse(restoredResponse.body);
-    expect(restored.values.ui.operationsDetail).toMatchObject({
-      value: 'summary',
+    expect(restored.values.alerts.cooldownMinutes).toMatchObject({
+      value: 30,
       source: 'default',
     });
 

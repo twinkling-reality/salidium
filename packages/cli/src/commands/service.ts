@@ -95,7 +95,6 @@ const TAKES: Record<OperationalConfigKey, string> = {
   'alerts.databaseSizeBytes': 'a whole number, 1048576 or more',
   'alerts.cooldownMinutes': 'a whole number from 1 to 10080',
   'alerts.nativeNotifications': 'true or false',
-  'ui.operationsDetail': 'summary or expanded',
 };
 
 /** The typed text as the value it names. What it does not name stays text, which the schema refuses. */
@@ -134,7 +133,6 @@ function effectiveRows(config: EffectiveOperationalConfig) {
     ['alerts.databaseSizeBytes', config.values.alerts.databaseSizeBytes],
     ['alerts.cooldownMinutes', config.values.alerts.cooldownMinutes],
     ['alerts.nativeNotifications', config.values.alerts.nativeNotifications],
-    ['ui.operationsDetail', config.values.ui.operationsDetail],
   ] as const;
 }
 

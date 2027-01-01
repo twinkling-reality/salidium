@@ -34,7 +34,6 @@ const settings = (
       },
       health: { historyMinutes: set(60) },
       providers: { enabled: set(enabled) },
-      ui: { operationsDetail: set('expanded') },
     },
   }) as unknown as EffectiveOperationalConfig;
 

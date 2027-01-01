@@ -169,7 +169,6 @@ describe('operational configuration', () => {
         cooldownMinutes: 60,
         nativeNotifications: true,
       },
-      ui: { operationsDetail: 'expanded' },
     };
     const shapes = [
       { version: 1, revision: 0, updatedAt: '2026-09-26T10:00:00.000Z', settings: {} },
@@ -194,6 +193,20 @@ describe('operational configuration', () => {
       expect(readFileSync(path, 'utf8')).toBe(text);
       expect(() => resolveOperationalConfig(dir)).not.toThrow();
     }
+  });
+
+  it('goes on with a file that holds the setting for a page that is gone', () => {
+    const dir = home();
+    const path = operationalConfigPaths(dir).current;
+    const settings = { retention: { days: 90 }, ui: { operationsDetail: 'expanded' } };
+    const stored = { version: 1, revision: 4, updatedAt: '2026-09-26T10:00:00.000Z', settings };
+    const text = JSON.stringify(stored);
+    writeFileSync(path, text);
+    const read = readOperationalConfig(dir, { migrate: true });
+    expect(read.warning).toBeUndefined();
+    expect(read.stored).toEqual({ ...stored, settings: { retention: { days: 90 } } });
+    expect(readFileSync(path, 'utf8')).toBe(text);
+    expect(resolveOperationalConfig(dir).values.retention.days.value).toBe(90);
   });
 
   it('stores the local Ollama writer as an explicit choice with its own source labels', () => {
