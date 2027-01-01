@@ -4,7 +4,7 @@ import { LABELS, wordsIn } from '../../packages/core/dist/facts/index.js';
 import { type ExamplePage, examplePages } from '../../packages/core/dist/testing/examplePages.js';
 import { OPERATIONS_CONTRACT_VERSION } from '../../packages/protocol/dist/index.js';
 import { NAMES } from '../../packages/ui/src/components/names.ts';
-import { answerWith, expect, openAddress, pageAddress, test } from './fixtures.ts';
+import { answerWith, expect, nextKey, openAddress, pageAddress, test } from './fixtures.ts';
 
 const { passed, failed, newRequest, requests, heard, question, numbers } = examplePages;
 const say = wordsIn(undefined, Date.now());
@@ -495,7 +495,7 @@ test('the details open, copy, and give the keyboard back', async ({ page, daemon
   await expect(dots).toHaveAttribute('aria-expanded', 'true');
   // One Tab after the other leads through all that stands in it.
   for (const one of await details(page).getByRole('button').all()) {
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(nextKey(page));
     await expect(one).toBeFocused();
   }
   await page.keyboard.press('Escape');
@@ -576,7 +576,7 @@ test('Archive goes on to the next session, and the line after it takes it back',
   expect(violations.flatMap((one) => one.nodes.map((n) => `${one.id} ${n.html}`))).toEqual([]);
   // From the page one step back leads to it.
   await expect(main(page)).toBeFocused();
-  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press(`Shift+${nextKey(page)}`);
   const back = press(line, LABELS.takeBack);
   await expect(back).toBeFocused();
   await expect(back).toHaveAccessibleDescription(words);
@@ -754,7 +754,7 @@ test('every stop of the keyboard has a frame', async ({ page, daemon }) => {
       if (!at) break;
       seen.push(at.name);
       if (!at.framed) bare.push(at.name);
-      await page.keyboard.press('Tab');
+      await page.keyboard.press(nextKey(page));
     }
     expect(bare).toEqual([]);
     expect(seen.length).toBeGreaterThan(8);
@@ -941,6 +941,22 @@ test('the name of a file opens its lines in the record, and Esc gives the keyboa
   await page.keyboard.press('Escape');
   await expect(lines).toHaveCount(0);
   await expect(name).toBeFocused();
+});
+
+test('what the answer says of the tests opens their run in the record', async ({
+  page,
+  daemon,
+}) => {
+  await answerWith(page, daemon, [passed]);
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  const said = press(main(page), 'All 48 tests pass');
+  await said.click();
+  await expect(said).toHaveAttribute('aria-expanded', 'true');
+  const run = record(page).locator('details[open]');
+  await expect(run).toHaveCount(1);
+  await expect(run).toContainText('48 passed');
+  await said.click();
+  await expect(run).toHaveCount(0);
 });
 
 test('a title over the answer leads to its part and takes the keyboard along', async ({

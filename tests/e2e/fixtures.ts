@@ -310,6 +310,10 @@ export async function answerWith(
   };
 }
 
+/** The key to the next control. Safari leaves out the buttons unless Option is held, or the system says so. */
+export const nextKey = (page: Page): string =>
+  page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab';
+
 /** Somebody sees this window from now on, or nobody. */
 export const turn = (page: Page, to: DocumentVisibilityState) =>
   page.evaluate((state) => {

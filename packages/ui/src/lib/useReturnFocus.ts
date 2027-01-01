@@ -40,6 +40,13 @@ if (typeof document !== 'undefined') {
   );
 }
 
+/**
+ * Whether the last thing the reader did was a press in here. Safari gives the keyboard to what lies
+ * around a pressed button, so there it can be outside although the reader never left.
+ */
+export const isPressedIn = (surface: Element | null): boolean =>
+  clicked !== null && surface?.contains(clicked) === true;
+
 function canTakeFocus(element: HTMLElement): boolean {
   return (
     element.isConnected &&
@@ -117,7 +124,7 @@ export function useReturnFocus(
       queueMicrotask(() => {
         if (openings.current !== opening) return;
         const at = document.activeElement;
-        if (at && at !== document.body && !surface?.contains(at)) return;
+        if (at && at !== document.body && !surface?.contains(at) && !isPressedIn(surface)) return;
         const target = returnTarget(opener.current) ?? returnTarget(lastOutside.current);
         opener.current = null;
         lastOutside.current = null;

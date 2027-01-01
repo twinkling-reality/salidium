@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
+import { isPressedIn } from '../lib/useReturnFocus.ts';
 
 /** Where the documentation is, named once because the settings and the first page both lead to it. */
 export const DOCS = 'https://salidium.com/docs';
@@ -51,9 +52,15 @@ export function useDismiss(open: boolean, close: () => void) {
         (one) => one.offsetParent !== null,
       );
     let movedOn = false;
+    /** Safari takes the keyboard out of here for a press in here, because it gives it to no button. */
+    let isPressing = false;
 
     const onDown = (e: PointerEvent) => {
-      if (!root.contains(e.target as Node)) closeRef.current();
+      isPressing = root.contains(e.target as Node);
+      if (!isPressing) closeRef.current();
+    };
+    const onUp = () => {
+      isPressing = false;
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
@@ -70,24 +77,30 @@ export function useDismiss(open: boolean, close: () => void) {
     };
     const onFocusOut = (e: FocusEvent) => {
       // Null is the whole window losing focus, or a click on nothing.
-      if (!(e.relatedTarget instanceof Node) || root.contains(e.relatedTarget)) return;
+      if (isPressing || !(e.relatedTarget instanceof Node) || root.contains(e.relatedTarget))
+        return;
       movedOn = true;
       closeRef.current();
     };
     document.addEventListener('pointerdown', onDown);
+    document.addEventListener('pointerup', onUp);
+    document.addEventListener('pointercancel', onUp);
     document.addEventListener('keydown', onKey);
     root.addEventListener('focusout', onFocusOut);
     menu?.addEventListener('keydown', onMenuKey);
     items()[0]?.focus();
     return () => {
       document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('pointerup', onUp);
+      document.removeEventListener('pointercancel', onUp);
       document.removeEventListener('keydown', onKey);
       root.removeEventListener('focusout', onFocusOut);
       menu?.removeEventListener('keydown', onMenuKey);
       // React puts focus back where it was at the end of a commit, so this waits for the commit.
       queueMicrotask(() => {
         const at = document.activeElement;
-        if (movedOn || (at && at !== document.body && !root.contains(at))) return;
+        const isOutside = at && at !== document.body && !root.contains(at);
+        if (movedOn || (isOutside && !isPressedIn(root))) return;
         root.querySelector<HTMLElement>('button[aria-expanded]')?.focus();
       });
     };

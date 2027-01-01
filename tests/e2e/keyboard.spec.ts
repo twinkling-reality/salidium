@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { NAMES } from '../../packages/ui/src/components/names.ts';
-import { answerWith, expect, openAddress, openSalidium, test } from './fixtures.ts';
+import { answerWith, expect, nextKey, openAddress, openSalidium, test } from './fixtures.ts';
 
 /*
  * What someone needs who uses the pages by keyboard, zoomed in, by touch, or by ear.
@@ -47,7 +47,7 @@ test('the keyboard goes where the reader goes, and comes back', async ({ page, d
       await open();
       await expect(page.locator(surface)).toBeVisible();
       await expect.poll(() => focusIn(page, surface)).toBe(true);
-      await page.keyboard.press('Tab');
+      await page.keyboard.press(nextKey(page));
       expect(await focusIn(page, surface), 'one Tab reaches a control inside').toBe(true);
       await page.keyboard.press('Escape');
       await expect(page.locator(surface)).toHaveCount(0);
@@ -126,9 +126,9 @@ test('the details work by keyboard and stay on a small screen', async ({ page, d
   await button.focus();
   await page.keyboard.press('Enter');
   await expect(pop).toBeFocused();
-  await page.keyboard.press('Tab');
+  await page.keyboard.press(nextKey(page));
   await expect(items.first()).toBeFocused();
-  await page.keyboard.press('Tab');
+  await page.keyboard.press(nextKey(page));
   await expect(items.nth(1)).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(button).toBeFocused();
@@ -136,7 +136,7 @@ test('the details work by keyboard and stay on a small screen', async ({ page, d
   await page.keyboard.press('Enter');
   await expect(pop).toBeFocused();
   await items.last().focus();
-  await page.keyboard.press('Tab');
+  await page.keyboard.press(nextKey(page));
   await expect(button, 'tabbing out closes it').toHaveAttribute('aria-expanded', 'false');
 
   for (const [width, height] of [
@@ -211,7 +211,7 @@ test('the keyboard never stops on a control that a panel covers', async ({ page,
   const outside: string[] = [];
   const inside = new Set<string>();
   for (let i = 0; i < 40; i++) {
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(nextKey(page));
     const at = await page.evaluate(() => {
       const one = document.activeElement;
       const name = one?.getAttribute('aria-label') ?? one?.textContent ?? '?';
