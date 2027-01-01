@@ -229,7 +229,7 @@ test("pages about unreleased things say so first and offer nothing to copy", asy
   for (const slug of COMING) {
     const page = await (await fetchSite(`https://salidium.com/docs/${slug}.md`)).text();
     const [first] = page.split(/^Source: .*$/m)[1].trim().split("\n");
-    assert.match(first, /^> Not in 0\.10\./, `${slug}: does not open by saying it is not released`);
+    assert.match(first, /^> Not in 0\.11\./, `${slug}: does not open by saying it is not released`);
     assert.doesNotMatch(page, /```/, `${slug}: has a command or code to copy`);
   }
 });
@@ -250,7 +250,7 @@ test("the docs keep the facts readers rely on", async () => {
   assert.match(await read("update"), /verdict[\s\S]*Overview[\s\S]*Evidence[\s\S]*History[\s\S]*Rewind[\s\S]*Personalize/);
 
   const reports = await read("session-reports");
-  assert.match(reports, /Neither this page nor passing tests show/, "hides the limit");
+  assert.match(reports, /## Is anything missing\n\nSalidium cannot tell\./, "hides the limit");
   assert.doesNotMatch(reports, /with the diff/i, "claims the session report shows a raw diff");
   assert.doesNotMatch(reports, /ran on a subset/i, "mis-defines a partial outcome");
   assert.doesNotMatch(await read("limits"), /live updates during a run do not/i);
@@ -279,9 +279,9 @@ test("serves the docs as Markdown for agents and fetchers", async () => {
   assert.equal(one.status, 200);
   const onePage = await one.text();
   assert.match(onePage, /^# [A-Z]/m);
-  assert.match(onePage, /^## Recorded by Salidium$/m);
+  assert.match(onePage, /^## What was recorded$/m);
   assert.match(markdown, /^## 3\. [A-Z]/m);
-  assert.match(markdown, /^### Recorded by Salidium$/m);
+  assert.match(markdown, /^### What was recorded$/m);
 
   // Cross-references in Markdown resolve to absolute canonical .md URLs.
   const overviewMd = await (await fetchSite("https://salidium.com/docs/overview.md")).text();
