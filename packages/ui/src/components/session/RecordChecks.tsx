@@ -9,7 +9,8 @@ import { ToStep } from './ToStep.tsx';
 /** Where a check ran, in the words of a line, and whether it covered only a part. */
 function asideOf(run: Run): string | undefined {
   const { where } = run;
-  const folder = where?.several ? 'several folders' : where?.name;
+  const name = where?.name.slice(where.name.lastIndexOf('/') + 1);
+  const folder = where?.several ? 'several folders' : name;
   return [run.part && !scopeOf(run) && 'in part', folder].filter(Boolean).join(', ') || undefined;
 }
 

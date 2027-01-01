@@ -194,6 +194,25 @@ summary.sp-ln:hover,
   grid-template-columns: 42px minmax(0, max-content) minmax(0, 1fr) auto;
 }
 
+/* Where it ran stands behind the line, and a long name of a folder is cut. */
+.sp-ln.is-check:has(> .sp-ln-size) {
+  grid-template-columns: 42px minmax(0, max-content) minmax(0, 1fr) auto;
+}
+
+[open] > .sp-ln.is-check:has(> .sp-ln-size) {
+  grid-template-columns: 42px minmax(0, max-content) minmax(0, 1fr) auto auto;
+}
+
+.sp-ln.is-check > .sp-ln-size {
+  order: 1;
+  align-self: start;
+  max-width: 116px;
+  overflow: hidden;
+  font-weight: 400;
+  line-height: 32px;
+  text-overflow: ellipsis;
+}
+
 .sp-ln.is-check > .ico {
   order: 1;
 }
