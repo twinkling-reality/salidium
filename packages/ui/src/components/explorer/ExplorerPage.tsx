@@ -68,7 +68,7 @@ function First({ project }: { project: Project }) {
 
 /** What stands there before a project can: that it is loading, or what is missing for one. */
 function Start({ project }: { project: Project }) {
-  const { isUnavailable, isListed, load, error } = project;
+  const { isUnavailable, isListed, again, error } = project;
   if (isUnavailable)
     return (
       <Begin
@@ -77,7 +77,7 @@ function Start({ project }: { project: Project }) {
       >
         <Command text={RESTART_COMMAND} />
         <div className="ex-acts">
-          <button type="button" className="sp-act" onClick={() => void load()}>
+          <button type="button" className="sp-act" onClick={again}>
             {NAMES.tryAgain}
           </button>
         </div>
@@ -281,7 +281,7 @@ export function ExplorerPage({
           {error && !isUnavailable && (
             <div className="ex-bad" role="alert">
               <p>{error}</p>
-              <button type="button" className="sp-press" onClick={() => void project.load()}>
+              <button type="button" className="sp-press" onClick={project.again}>
                 {NAMES.tryAgain}
               </button>
               <button type="button" className="sp-press" onClick={project.closeError}>

@@ -8,6 +8,7 @@ import { many } from '../../lib/checkKind.ts';
 import { NAMES } from '../names.ts';
 import { Flows } from './Flows.tsx';
 import { Few, File, Group, Loading, type OpenCode, Row, readAlike, Trouble } from './parts.tsx';
+import { useLast } from './useLast.ts';
 
 /** What the engine puts before the name of a finding is what its group says already. */
 const nameIn = (title: string) => title.replace(/^[^:]+: /, '');
@@ -138,20 +139,22 @@ export function DiagnosticsPanel({
   const [answer, setAnswer] = useState<Answer>();
   const [error, setError] = useState<string>();
   const others = linked?.join(' ') ?? '';
+  const ask = useLast();
   const load = useCallback(async () => {
+    const isLast = ask();
     setError(undefined);
     try {
-      setAnswer(
-        await client.diagnostics({
-          repoId,
-          maxPerCategory: 16,
-          ...(others ? { workspaceRepoIds: others.split(' ') } : {}),
-        }),
-      );
+      const now = await client.diagnostics({
+        repoId,
+        maxPerCategory: 16,
+        ...(others ? { workspaceRepoIds: others.split(' ') } : {}),
+      });
+      if (isLast()) setAnswer(now);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'The search for findings failed.');
+      if (isLast())
+        setError(cause instanceof Error ? cause.message : 'The search for findings failed.');
     }
-  }, [client, repoId, others]);
+  }, [client, repoId, others, ask]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: an edit asks again.
   useEffect(() => void load(), [load, edits]);
 

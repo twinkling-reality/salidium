@@ -24,6 +24,7 @@ import {
   Trouble,
 } from './parts.tsx';
 import { placesOf } from './projectParts.ts';
+import { useLast } from './useLast.ts';
 
 type Answer = Awaited<ReturnType<ExplorerClient['changeReview']>>;
 
@@ -278,19 +279,21 @@ export function ChangeReviewPanel({
   const [answer, setAnswer] = useState<Answer>();
   const [error, setError] = useState<string>();
   const others = linked?.join(' ') ?? '';
+  const ask = useLast();
   const load = useCallback(async () => {
+    const isLast = ask();
     setError(undefined);
     try {
-      setAnswer(
-        await client.changeReview({
-          repoId,
-          ...(others ? { workspaceRepoIds: others.split(' ') } : {}),
-        }),
-      );
+      const now = await client.changeReview({
+        repoId,
+        ...(others ? { workspaceRepoIds: others.split(' ') } : {}),
+      });
+      if (isLast()) setAnswer(now);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'The edits could not be read.');
+      if (isLast())
+        setError(cause instanceof Error ? cause.message : 'The edits could not be read.');
     }
-  }, [client, repoId, others]);
+  }, [client, repoId, others, ask]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: an edit asks again.
   useEffect(() => void load(), [load, edits]);
 

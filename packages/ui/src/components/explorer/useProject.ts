@@ -74,11 +74,18 @@ export function useProject(token: string) {
   const [linked, setLinked] = useState<string[]>([]);
   const [isIndexing, setIsIndexing] = useState(false);
 
-  const [overview, setOverview] = useState<GraphOverviewDto | null>(null);
+  /** The map with the project that it shows. Right after a change it is still that of the one before. */
+  const [map, setMap] = useState<{ of: string; overview: GraphOverviewDto }>();
+  const overview = map?.of === repoId ? map.overview : null;
+  /** The project that is open when a late answer comes. */
+  const openNow = useRef(repoId);
+  openNow.current = repoId;
   const [isLoading, setIsLoading] = useState(false);
   const [review, setReview] = useState<ChangeReviewDto | null>(null);
   const [health, setHealth] = useState<RepoDiagnosticsDto | null>(null);
-  const [wantsHealth, setWantsHealth] = useState(false);
+  /** How often somebody asked for it, and whether the last answer was none. */
+  const [healthAsks, setHealthAsks] = useState(0);
+  const [isHealthLost, setIsHealthLost] = useState(false);
   const [history, setHistory] = useState<DriftResponseDto | null>(null);
   const [flashing, setFlashing] = useState<ReadonlySet<string>>(new Set());
   const [isFollowing, setIsFollowing] = useState(false);
@@ -151,10 +158,11 @@ export function useProject(token: string) {
   // name: nothing of the one before may stay.
   // biome-ignore lint/correctness/useExhaustiveDependencies: another repository begins anew.
   useEffect(() => {
-    setOverview(null);
+    setMap(undefined);
     setReview(null);
     setHealth(null);
-    setWantsHealth(false);
+    setHealthAsks(0);
+    setIsHealthLost(false);
     setHistory(null);
     setTour(null);
     setShown(null);
@@ -174,7 +182,7 @@ export function useProject(token: string) {
     client
       .graphOverview({ repoId, depth: 1, ...others })
       .then(
-        (answer) => isLate || setOverview(answer.overview),
+        (answer) => isLate || setMap({ of: repoId, overview: answer.overview }),
         (cause) => isLate || fail('The parts of the project could not be loaded.', cause),
       )
       .finally(() => isLate || setIsLoading(false));
@@ -191,16 +199,21 @@ export function useProject(token: string) {
   // This takes seconds on a large project, so it comes only when somebody asks for it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: an edit asks again.
   useEffect(() => {
-    if (!repoId || !wantsHealth) return;
+    if (!repoId || !healthAsks) return;
     let isLate = false;
+    setIsHealthLost(false);
     client.diagnostics({ repoId, ...others }).then(
       (answer) => isLate || setHealth(answer.diagnostics),
-      (cause) => isLate || fail('The findings could not be loaded.', cause),
+      (cause) => {
+        if (isLate) return;
+        setIsHealthLost(true);
+        fail('The findings could not be loaded.', cause);
+      },
     );
     return () => {
       isLate = true;
     };
-  }, [client, repoId, wantsHealth, others, edits, fail]);
+  }, [client, repoId, healthAsks, others, edits, fail]);
 
   /** Which sessions changed what. It is asked once, and again after an edit. */
   const wantsHistory = partId !== null;
@@ -247,7 +260,7 @@ export function useProject(token: string) {
       leave();
       setShown(null);
       setView(to);
-      if (to === 'health') setWantsHealth(true);
+      if (to === 'health') setHealthAsks((n) => n || 1);
     },
     [leave],
   );
@@ -289,7 +302,7 @@ export function useProject(token: string) {
     if (repo) writePlace(repo);
   }, [repo]);
   useEffect(() => {
-    if (view === 'health') setWantsHealth(true);
+    if (view === 'health') setHealthAsks((n) => n || 1);
   }, [view]);
   const gone = useRef<ProjectPlace>(null);
   useEffect(() => {
@@ -303,10 +316,10 @@ export function useProject(token: string) {
     const target = partOf(file);
     if (!target) return;
     void choose(target.id).then(() => {
-      if (file !== target.label)
+      if (file !== target.label && openNow.current === repoId)
         void openFile(file, { at: `file ${file}`, ...(line ? { near: line } : {}) });
     });
-  }, [parts, place, partOf, choose, openFile]);
+  }, [parts, place, partOf, choose, openFile, repoId]);
 
   // A part in which an edit was made is lit for a moment. Whoever follows the edits is led to it.
   useEffect(() => {
@@ -363,13 +376,14 @@ export function useProject(token: string) {
           maxHops: 5,
           ...others,
         });
+        if (openNow.current !== repoId) return;
         leave();
         setView(null);
         if (prefs.learnMode !== 'diagram') prefer({ learnMode: 'diagram' });
         setTrace({ ...answer.trace, of: name, from: partId });
         setSaid(`Traced ${name}`);
       } catch (cause) {
-        fail('The way of the calls could not be found.', cause);
+        if (openNow.current === repoId) fail('The way of the calls could not be found.', cause);
       }
     },
     [client, repoId, partId, others, leave, fail, prefer, prefs.learnMode],
@@ -538,7 +552,7 @@ export function useProject(token: string) {
     isLoading,
     review,
     health,
-    wantsHealth,
+    wantsHealth: healthAsks > 0 && !isHealthLost,
     sessions: history?.sessionAttributions,
     flashing,
     isFollowing,
@@ -552,7 +566,11 @@ export function useProject(token: string) {
     step,
     shown,
     code,
-    load,
+    /** Asks for the list again and for all that stands on the page. */
+    again: useCallback(() => {
+      setEdits((n) => n + 1);
+      void load();
+    }, [load]),
     select,
     choose,
     openView,
@@ -572,7 +590,7 @@ export function useProject(token: string) {
     ),
     follow: setIsFollowing,
     link: setLinked,
-    askHealth: useCallback(() => setWantsHealth(true), []),
+    askHealth: useCallback(() => setHealthAsks((n) => n + 1), []),
     makeIndex,
     add,
     fail,

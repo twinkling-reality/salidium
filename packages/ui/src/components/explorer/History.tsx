@@ -10,6 +10,7 @@ import { useAppStore } from '../../store/appStore.ts';
 import { say } from '../session/parts.tsx';
 import { Few, Group, Loading, type OpenCode, Row, Trouble } from './parts.tsx';
 import { placesIn } from './projectParts.ts';
+import { useLast } from './useLast.ts';
 import type { ShownSession } from './useProject.ts';
 
 const NUMBERS: ReadonlyArray<
@@ -122,18 +123,18 @@ export function History({
   const [error, setError] = useState<string>();
   const [isRecording, setIsRecording] = useState(false);
   const known = useAppStore((s) => s.sessions);
-  const run = useCallback(async (ask: () => Promise<DriftResponseDto>, what: string) => {
+  const ask = useLast();
+  const load = useCallback(async () => {
+    const isLast = ask();
     setError(undefined);
     try {
-      setData(await ask());
+      const now = await client.getDrift({ repoId, limit: 30 });
+      if (isLast()) setData(now);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : what);
+      if (isLast())
+        setError(cause instanceof Error ? cause.message : 'The history could not be loaded.');
     }
-  }, []);
-  const load = useCallback(
-    () => run(() => client.getDrift({ repoId, limit: 30 }), 'The history could not be loaded.'),
-    [run, client, repoId],
-  );
+  }, [client, repoId, ask]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: an edit asks again.
   useEffect(() => void load(), [load, edits]);
 
@@ -147,11 +148,17 @@ export function History({
   const record = async () => {
     if (isRecording) return;
     setIsRecording(true);
-    await run(
-      () => client.recordDrift({ repoId, record: true }),
-      'The snapshot could not be recorded.',
-    );
-    setIsRecording(false);
+    setError(undefined);
+    try {
+      const now = await client.recordDrift({ repoId, record: true });
+      // It has the snapshot, which one that was asked for before may not have.
+      ask();
+      setData(now);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The snapshot could not be recorded.');
+    } finally {
+      setIsRecording(false);
+    }
   };
   return (
     <div className="ex-list" data-testid="explorer-drift-panel">

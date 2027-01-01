@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import { type KeyboardEvent, useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import type {
   ExplorerClient,
   ExplorerSearchHitDto,
@@ -48,7 +48,12 @@ export function Search({
   const list = useRef<HTMLDivElement>(null);
   const [word, setWord] = useState('');
   const [kind, setKind] = useState<Kind>('all');
-  const [hits, setHits] = useState<ExplorerSearchHitDto[]>();
+  /** What was found, and for what. Until the next answer it stays on show. */
+  const [found, setFound] = useState<{ of: string; hits: ExplorerSearchHitDto[] }>();
+  const hits = found?.hits;
+  const asked = `${kind} ${word}`;
+  /** Enter was pressed before the answer. It then opens the first thing that is found. */
+  const isEntered = useRef(false);
   const [at, setAt] = useState(0);
   const [error, setError] = useState<string>();
   useModalFocus({
@@ -58,20 +63,34 @@ export function Search({
     initialFocus: (root) => root.querySelector('input'),
   });
 
+  const take = (hit: ExplorerSearchHitDto | undefined) => {
+    if (!hit) return;
+    close();
+    choose(hit);
+  };
+  const takeEntered = useEffectEvent((hit: ExplorerSearchHitDto | undefined) => {
+    if (isEntered.current) take(hit);
+    isEntered.current = false;
+  });
+
   useEffect(() => {
     let isLate = false;
+    isEntered.current = false;
     const timer = setTimeout(() => {
       client
         .search({ repoId, query: word, limit: 24, ...(kind === 'all' ? {} : { kinds: [kind] }) })
         .then(
           (answer) => {
             if (isLate) return;
-            setHits(answer.hits);
+            setFound({ of: `${kind} ${word}`, hits: answer.hits });
             setError(undefined);
             setAt(0);
+            takeEntered(answer.hits[0]);
           },
           (cause) => {
-            if (!isLate) setError(cause instanceof Error ? cause.message : 'The search failed.');
+            if (isLate) return;
+            isEntered.current = false;
+            setError(cause instanceof Error ? cause.message : 'The search failed.');
           },
         );
     }, QUIET);
@@ -86,12 +105,10 @@ export function Search({
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
   }, [at, hits]);
 
-  const take = (hit: ExplorerSearchHitDto | undefined) => {
-    if (!hit) return;
-    close();
-    choose(hit);
-  };
   const onKeyDown = (event: KeyboardEvent) => {
+    // These keys belong to a word that is being put together, as in Japanese. Safari ends that word
+    // before the press, and tells it by this number alone.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     const by = STEPS[event.key];
     const n = hits?.length ?? 0;
     if (by && n > 0) {
@@ -99,7 +116,8 @@ export function Search({
       setAt((was) => (was + by + n) % n);
     } else if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
       event.preventDefault();
-      take(hits?.[at]);
+      if (found?.of === asked) take(hits?.[at]);
+      else isEntered.current = true;
     }
   };
   return (

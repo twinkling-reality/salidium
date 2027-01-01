@@ -9,6 +9,7 @@ import { Icon } from '../Icon.tsx';
 import { NAMES } from '../names.ts';
 import { keyed } from '../session/parts.tsx';
 import { Loading, type OpenCode, Row, Trouble } from './parts.tsx';
+import { useLast } from './useLast.ts';
 import { zoneName } from './zoneChoice.tsx';
 
 const baseOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
@@ -55,6 +56,7 @@ export function Compare({
   const [error, setError] = useState<string>();
   const [isRunning, setIsRunning] = useState(false);
   const [round, setRound] = useState(0);
+  const ask = useLast();
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a press asks again.
   useEffect(() => {
@@ -62,6 +64,8 @@ export function Compare({
     setError(undefined);
     // It may hold a project that is closed from now on.
     setAnswer(undefined);
+    ask();
+    setIsRunning(false);
     client.listCatalogRepos({ repoId, allowPersonal: isWide, ndaLock }).then(
       ({ repos }) => {
         if (isLate) return;
@@ -78,11 +82,12 @@ export function Compare({
     return () => {
       isLate = true;
     };
-  }, [client, repoId, isWide, ndaLock, round]);
+  }, [client, repoId, isWide, ndaLock, round, ask]);
 
   const compare = async (event: FormEvent) => {
     event.preventDefault();
     if (!chosen || isRunning) return;
+    const isLast = ask();
     setIsRunning(true);
     setError(undefined);
     setAnswer(undefined);
@@ -94,12 +99,14 @@ export function Compare({
         allowPersonal: isWide,
         ndaLock,
       });
+      if (!isLast()) return;
       setAnswer(now);
       tell(`Compared with ${now.reference.displayName}`);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'The comparison was refused.');
+      if (isLast())
+        setError(cause instanceof Error ? cause.message : 'The comparison was refused.');
     } finally {
-      setIsRunning(false);
+      if (isLast()) setIsRunning(false);
     }
   };
   const hasOthers = others !== undefined && others.length > 0;
