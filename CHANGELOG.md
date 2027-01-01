@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.11.0 - unreleased
+
+The interface is made anew. A session shows its words on the left and what was recorded on the right, the
+list begins with what needs you, and the code of a project opens in the same window.
+
+**To update,** run `npx salidium@latest` once, or `npx salidium@latest service install` if Salidium
+starts when you log in to your Mac. Your sessions, settings and connected agents stay. The list is made
+once more from the stored sessions in the background.
+
+### The list
+
+- **Needs You** stands first, with the sessions of all projects that need something from you, and the
+  words below each name say what. Below it stands each project with its sessions.
+- A session is named by what you asked. Notices of the agent's program are no longer taken for a request,
+  and neither is the older conversation that Codex puts before one.
+- **Quiet** holds what rests for more than two days, **Empty** holds sessions without a request.
+
+### The page of a session
+
+- Your request and the agent's answer stand in the middle. Beside them stands what was recorded, in the
+  order in which it happened, and it begins with the one thing that matters most: what the agent waits
+  for, what failed, or what changed after the last check.
+- A file or a check opens in its place. The name of a file in the answer leads to its changed lines, and a
+  sentence such as "All tests pass" to the run it speaks of, if only one can be meant.
+- The explanation stands before your request as a drawing of why and how.
+- **Details**, the three dots over the record, holds the program, the model, the branch and the times, and
+  **All Steps**, **Ask Another Agent**, **Copy Handover**, **Save Session**, **Raw Record** and **Delete**.
+
+### Projects
+
+- The name of a project opens its code in the same window, with the views **Map**, **Edits**, **Health**,
+  **History** and **Compare**. The map shows each part above what it uses.
+- The map says how many smaller parts it leaves out.
+- When a project cannot be read, the page says why and what to do.
+- Findings, rules for an agent and the topics of a comparison are written in plainer words.
+  `salidium diagnostics`, `salidium review` and the tools for agents print the same ones.
+
+### Settings and the Mac window
+
+- Settings are one list. Contrast, transparency and motion follow your system.
+- The window on a Mac is made of the system's own glass. It turns solid when you reduce transparency.
+
+### What went away
+
+- The groups of the old list, its order by day, and the agent's name on every row.
+- The shaded boxes, the menu **More** and the lines that only counted something.
+- The sidebar, themes, colors and density of the Explorer, and the switch for higher contrast.
+- The setting `ui.operationsDetail`, which had no effect any more. A file that holds it stays readable.
+
 ## 0.10.3 - 2026-12-31
 
 Salidium answers again while it works through a long history. If you have many recorded sessions, 0.10.2
