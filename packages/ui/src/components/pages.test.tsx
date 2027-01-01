@@ -344,9 +344,9 @@ describe('the styles of the pages', () => {
   });
 
   it('draw a line below words with rules that Safari knows on macOS 15 too', () => {
+    // With more than the kind of line in it, Safari drops the whole rule.
     const styles = new URL('../styles/', import.meta.url).pathname;
     for (const file of readdirSync(styles).filter((name) => name.endsWith('.css')))
-      // With more than the kind of line it drops the whole rule.
       for (const [rule, value = ''] of readFileSync(join(styles, file), 'utf8').matchAll(
         /\btext-decoration:([^;]*);/g,
       ))
