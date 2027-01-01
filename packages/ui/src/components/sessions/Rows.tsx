@@ -10,8 +10,8 @@ import { type Section, type Shown, sectionsOf } from './sections.ts';
 import { type Group, rowIn, scrolled, useList } from './useSessions.ts';
 
 /**
- * Of a longer group so many rows stand there, and the others are one press away. What needs the
- * person and what is at work always stands there.
+ * Of a longer group so many rows stand there, and the others are one press away. An agent that waits
+ * for the person and one at work always stand there.
  */
 const MOST = 8;
 
@@ -191,9 +191,10 @@ export function Rows({
           </Others>
         </section>
       );
-    const least = Math.max(MOST, list.filter(({ group }) => group === 'atWork').length);
+    const firm = list.filter(({ group }) => group === 'atWork' || group === 'waiting');
+    const least = Math.max(MOST, firm.length);
     const cut =
-      found || key === 'needs' || list.length <= least + 1
+      found || list.length <= least + 1
         ? list.length
         : Math.max(least, open.includes(key) ? least : list.findLastIndex(isHeld) + 1);
     return (

@@ -17,7 +17,7 @@ import { mountWithMiniDom } from '../../testing/miniDom.ts';
 import { NAMES } from '../names.ts';
 import { Pages } from '../Pages.tsx';
 import { say } from '../session/parts.tsx';
-import { NEEDS_GROUPS } from './sections.ts';
+import { needsNow } from './sections.ts';
 import { followLines, projectOf, scrolled, useGroups, useList } from './useSessions.ts';
 
 vi.mock('../../store/sessionStoreHelpers.ts', async (load) => {
@@ -209,7 +209,7 @@ describe('the list of sessions', () => {
       const group = one.away ? 'away' : row ? rowGroup(row, last, NOW) : 'day';
       if (group === 'away') put(NAMES.archived, id);
       else if (group === 'blank') put(NAMES.empty, id);
-      else if (NEEDS_GROUPS.has(group)) put(NAMES.needsYou, id);
+      else if (needsNow(group, last, NOW)) put(NAMES.needsYou, id);
       else if (group !== 'atWork' && NOW - Date.parse(last ?? '') > 48 * 60 * 60_000)
         put(NAMES.quiet, id);
       else put((worktree?.mainRoot ?? repoRoot ?? cwd).split('/').at(-1) ?? '', id);
@@ -229,17 +229,40 @@ describe('the list of sessions', () => {
     const lastOf = new Map(summaries.map(({ id, lastEventAt }) => [id, lastEventAt ?? '']));
     for (const [title, ids] of groups.slice(0, -3))
       for (const id of ids) expect(expected.get(title), title).toContain(id);
-    // Nothing that needs the person is folded away, and the newest of it stands first.
-    const needs = groups[0]?.[1] ?? [];
-    expect(new Set(needs)).toEqual(new Set(expected.get(NAMES.needsYou)));
-    const times = needs.map((id) => lastOf.get(id) ?? '');
-    expect(times).toEqual(times.toSorted().reverse());
+    // An agent that waits stands first, then the newest.
+    const waits = new Set(all.filter(({ row }) => row.state === 'waits').map((one) => one.page.id));
+    const needs = (groups[0]?.[1] ?? []).map((id) => [waits.has(id) ? 1 : 0, lastOf.get(id) ?? '']);
+    expect(needs.length).toBeGreaterThan(waits.size);
+    expect(needs).toEqual(
+      needs.toSorted(
+        ([a, one = ''], [b, other = '']) =>
+          Number(b) - Number(a) || String(other).localeCompare(String(one)),
+      ),
+    );
     // In a project those at work stand before the others.
     const works = new Set(all.filter(({ row }) => row.state === 'works').map((one) => one.page.id));
     for (const [title, ids] of groups.slice(1, -3)) {
       const order = ids.map((id) => !works.has(id));
       expect(order, title).toEqual(order.toSorted());
     }
+  });
+
+  it('says of what ended badly that it needs the person for two days, and folds the rest', async () => {
+    const red = all.find(({ row, page }) => rowGroup(row, page.last, NOW) === 'red')?.row;
+    const ask = all.find(({ row }) => row.state === 'waits')?.row;
+    const at = (hours: number) => new Date(NOW - hours * 60 * 60_000).toISOString();
+    const page = await open([
+      example('waits', { row: ask, lastEventAt: at(99) }),
+      example('old', { row: red, lastEventAt: at(49) }),
+      ...Array.from({ length: 12 }, (_, n) => example(`r${n}`, { row: red, lastEventAt: at(n) })),
+      ...Array.from({ length: 8 }, (_, n) => example(`d${n}`, { lastEventAt: at(1) })),
+    ]);
+    const [[title, ids] = ['', []]] = groupsOf(page.html());
+    expect(title).toBe(NAMES.needsYou);
+    expect(ids).toEqual(['waits', ...Array.from({ length: 7 }, (_, n) => `r${n}`)]);
+    expect(textOf(page.html())).toContain('5 More');
+    expect(textOf(page.html())).toContain('13 sessions need you');
+    expect(groupsOf(page.html()).map(([name]) => name)).toContain(`${NAMES.quiet} 1`);
   });
 
   it('keeps how far one was, also when the page goes before the browser told it', async () => {
@@ -330,7 +353,7 @@ describe('the list of sessions', () => {
     expect(text).toContain(say.reading(12));
   });
 
-  it('keeps all items that need attention or are working in sight', async () => {
+  it('keeps every agent that waits or works in sight, before what ended badly', async () => {
     const many = (what: string, one: typeof passed, minutes = 1) =>
       Array.from({ length: 12 }, (_, at) => ({
         ...exampleSummary(one),
@@ -346,10 +369,10 @@ describe('the list of sessions', () => {
     const page = await open(lists.flat());
     const inSight = (what: string) =>
       groupsOf(page.html()).flatMap(([, ids]) => ids.filter((id) => id.startsWith(what))).length;
-    expect(inSight('failed')).toBe(12);
-    expect(inSight('asks')).toBe(12);
     expect(inSight('waits')).toBe(12);
     expect(inSight('works')).toBe(12);
+    expect(inSight('failed') + inSight('asks')).toBe(0);
+    expect(textOf(page.html())).toContain('24 More');
   });
 
   it('keeps eight rows of a project in sight, and says how many more there are', async () => {

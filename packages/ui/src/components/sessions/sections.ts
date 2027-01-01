@@ -6,13 +6,23 @@ import { type Group, lastOf, type Placed, projectOf } from './useSessions.ts';
 /** What the search found of a session. */
 export type Hit = Found['hits'][number];
 
-export const NEEDS_GROUPS: ReadonlySet<Placed['group']> = new Set([
+const NEEDS_GROUPS: ReadonlySet<Placed['group']> = new Set([
   'waiting',
   'holds',
   'unanswered',
   'red',
   'behindRun',
 ]);
+
+/** What rests for longer than this is quiet. */
+const QUIET_AFTER = 48 * 60 * 60_000;
+
+/**
+ * Whether a session in such a group needs the person now. An agent that waits for an answer always
+ * does. What only ended badly does so for two days: after that nobody is waiting for it.
+ */
+export const needsNow = (group: Placed['group'], last: string | undefined, now: number): boolean =>
+  group === 'waiting' || (NEEDS_GROUPS.has(group) && now - Date.parse(last ?? '') <= QUIET_AFTER);
 
 export interface Shown {
   id: string;
@@ -41,6 +51,8 @@ const shown = ({ session, row, group }: Placed): Shown => ({
 });
 
 const timeOf = (one: Shown) => (one.session && lastOf(one.session)) ?? one.hit?.last ?? '';
+const waitsFirst = (a: Shown, b: Shown) =>
+  Number(b.displayGroup === 'waiting') - Number(a.displayGroup === 'waiting');
 const byNewest = (a: Shown, b: Shown) => timeOf(b).localeCompare(timeOf(a));
 
 export const projectIn = ({
@@ -52,8 +64,6 @@ export const projectIn = ({
 }): ReturnType<typeof projectOf> =>
   session ? projectOf(session) : { name: hit?.project ?? '', root: hit?.root ?? '' };
 
-/** What rests for longer than this is quiet, unless it needs the person. */
-const QUIET_AFTER = 48 * 60 * 60_000;
 /** The newest of the others are never quiet, or nothing would stand here after a few days off. */
 const NEWEST = 8;
 
@@ -77,7 +87,7 @@ function inOrder(projects: ReadonlyMap<string, Shown[]>, all: readonly Shown[]) 
 }
 
 /**
- * What needs the person comes first, from all projects. Then each project with its sessions of the
+ * What needs the person comes first, from all projects, and of it an agent that waits. Then each project with its sessions of the
  * last two days and the newest before them, those at work before the others. What is older, empty or
  * archived is folded.
  *
@@ -103,7 +113,7 @@ export function sectionsOf(groups: readonly Group[], now: number, found?: Found)
     const group = one.displayGroup ?? 'day';
     if (group === 'away') away.push(one);
     else if (group === 'blank') blank.push(one);
-    else if (NEEDS_GROUPS.has(group)) needs.push(one);
+    else if (needsNow(group, timeOf(one), now)) needs.push(one);
     else others.push(one);
   }
   const rests = (one: Shown) =>
@@ -118,7 +128,7 @@ export function sectionsOf(groups: readonly Group[], now: number, found?: Found)
   }
   const names = namesOf(new Set(projects.keys()));
   return [
-    { key: 'needs', title: NAMES.needsYou, list: needs.sort(byNewest) },
+    { key: 'needs', title: NAMES.needsYou, list: needs.sort((a, b) => waitsFirst(a, b) || byNewest(a, b)) },
     ...inOrder(projects, all).map(([root, list]): Section => {
       const isCode = list.some(({ session }) => session?.repoRoot || session?.worktree);
       const { name } = projectIn(list[0] as Shown);

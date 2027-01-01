@@ -14,9 +14,9 @@ import { closeLast, say } from '../session/parts.tsx';
 import { Find, useFound, useSearch } from './Find.tsx';
 import { usePutAway } from './PutAway.tsx';
 import { Rows } from './Rows.tsx';
-import { NEEDS_GROUPS } from './sections.ts';
+import { needsNow } from './sections.ts';
 import { Top } from './Top.tsx';
-import { type Group, rowIn, scrolled, useGroups, useList } from './useSessions.ts';
+import { type Group, lastOf, rowIn, scrolled, useGroups, useList } from './useSessions.ts';
 
 function closeNearest(): void {
   if (closeLast()) return;
@@ -174,12 +174,12 @@ function List({
 }
 
 /** What stands beside the list while no session is open. */
-function Start({ groups }: { groups?: readonly Group[] }) {
+function Start({ groups, now }: { groups?: readonly Group[]; now: number }) {
   // Before they are known the sheet is there already, so that nothing jumps when they come.
   if (!groups) return <div className="sp-pane sp-start" />;
   const n = groups
-    .filter(({ name }) => NEEDS_GROUPS.has(name))
-    .reduce((sum, { list }) => sum + list.length, 0);
+    .flatMap(({ name, list }) => list.map(({ session }) => needsNow(name, lastOf(session), now)))
+    .filter(Boolean).length;
   return (
     <div className="sp-pane sp-start">
       <BrandMark size={30} decorative />
@@ -222,7 +222,7 @@ export function SessionsPage({ now }: { now: number }) {
         </main>
       </div>
       <NoticeLine />
-      <Start groups={isLoaded ? groups : undefined} />
+      <Start groups={isLoaded ? groups : undefined} now={now} />
     </div>
   );
 }

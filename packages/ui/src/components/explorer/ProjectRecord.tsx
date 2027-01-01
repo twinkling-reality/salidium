@@ -10,8 +10,8 @@ import { Icon } from '../Icon.tsx';
 import { NAMES } from '../names.ts';
 import { noteOpened, useRecordFold, useRecordWanted } from '../session/moves.ts';
 import { addressOf, Unseen } from '../session/parts.tsx';
-import { NEEDS_GROUPS } from '../sessions/sections.ts';
-import { useGroups } from '../sessions/useSessions.ts';
+import { needsNow } from '../sessions/sections.ts';
+import { lastOf, useGroups } from '../sessions/useSessions.ts';
 import { CodeBox, CodeLine, Few, FileLine, Group, Row, Size, withRoom } from './parts.tsx';
 import { useFolderIds } from './place.ts';
 import { filesShown, type Project, type Step } from './useProject.ts';
@@ -53,7 +53,7 @@ function SessionLine({
   now: number;
   stands?: RowGroup | 'away';
 }) {
-  const time = of.lastEventAt ?? of.startedAt;
+  const time = lastOf(of);
   return (
     <Row
       name={titleOf(of)}
@@ -61,7 +61,7 @@ function SessionLine({
       end={
         stands === 'atWork' ? (
           <span className="sp-works" role="img" aria-label={NAMES.working} />
-        ) : NEEDS_GROUPS.has(stands) ? (
+        ) : needsNow(stands, time, now) ? (
           NAMES.needsYou
         ) : (
           time && ageOf(time, now)
@@ -142,7 +142,7 @@ function OfProject({ project, now }: { project: Project; now: number }) {
   const here = useSessionsHere(repo?.repoId).map((one) => ({ one, stands: standsOf(one.id) }));
   // In the order of the list: first what needs the person, then what is at work.
   const atWork = [
-    ...here.filter(({ stands }) => stands && NEEDS_GROUPS.has(stands)),
+    ...here.filter(({ one, stands }) => stands && needsNow(stands, lastOf(one), now)),
     ...here.filter(({ stands }) => stands === 'atWork'),
   ];
   const broken = review?.invariantReport?.violations ?? [];
