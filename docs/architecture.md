@@ -381,8 +381,10 @@ that hosted providers can replace local evidence durability.
 
 The CLI and daemon exchange version metadata. A compatible current daemon can be reused; an older
 ordinary daemon is restarted before the current CLI treats it as its own service. An enabled macOS
-always-on installation owns a stable copied runtime instead, so a newer CLI refuses to replace that
-daemon implicitly and directs the user to run `salidium service install` first.
+always-on installation owns a stable copied runtime instead. A newer `salidium` without a command
+builds the new copy first and then replaces the old one, as `salidium service install` does, so what
+runs goes on when the build fails. Every other command refuses to replace that daemon and names
+`salidium service install`, and an older CLI never replaces it.
 
 ## Provenance and raw evidence
 

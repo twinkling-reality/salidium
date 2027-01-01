@@ -27,8 +27,11 @@ take what is chosen:
 Only the look changes at once. Everything else is done when you press **Start** on the last screen, and
 **Esc** goes back. **Skip Setup** on the first screen changes nothing. The setup comes once. It does not
 come after an update, in a folder that Salidium used before, or on a paired device. **Settings > Help >
-Setup** opens it again, with what is set now. If you then choose a shorter history, it says how many
-sessions that deletes and asks before it does.
+Setup** opens it again, with what is set now.
+
+A shorter history can have something to delete at once. The setup then says how many sessions go, and the
+button of that screen deletes them: this does not wait for **Start**, and going back does not bring them
+back. A session that you opened within the last day is not counted. It goes later, when its time is over.
 
 **At Your Pace** on the screen for the history is an estimate of the room your sessions take each year,
 from what Salidium recorded of the last 7 days. It is left out when that is nothing. Salidium does
@@ -124,7 +127,7 @@ state, and `salidium service status` reports the login service and menu bar dire
 The installer copies the current packaged CLI and UI into `~/.salidium/service/current`, then
 compiles the small AppKit menu helper locally with Apple's Swift compiler. It fails before changing
 the active login service if the compiler is unavailable; install Xcode Command Line Tools and retry
-in that case. Re-run `salidium service install` after upgrading Salidium to replace the stable copy.
+in that case. The first `npx salidium@latest` after a new release replaces the copy too.
 The service starts with the Node.js of that installation. If you remove that Node.js, for example an
 old version in nvm, Salidium cannot start any more after the next login; `salidium status`,
 `salidium service status`, `salidium doctor` and the menu then say so, and
@@ -143,7 +146,7 @@ other operating systems.
 
 ### Upgrading from 0.9.0
 
-Run `npx salidium@latest` once, or `npx salidium@latest service install` if you use always-on mode. It
+Run `npx salidium@latest` once, also if Salidium starts when you log in. It
 takes the place of the running version and keeps your sessions, your settings and the connection to
 your agents. An open page signs out, as at every start.
 
@@ -179,8 +182,8 @@ start. Automatic retention is deferred, and retention application, compaction, a
 optimization refuse to run, until preparation is complete.
 
 An installed macOS always-on service runs a stable copy of the packaged CLI and interface. After
-upgrading the package, run `salidium service install` to stage and activate the new copy before
-starting or restarting that service. The update preserves the event store, queue, settings,
+upgrading the package, run `salidium` once: it stages and activates the new copy, as `salidium service
+install` does, and the old one runs until then. The update preserves the event store, queue, settings,
 and other local data; installation enables and starts the updated login items.
 
 ## Running and stopping

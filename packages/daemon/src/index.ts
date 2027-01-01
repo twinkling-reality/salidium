@@ -250,7 +250,7 @@ export {
 export { effectiveCadence } from './sessions/sessionCoordinator.ts';
 export { type AnotherAgent, SessionPages } from './sessions/sessionPage.ts';
 export { storedPage } from './sessions/storedPage.ts';
-export { setupComesUp } from './setup/firstStart.ts';
+export { finishSetup, setupComesUp } from './setup/firstStart.ts';
 export { compactionShortage } from './storage/compactionRoom.ts';
 export {
   type ErasedCopies,

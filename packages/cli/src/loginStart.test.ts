@@ -10,7 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { loginStartControl, loginStartState } from './loginStart.ts';
+import { loginCopyIsOlder, loginStartControl, loginStartState } from './loginStart.ts';
 import {
   describeMacOSService,
   inspectMacOSService,
@@ -28,7 +28,7 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 /** A computer of its own: no call here reaches the real login items. */
-function computer({ tools = true } = {}) {
+function computer({ tools = true, screen = true } = {}) {
   const source = join(root, 'source');
   mkdirSync(join(source, 'ui'), { recursive: true });
   for (const file of ['salidium.mjs', 'ui/index.html', 'SalidiumMenuBar.swift', 'swiftc', 'node'])
@@ -58,6 +58,7 @@ function computer({ tools = true } = {}) {
       else if (args[0] === 'print') return { ...said, status: loaded.has(label) ? 0 : 113 };
       else if (args[0] === 'enable') disabled.delete(label);
       else if (args[0] === 'disable') disabled.add(label);
+      else if (args[0] === 'bootstrap' && !screen) return { ...said, status: 125 };
       else if (args[0] === 'bootstrap') loaded.add(label);
       else if (args[0] === 'bootout') loaded.delete(label);
       return said;
@@ -108,6 +109,12 @@ it('turns it off without ending the daemon, and on again without building anythi
   expect(calls.filter((call) => call.startsWith('swiftc'))).toEqual([]);
 });
 
+it('is off when it says that it failed, as on a Mac on whose screen nobody is logged in', () => {
+  const { options } = computer({ screen: false });
+  expect(() => startMacOSServiceAtLogin(options)).toThrow('starting the Salidium menu bar failed');
+  expect(loginStartState(options)).toEqual({ state: 'off', lacks: null });
+});
+
 it('builds it anew for another version, and shows the new icon', () => {
   const { options, calls } = computer();
   startMacOSServiceAtLogin(options);
@@ -116,6 +123,21 @@ it('builds it anew for another version, and shows the new icon', () => {
   startMacOSServiceAtLogin({ ...options, version: '9.9.10' });
   expect(calls.some((call) => call.startsWith('swiftc'))).toBe(true);
   expect(calls).toContain(`launchctl bootstrap ${MACOS_MENU_LABEL}`);
+});
+
+it('is taken along by a newer program, and by no other, as long as it is on', () => {
+  const { options } = computer();
+  const isOlderThan = (version: string) => loginCopyIsOlder({ ...options, version });
+  expect(isOlderThan('9.9.10')).toBe(false);
+  startMacOSServiceAtLogin(options);
+  expect(['9.9.8', '9.9.9', '9.9.10', '10.0.0'].map(isOlderThan)).toEqual([
+    false,
+    false,
+    true,
+    true,
+  ]);
+  leaveMacOSServiceAtLogin(options);
+  expect(isOlderThan('9.9.10')).toBe(false);
 });
 
 it('asks for the developer tools, and never starts the stand-in for the compiler to find out', () => {

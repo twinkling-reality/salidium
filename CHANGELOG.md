@@ -4,8 +4,10 @@
 
 - The first time, `npx salidium` opens a setup in your browser and asks nothing in the terminal. Five
   screens ask about the look, your agents, the start at login, the history and the explanations, and each
-  shows what its choice does. Nothing but the look changes before the last press.
+  shows what its choice does. Only the look changes at once, the rest with the last press.
 - **Start At Login** is a button now, in the setup and under **Settings > Recording**. It took a command
+  before.
+- `npx salidium@latest` also updates a Salidium that starts at login. It asked for a second command
   before.
 - The setup says how much room your sessions take each year at your pace, when your agents wrote
   something in the last 7 days.

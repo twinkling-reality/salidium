@@ -46,7 +46,7 @@ adding telemetry or a cloud dependency.
 Supported agents: Claude Code and Codex. Node.js 24 or newer is required. The first time, a setup
 opens in your browser. It asks how Salidium looks, which agents it connects, whether it starts when
 you log in to your Mac, how long it keeps your sessions, and whether a model writes explanations. Each
-choice shows what it does, and nothing but the look is changed before the last press. Explanations are
+choice shows what it does. Only the look changes at once, the rest with the last press. Explanations are
 off and sessions are kept forever unless you choose otherwise.
 
 ## Deterministic Codebase Review, Verification & Explorer

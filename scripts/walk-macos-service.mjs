@@ -1051,16 +1051,9 @@ async function dayByDay(person, label, before, after) {
     must(!/\bgone\b/.test(old.text), 'the new version calls the Node of the old service gone');
     const first = person.type(after, '--yes', '--no-open');
     must(
-      first.code !== 0 && /service install/.test(first.text),
-      `the new version does not say that the login service needs "service install"`,
+      first.code === 0 && first.text.includes(`updating what starts at login to ${after.version}`),
+      `the first call of the new version ended with ${first.code} and does not take the login service along`,
     );
-    const still = await person.answering();
-    must(
-      still?.pid === now?.daemon,
-      'the first call of the new version stopped the old service, so nothing records until the person reads the message',
-    );
-    const install = person.type(after, 'service', 'install');
-    must(install.code === 0, `service install of ${after.version} ended with ${install.code}`);
     now = await person.up('After the update', after);
     await person.whole('After the update');
     const copy = join(person.salidium, 'service/current/salidium.mjs');

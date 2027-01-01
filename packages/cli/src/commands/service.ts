@@ -3,6 +3,7 @@ import { platform } from 'node:os';
 import { createInterface } from 'node:readline/promises';
 import {
   daemonPaths,
+  finishSetup,
   isOperationalConfigKey,
   OPERATIONAL_CONFIG_KEYS,
   type OperationalConfigKey,
@@ -22,6 +23,7 @@ import { refusal } from '../daemonAnswer.ts';
 import { explanationMode, parseExplanationMode } from '../explanationMode.ts';
 import type { IntegrationContext, IntegrationValidation } from '../integrations.ts';
 import { integrationById, providerIntegrations } from '../integrations.ts';
+import { loginCopyIsOlder } from '../loginStart.ts';
 import {
   activateMacOSService,
   describeMacOSService,
@@ -701,6 +703,8 @@ export async function runUpCommand(options: {
       explainerCadence: onboarding.explainerCadence,
     });
   }
+  // `--yes` answers it also where an earlier start left it waiting for somebody.
+  if (options.assumeYes && setupComesUp(salidiumHome)) finishSetup(salidiumHome);
   const systemAttention = attentionIn(essentialValidations());
   if (systemAttention.length > 0 && onboarding.presented) {
     const ui = new TerminalUi(color);
@@ -711,6 +715,12 @@ export async function runUpCommand(options: {
     if (last) process.stdout.write(ui.close('!', last.message, 'warn'));
   } else {
     sayAttention(systemAttention);
+  }
+  // An update takes along what starts at login. Until the new copy is built the old one goes on.
+  if (loginCopyIsOlder(serviceOptions)) {
+    process.stdout.write(`updating what starts at login to ${VERSION}\n`);
+    const code = await serviceCommand('install', { json: false, quiet: true });
+    if (code !== 0) return code;
   }
   const running = await ensureDaemon();
   if (opensBrowser) openBrowser(uiUrl(running));

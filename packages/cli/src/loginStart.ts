@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { HistoryInUseError, type LoginStartControl, readDaemonJson } from '@salidium/daemon';
 import type { LoginStart } from '@salidium/protocol';
-import { alive, salidiumHome } from './commands/shared.ts';
+import { alive, compareSemver, salidiumHome } from './commands/shared.ts';
 import {
   inspectMacOSService,
   MACOS_DAEMON_LABEL,
@@ -44,6 +44,13 @@ export function loginStartState(options: MacOSServiceOptions): LoginStart {
   if (runtimeIsInstalled(state, options.version)) return { state: 'off', lacks: null };
   if (!hasSources(options)) return UNAVAILABLE;
   return { state: 'off', lacks: hasDeveloperTools(options) ? null : 'developer-tools' };
+}
+
+/** What starts at login is a copy. Whether that one is older than this program. */
+export function loginCopyIsOlder(options: MacOSServiceOptions): boolean {
+  const { enabled, manifestInvalid, installedVersion } = inspectMacOSService(options);
+  if (!enabled || manifestInvalid || !installedVersion || !options.version) return false;
+  return compareSemver(installedVersion, options.version) === -1;
 }
 
 /** The button in the setup and in Settings, for a daemon that runs out of the packaged program. */

@@ -715,7 +715,10 @@ export function startMacOSServiceAtLogin(options: MacOSServiceOptions = {}): voi
   const { run, launchctl, uid } = resolved;
   bootoutIfLoaded(run, launchctl, uid, MACOS_MENU_LABEL);
   const menu = run(launchctl, ['bootstrap', `gui/${uid}`, resolved.paths.menuPlist]);
-  if (menu.status !== 0) throw commandFailure('starting the Salidium menu bar', menu);
+  if (menu.status === 0) return;
+  // Whoever is told that it failed finds it off, and not on at the next login.
+  setAtLogin(resolved, 'disable');
+  throw commandFailure('starting the Salidium menu bar', menu);
 }
 
 /** Salidium does not start at the next login, and its icon goes. The daemon that runs stays. */
