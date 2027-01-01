@@ -1119,9 +1119,8 @@ status is `incomplete` then.
 
 ## Interactive Explorer and Local MCP Server
 
-The local web interface includes an interactive Explorer view at `#/explore` (see
-[Visual Comprehension Spec](VISUAL_COMPREHENSION_SPEC.md)) backed by loopback `/api/explorer/*`
-endpoints on the local daemon. The name of a project in the list or in the head of a session opens it
+The local web interface includes an interactive Explorer view at `#/explore`, backed by loopback
+`/api/explorer/*` endpoints on the local daemon. The name of a project in the list or in the head of a session opens it
 in the same frame. A paired device does not have it. It has five views:
 
 - **Map** shows the parts of the project at one commit, each above what it uses, with the files that a

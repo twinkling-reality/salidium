@@ -761,7 +761,7 @@ person deletes them in Settings.
 
 ### Another agent
 
-**Ask another agent** starts the installed Claude Code with the person's own login, in the top folder of
+**Ask Another Agent** starts the installed Claude Code with the person's own login, in the top folder of
 the working tree of the session (`packages/daemon/src/enrich/askAnother.ts`). Only a press of the owner
 starts it. A paired device cannot, and one question runs at a time.
 
@@ -964,8 +964,8 @@ did not read, they say in `missing`. The record behind the map is
 
 ### The page of a session and the list
 
-[ADR 0008](decisions/0008-one-page-for-a-session.md) records why a session has one page and no
-verdict.
+[ADR 0009](decisions/0009-words-beside-the-record.md) records why the words of a session stand beside
+its record, and why there is no verdict.
 
 - **Facts.** `packages/core/src/facts/pageOf.ts` derives a `SessionPage` from the reduced state of a
   session. The page holds the requests and answers as they were written, the last run of each check
