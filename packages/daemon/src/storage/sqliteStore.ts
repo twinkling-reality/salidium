@@ -725,6 +725,15 @@ export class SqliteStore implements SalidiumStore {
           ORDER BY COALESCE(NULLIF(s.last_event_at, ''), NULLIF(s.started_at, '')), s.id
           LIMIT ?`,
       ),
+      sessionsSince: this.db.prepare('SELECT id FROM sessions WHERE last_event_at >= ?'),
+      bytesSince: this.db.prepare(
+        `SELECT (SELECT ifnull(sum(octet_length(json)), 0) FROM events
+                  WHERE session_id = ?1 AND ts >= ?2) +
+                (SELECT ifnull(sum(octet_length(json)), 0) FROM changes
+                  WHERE session_id = ?1 AND ts >= ?2) +
+                (SELECT ifnull(sum(octet_length(state_json)), 0) FROM checkpoints
+                  WHERE session_id = ?1 AND created_at >= ?2) AS bytes`,
+      ),
       retentionSources: this.db.prepare(
         `SELECT s.id, src.path, src.inode, src.byte_offset
            FROM sessions s JOIN sources src ON src.session_id = s.id
@@ -1965,6 +1974,15 @@ export class SqliteStore implements SalidiumStore {
       oldestAt,
       newestAt,
     };
+  }
+
+  sessionsSince(since: string): string[] {
+    return (this.stmts.sessionsSince.all(since) as { id: string }[]).map(({ id }) => id);
+  }
+
+  bytesSince(sessionId: string, since: string): number {
+    const { bytes } = this.stmts.bytesSince.get(sessionId, since) as { bytes: number };
+    return bytes + this.pages.bytesOf(sessionId);
   }
 
   previewStorageDeletion(

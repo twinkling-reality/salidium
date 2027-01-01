@@ -20,6 +20,7 @@ import {
   type ExplainerSettings,
   type ExplainerSettingsRequest,
   type HistoryUpdate,
+  type LoginStart,
   type OllamaModels,
   OPERATIONS_CONTRACT_VERSION,
   type OperationalConfigPatch,
@@ -148,6 +149,9 @@ import { effectiveCadence } from './sessions/sessionCoordinator.ts';
 import { SessionPages } from './sessions/sessionPage.ts';
 import { SessionRegistry } from './sessions/sessionRegistry.ts';
 import { WordKeeper } from './sessions/wordKeeper.ts';
+import { agentsThatReport } from './setup/agents.ts';
+import { finishSetup, noteFirstStart, setupIsPending } from './setup/firstStart.ts';
+import { bytesPerDay } from './setup/pace.ts';
 import { compactionShortage } from './storage/compactionRoom.ts';
 import {
   eraseCodeCopies,
@@ -234,9 +238,20 @@ export type StartDaemonOptions = Partial<DaemonConfig> & {
   historyUpdateWaitMs?: number;
   /** Test/fixture seam for the one derivation that reads the wall clock; see `CoordinatorOptions.now`. */
   now?: () => number;
+  /**
+   * Offers the setup in a folder that is new. Without it the setup never comes up by itself, and
+   * nothing here can make Salidium start at login.
+   */
+  setup?: { login?: LoginStartControl };
   /** Test seam: lets another agent be asked, on this system and in this environment. */
   askAnother?: Partial<Pick<AnotherAgentDeps['computer'], 'environment' | 'platform'>>;
 };
+
+/** How this copy of the program is started when somebody logs in. */
+export interface LoginStartControl {
+  state(): LoginStart;
+  set(on: boolean): Promise<void>;
+}
 
 /*
  * Every built-in is registered; `providers.enabled` in the operations config decides which are
@@ -363,6 +378,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   const runtimeVersion = overrides.version ?? VERSION;
   const bootstrap = resolveDaemonConfig(overrides);
   const configBackend = createFileOperationalConfigBackend(bootstrap.home);
+  if (overrides.setup) noteFirstStart(bootstrap.home);
   const launchOperations = configBackend.resolve({ migrate: true });
   const config = resolveDaemonConfig({
     ...overrides,
@@ -1063,6 +1079,24 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     },
   };
   const serverDeps: HttpServerDeps = {
+    setup: {
+      isPending: () => setupIsPending(config.home),
+      choices: () => ({
+        agents: agentsThatReport(hookInspections(), config.userHome),
+        login: overrides.setup?.login?.state() ?? { state: 'unavailable', lacks: null },
+      }),
+      pace: async () => {
+        const reading = !initialBackfillComplete;
+        return { reading, bytesPerDay: reading ? null : await bytesPerDay(store) };
+      },
+      finish: () => finishSetup(config.home),
+      setLoginStart: async (on) => {
+        const login = overrides.setup?.login;
+        if (!login) throw new Error('this copy of Salidium cannot start at login');
+        await login.set(on);
+        return login.state();
+      },
+    },
     pages,
     companionAuth,
     triadBridge,
