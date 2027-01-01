@@ -1,5 +1,6 @@
 /** What presses, groups and places are called: one to three words. Whole sentences come from core. */
 export const NAMES = {
+  aiExplanation: 'AI Explanation',
   allLines: 'Show All Lines',
   allSteps: 'All Steps',
   approachChanged: 'Approach Changed',

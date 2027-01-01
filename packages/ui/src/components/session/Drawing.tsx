@@ -145,6 +145,8 @@ export function Drawing({ page }: { page: SessionPage }) {
   const hasWhy = why && (why.summary || why.chain.length > 0 || why.lanes.length > 0);
   return (
     <section className="dg" aria-label={NAMES.explanation}>
+      {/* Whose words these are, as over those of the agent. Who wrote them and when stands below. */}
+      <p className="dg-who">{NAMES.aiExplanation}</p>
       {what && <p className="dg-what">{what.summary}</p>}
       {what?.currently && <p className="dg-now">{what.currently}</p>}
       {hasWhy && <Why why={why} />}
