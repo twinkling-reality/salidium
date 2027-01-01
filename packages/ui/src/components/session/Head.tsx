@@ -9,7 +9,7 @@ import { NAMES } from '../names.ts';
 import { ReadOnlyHere } from '../Unfold.tsx';
 import { placeOf, Soft, say, Time } from './parts.tsx';
 
-const dayOf = (at: string) => new Date(at).toDateString();
+export const dayOf = (at: string) => new Date(at).toDateString();
 
 /** From when to when. The day stands there when it is not today. */
 function Span({ from, to, works, now }: { from: string; to: string; works: boolean; now: number }) {

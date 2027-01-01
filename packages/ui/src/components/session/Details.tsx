@@ -7,6 +7,7 @@ import { useAppStore } from '../../store/appStore.ts';
 import { useDismiss } from '../Controls.tsx';
 import { Icon } from '../Icon.tsx';
 import { NAMES } from '../names.ts';
+import { dayOf } from './Head.tsx';
 import {
   Absent,
   ByHand,
@@ -92,6 +93,8 @@ function Facts({ page }: { page: SessionPage }) {
   const unsure = { wrote, perhaps, shared, less };
   // Without a check the record names them itself.
   const isNamed = facts.runs.length > 0 && !isSure(unsure);
+  // The times of one day stand in the head already.
+  const hasTimes = from && (page.state === 'works' || (to && dayOf(from) !== dayOf(to)));
   return (
     <dl>
       <Fact name={LABELS.agent} of={[say.agent(page)]} />
@@ -114,7 +117,7 @@ function Facts({ page }: { page: SessionPage }) {
       <Fact name={NAMES.checks} of={[say.none(facts), say.cutOff(facts), say.uncompared(facts)]} />
       <Fact name={NAMES.background} of={[say.background(facts)]} />
       <Fact name={LABELS.plan} of={[say.plan(facts)]} />
-      {from && (
+      {hasTimes && (
         <Fact
           name={NAMES.time}
           of={[
@@ -190,7 +193,7 @@ export function Details({
     setCopied(done ? what : undefined);
     setByHand(done ? undefined : text);
   };
-  const copyForAgent = async (of: SessionPage) => {
+  const copyHandover = async (of: SessionPage) => {
     const last = of.turns.at(-1);
     const turns = last ? [await client.whole(of.id, last)] : [];
     await copy('agent', copiedForAgent(say, { ...of, turns }));
@@ -274,11 +277,11 @@ export function Details({
             </div>
             <div className="sp-pop-acts">
               {ask && press(NAMES.askAnother, ask)}
-              {press(NAMES.copyForAgent, () => copyForAgent(page), {
+              {press(NAMES.copyHandover, () => copyHandover(page), {
                 stays: true,
                 isDone: copied === 'agent',
               })}
-              {press(NAMES.copyFacts, () => copy('facts', copiedRecord(say, page)), {
+              {press(NAMES.copySummary, () => copy('facts', copiedRecord(say, page)), {
                 stays: true,
                 isDone: copied === 'facts',
               })}
