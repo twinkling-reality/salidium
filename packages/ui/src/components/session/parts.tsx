@@ -120,6 +120,11 @@ export const placeOf = {
   notice: 'notice',
 };
 
+/** All steps of the session, which the record holds folded away until the menu brings them. */
+export const allSteps = () =>
+  document.getElementById(placeOf.way)?.querySelector<HTMLDetailsElement>(':scope > details') ??
+  undefined;
+
 /**
  * Opens everything around a place and goes there. False: it is not on the page. `from`: what was
  * pressed for it, which stays where it is. With the mouse the keyboard stays there too.
@@ -129,9 +134,8 @@ export function goTo(place: string, from?: { pressed: Element; stay: boolean }):
   if (!target) return false;
   if (target.closest('.sp-track[hidden]')) flushSync(() => useRecordFold.setState({ open: true }));
   // All steps stand in the place of the other lines, so they go for the one that is sought.
-  const all = document.getElementById(placeOf.way);
-  const steps = all?.querySelector<HTMLDetailsElement>(':scope > details');
-  if (steps?.open && !all?.contains(target) && target.closest('.sp-track'))
+  const steps = allSteps();
+  if (steps?.open && !steps.parentElement?.contains(target) && target.closest('.sp-track'))
     steady(() => {
       steps.open = false;
     }, from?.pressed);

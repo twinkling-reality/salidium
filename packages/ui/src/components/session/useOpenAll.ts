@@ -1,12 +1,23 @@
 import { type RefObject, useCallback, useEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { foldRecord, isFold, isRecordOut, recordLine, steady, useRecordFold } from './moves.ts';
+import { allSteps } from './parts.tsx';
 
 /** The words and the record. The list beside them has folds of its own. */
 const PARTS = ':is(.sp-main, .sp-record)';
 
 /**
- * Opens everything on the page, also what a part brings only once it is open, or closes all of it
+ * Whether a fold stands there now. All steps are asked for in the menu, and then they stand in the
+ * place of the other lines of the record.
+ */
+function isThere(fold: Element): boolean {
+  if (!fold.closest('.sp-record')) return fold.closest(PARTS) !== null;
+  const steps = allSteps();
+  return Boolean(steps?.open) === Boolean(steps?.contains(fold));
+}
+
+/**
+ * Opens every fold that stands there, also what one brings only once it is open, or closes all of them
  * when nothing is closed. The record of a narrow window is a part like the others. What comes later
  * opens too, until something is closed or another request stands there.
  */
@@ -30,7 +41,7 @@ export function useOpenAll(shell: RefObject<HTMLElement | null>, turn: string | 
     const page = shell.current;
     if (!page) return;
     end();
-    const folds = Array.from(page.querySelectorAll<HTMLDetailsElement>(`${PARTS} details`));
+    const folds = Array.from(page.querySelectorAll<HTMLDetailsElement>('details')).filter(isThere);
     const isIn = recordLine() !== undefined && !isRecordOut();
     const open = isIn || folds.some((one) => !one.open);
     if (isIn) flushSync(() => useRecordFold.setState({ open }));
@@ -41,9 +52,9 @@ export function useOpenAll(shell: RefObject<HTMLElement | null>, turn: string | 
       watch.current = new MutationObserver((changes) => {
         for (const { addedNodes } of changes)
           for (const node of addedNodes) {
-            if (!(node instanceof HTMLElement) || !node.closest(PARTS)) continue;
-            if (isFold(node)) node.open = true;
-            for (const one of node.querySelectorAll('details')) one.open = true;
+            if (!(node instanceof HTMLElement)) continue;
+            for (const one of [node, ...node.querySelectorAll('details')])
+              if (isFold(one) && isThere(one)) one.open = true;
           }
       });
       watch.current.observe(page, { childList: true, subtree: true });
