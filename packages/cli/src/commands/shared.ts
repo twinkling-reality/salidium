@@ -763,6 +763,9 @@ export async function storeHasWriter(d: DaemonJson | undefined): Promise<boolean
  */
 const BUSY_WAIT_MS = 60_000;
 
+/** From the last answer of a daemon until its process is gone. */
+const LEAVING_WAIT_MS = 2_000;
+
 /**
  * Waits for a silent daemon that is known to be one, because it has the claim on the history: its
  * silence is no stale file, and a second daemon could only fail beside it. `busy` is one that kept
@@ -894,7 +897,12 @@ export async function stopDaemon(
     d = after.daemon;
     answers = after.presence === 'reachable';
   }
-  if (!answers && asked?.pid !== d.pid) return { pid: d.pid, exited: false, signaled: false };
+  if (!answers && asked?.pid !== d.pid) {
+    // One that ends by itself closes its port a moment before its process is gone.
+    for (const until = Date.now() + LEAVING_WAIT_MS; Date.now() < until; await sleep(50))
+      if (gone(d.pid)) return undefined;
+    return { pid: d.pid, exited: false, signaled: false };
+  }
   return { pid: d.pid, exited: await endDaemon(d.pid, waitMs, next), signaled: true };
 }
 
