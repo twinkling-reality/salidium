@@ -1,8 +1,8 @@
 /*
  * Walks through always-on mode on macOS the way a person does: from the last release to this
- * version, through a crash, a login, turning it off and taking it out, and through the window. The
- * unit tests play launchctl and the Swift compiler; here both are real, and so are npx and the hook
- * script.
+ * version, through a crash, a login, turning it off and taking it out, through the setup of the first
+ * start and through the window. The unit tests play launchctl and the Swift compiler; here both are
+ * real, and so are npx and the hook script.
  *
  *   node scripts/walk-macos-service.mjs --to salidium-X.Y.Z.tgz [--from salidium@latest] [--out DIR]
  *
@@ -52,7 +52,7 @@ const { values: options } = parseArgs({
     osascript: { type: 'string', default: REAL_OSASCRIPT },
     // For a machine where the usual port is taken.
     port: { type: 'string' },
-    walks: { type: 'string', default: 'person,name,node,window' },
+    walks: { type: 'string', default: 'person,name,node,setup,window' },
     // Leaves out the last step, `salidium uninstall`.
     'keep-hooks': { type: 'boolean', default: false },
   },
@@ -240,6 +240,18 @@ class Person {
     } catch {
       return undefined;
     }
+  }
+
+  /** What a press in the page sends. The compiler of Apple may have to work before the answer. */
+  async tell(path, body) {
+    const { port, token } = this.daemonFile() ?? {};
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(180_000),
+    });
+    return { isDone: response.ok, ...(await response.json()) };
   }
 
   /** The process that answers, or nothing. One that is there and silent is asked again. */
@@ -735,10 +747,22 @@ function inSystemEvents(argv) {
     delay(0.3);
     events.keystroke(order.text, { using: order.using });
   }
+  if (order.do === 'key') {
+    program.frontmost = true;
+    delay(0.3);
+    events.keyCode(order.code);
+  }
   if (order.do === 'page') {
     // What can be pressed in the page, as VoiceOver names it. The first one with the name is pressed,
     // or words go into the first field, with Return behind them.
-    const kinds = ['AXButton', 'AXLink', 'AXDisclosureTriangle', 'AXPopUpButton', 'AXMenuItem'];
+    const kinds = [
+      'AXButton',
+      'AXLink',
+      'AXDisclosureTriangle',
+      'AXPopUpButton',
+      'AXMenuItem',
+      'AXRadioButton',
+    ];
     const names = [];
     const look = (parent, depth) => {
       for (const element of attempt(() => parent.uiElements()) ?? []) {
@@ -768,7 +792,7 @@ function inSystemEvents(argv) {
     const pressed = look(window, 40);
     return JSON.stringify({ pressed, names });
   }
-  if (['full', 'dark', 'type'].includes(order.do)) return 'null';
+  if (['full', 'dark', 'type', 'key'].includes(order.do)) return 'null';
   if (!mark) throw new Error('System Events sees no menu bar item of this process');
   const rows = () => {
     const names = mark.item.menus[0].menuItems.name();
@@ -863,6 +887,116 @@ class Menu {
     this.ask({ do: 'press', name: 'OK' });
     return dialog.texts.join(' ');
   }
+}
+
+/** The first start without an answer to anything: the setup, and its button for the login. */
+async function firstStart(home, version) {
+  const person = new Person(home);
+  const pressed = (on) => person.tell('/api/setup/login', { on });
+  const menuRuns = () => until(20, () => running(item(MENU).pid));
+  const isSame = async (old) => (await person.answering())?.pid === old.pid;
+
+  const isOn = await take('Setup 1 of 3: Start At Login is pressed', async () => {
+    must(person.type(version).code === 0, 'the first start failed');
+    const old = await until(20, () => person.answering());
+    if (!old) throw new Error('Salidium does not run after the first start');
+    must((await person.ask('/api/setup'))?.pending === true, 'the setup does not come up');
+    must(!item(MENU).loaded && !item(DAEMON).loaded, 'a login item is there before the press');
+
+    const since = Date.now();
+    const on = await pressed(true);
+    must(on.isDone && on.state === 'on', `Start At Login answers ${JSON.stringify(on)}`);
+    say(`Start At Login took ${((Date.now() - since) / 1000).toFixed(1)} seconds.`);
+    must(await menuRuns(), 'the icon does not come into the menu bar');
+    must(await isSame(old), 'Start At Login ended the Salidium whose page is open');
+
+    const off = await pressed(false);
+    must(off.isDone && off.state === 'off', `turning it off answers ${JSON.stringify(off)}`);
+    must(await until(15, () => !item(MENU).loaded), 'the icon stays after it was turned off');
+    must(await isSame(old), 'turning it off ended the Salidium whose page is open');
+    person.login();
+    await sleep(3_000);
+    must(!item(DAEMON).loaded && !item(MENU).loaded, 'a login starts it although it is off');
+
+    must((await pressed(true)).state === 'on', 'Start At Login cannot be pressed again');
+    must(await menuRuns(), 'the icon does not come back');
+    must(await isSame(old), 'the second press ended the Salidium whose page is open');
+  });
+  if (!isOn) return;
+
+  await take('Setup 2 of 3: through the setup in the window, with Return', async () => {
+    const menu = Menu.of();
+    if (!menu) return;
+    must(await menu.says(15, 'Stop Salidium'), 'the menu does not see the Salidium that runs');
+    menu.choose('Open Salidium');
+    let offered = [];
+    const offers = (name) =>
+      menu.patiently(20, () => {
+        offered = menu.ask({ do: 'page' }).names;
+        return offered.some((one) => one.includes(name)) || undefined;
+      });
+    for (const [picked, name] of [
+      ['Skip Setup', 'title'],
+      ['System', 'look'],
+      ['Connect Both', 'agents'],
+      ['Start By Hand', 'background'],
+      ['Forever', 'history'],
+      ['Each Reply', 'explanations'],
+    ]) {
+      const isThere = await offers(picked);
+      say(`The ${name} screen offers: ${offered.join(' | ')}`);
+      await sleep(2_500);
+      picture(`setup-${name}`);
+      if (!isThere) throw new Error(`the setup does not come to the ${name} screen`);
+      menu.ask({ do: 'key', code: 36 });
+    }
+    must(
+      await until(20, async () => (await person.ask('/api/setup'))?.pending === false),
+      'the setup is not over after its last screen',
+    );
+    await sleep(2_500);
+    picture('setup-done');
+    for (const path of [person.claudeSettings, person.codexHooks])
+      must(
+        existsSync(path) && readFileSync(path, 'utf8').includes('salidium'),
+        `Connect Both did not write to ${path}`,
+      );
+    person.ownSettingsStay('After the setup');
+    person.work('Add the tax to the total');
+    await person.whole('After the setup');
+    await person.heard('After the setup');
+    await sleep(1_500);
+    picture('setup-first-session');
+  });
+
+  await take('Setup 3 of 3: the next login', async () => {
+    const old = await person.answering();
+    person.logout();
+    person.login();
+    await sleep(15_000);
+    const item1 = item(DAEMON);
+    must(await isSame(old), 'a login ended the Salidium that still ran');
+    must(
+      !running(item1.pid) && item1.lastExit === 0 && item1.runs === 1,
+      `launchd starts a second Salidium again and again: ${JSON.stringify(item1)}`,
+    );
+
+    person.logout();
+    process.kill(old.pid, 'SIGTERM');
+    must(
+      await until(15, () => person.processes().length === 0),
+      `after logging out, these still run: ${person.processes().join(' | ')}`,
+    );
+    for (const { code, text } of person.login())
+      must(code === 0, `launchd did not take a login item: ${text.trim()}`);
+    await person.up('After the login', version);
+    await person.whole('After the login');
+    must(
+      (await person.ask('/api/setup'))?.pending === false,
+      'the setup comes a second time after the login',
+    );
+    must(person.type(version, 'service', 'uninstall').code === 0, 'service uninstall failed');
+  });
 }
 
 /** The window on this Mac: opened from the menu, used, in full screen and closed again. */
@@ -1371,6 +1505,11 @@ try {
     const other = join(home, 'node-user');
     mkdirSync(other);
     await nodeGoesAway(other, after);
+  }
+  if (walks.includes('setup')) {
+    const first = join(home, 'setup-user');
+    mkdirSync(first);
+    await firstStart(first, after);
   }
   if (walks.includes('window')) {
     const window = join(home, 'window-user');
