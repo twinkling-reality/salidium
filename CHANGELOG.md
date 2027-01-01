@@ -6,8 +6,9 @@ The interface is made anew. A session shows its words on the left and what was r
 list begins with what needs you, and the code of a project opens in the same window.
 
 **To update,** run `npx salidium@latest` once, or `npx salidium@latest service install` if Salidium
-starts when you log in to your Mac. Your sessions, settings and connected agents stay. The list is made
-once more from the stored sessions in the background.
+starts when you log in to your Mac. Your sessions, settings and connected agents stay. Every stored
+session is read again in the background, because sessions are named in a new way. With thousands of
+sessions this can take half an hour, and the pages answer meanwhile.
 
 ### The list
 
