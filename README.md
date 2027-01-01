@@ -22,7 +22,7 @@ explanation of why and how the work was done. This is off until you turn it on, 
 asks. It sends a bounded, redacted excerpt through your installed agent CLI, which may contact its
 provider.
 
-Salidium does not decide whether the work is complete or correct. For that, **Ask another agent** on
+Salidium does not decide whether the work is complete or correct. For that, **Ask Another Agent** on
 the page of a session starts a second agent in your own Claude Code. It compares the files with your
 request and can change nothing. It starts only when you press the button, sends the conversation and
 the files it reads to Anthropic, and counts toward your usage. The button is there for sessions of
@@ -56,7 +56,7 @@ selection, and coding-agent guardrails:
 
 | Command | Purpose |
 | --- | --- |
-| `salidium explore .` | Open the interactive `#/explore` layered architecture canvas (`Cmd+K` / `/` search and live watch). |
+| `salidium explore .` | Open the project in the interface, as a map of its parts that stays current while you edit. |
 | `salidium review . --base=HEAD~1 --format=sarif` | Run structural change review over working-tree edits or commit ranges with SARIF 2.1.0 output. |
 | `salidium verify . --base=HEAD~1 --fail-on-invariant --fail-on-dataflow` | Unified verification combining `ChangeReview`, `InvariantRegistry`, the search for data flows, and `AffectedTests` (add `--run-tests` to run `provedTests` only via a strict runner allowlist). Exit code 3 means that an edit, a rule or a test was left out. |
 | `salidium diagnostics .` | List what is worth a look: extension points, contracts, soundness, churn, test gaps, exports that nothing seems to use, and data flows from a request to a dangerous call. A search by name, not a proof. |
@@ -70,10 +70,10 @@ selection, and coding-agent guardrails:
   around it. It can miss a call that is made in another way, and it says so. The compiler index for
   TypeScript and JavaScript is not part of the npm package yet. `--precise` uses a SCIP index when
   you built one, and says when there is nothing better than names.
-- **Interactive `#/explore` web interface:** Depth 0..3 layered architecture canvas with `Cmd+K` / `/`
-  Jump Palette, data flows step by step (`sql`, `shell`, `fs-path`, `raw-html`,
-  `ssrf`, `dynamic-exec`, `open-redirect`) with one-click Depth 3 `context.pack` pinning, Affected Tests & Export bar,
-  and bidirectional Session <-> Architecture cross-navigation in Drift Studio.
+- **A project in the interface (`#/explore`):** a map of its parts, each above what it uses, what your
+  uncommitted edits can reach and which tests they affect, findings, data flows step by step (`sql`,
+  `shell`, `fs-path`, `raw-html`, `ssrf`, `dynamic-exec`, `open-redirect`), and which recorded sessions
+  changed which parts. `Cmd+K` finds a part, a file or a function.
 - **Read-only local MCP server (`salidium mcp`):** exposes 13 path-scrubbed, `TrustZone`-isolated
   engine tools (`graph_overview`, `graph_expand`, `graph_trace`, `context_pack`, `change_review`,
   `check_patch`, `verify_change`, `export_constraints`, `repo_diagnostics`, `affected_tests`,
