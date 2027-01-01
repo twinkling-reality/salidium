@@ -346,6 +346,18 @@ search path and local paths, but no bearer token. Install and update compile the
 staging directory and swap it only after compilation succeeds. Disable and uninstall target the two
 fixed labels; uninstall leaves the state database, queue, settings, and reports intact.
 
+The setup and the settings page can turn the same layer on and off. `PUT /api/setup/login` needs the
+owner token, so a paired device cannot reach it, and it takes only `on`, never a path or a command. The
+CLI hands the daemon that control (`packages/cli/src/loginStart.ts`); a daemon that runs without it has no
+such switch. Turning it on loads the status item at once and writes the login item of the daemon
+without loading it, so the running daemon and its token stay.
+
+`setup.json` in the state directory says whether somebody still has to see the setup. It is written
+only when the directory holds neither a database nor a configuration, so an update never brings the
+setup back. What the setup estimates as a yearly size comes from `packages/daemon/src/setup/pace.ts`: the
+size of what was stored for the last 7 days, times a factor for keys and indexes that was measured on
+real sessions. It reads sizes, not text.
+
 Queue drain and store optimization share a durable maintenance state machine and one lock, the file
 `maintenance.held`, which the operating system holds for one process and gives back when that
 process ends. The directory `maintenance.lock` beside it says who has the lock, and keeps version

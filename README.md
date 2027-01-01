@@ -18,7 +18,7 @@ npx salidium
 
 Salidium is [MIT-licensed](LICENSE), open source, and local-first. The event store and the interface
 run on your machine with no Salidium telemetry. Raw transcripts stay local. A model can write an
-explanation of why and how the work was done. This is off until you turn it on, and the first run
+explanation of why and how the work was done. This is off until you turn it on, and the setup
 asks. It sends a bounded, redacted excerpt through your installed agent CLI, which may contact its
 provider.
 
@@ -43,10 +43,11 @@ adding telemetry or a cloud dependency.
   <img src="apps/site/public/report-light.png" alt="The page of one session: a generated explanation with a drawing of why and how at the top, below it the request and the agent's answer, and beside them what Salidium recorded, by time: two files changed, 118 tests passed, two more files changed after that run, and the commit.">
 </picture>
 
-Supported agents: Claude Code and Codex. Node.js 24 or newer is required. On first run Salidium
-finds the agents, shows the local settings it wants to update, asks permission, and opens the
-interface. It also asks whether written explanations should stay local-only, run when a session is
-done, or update after each reply. Local only is the default.
+Supported agents: Claude Code and Codex. Node.js 24 or newer is required. The first time, a setup
+opens in your browser. It asks how Salidium looks, which agents it connects, whether it starts when
+you log in to your Mac, how long it keeps your sessions, and whether a model writes explanations. Each
+choice shows what it does, and nothing but the look is changed before the last press. Explanations are
+off and sessions are kept forever unless you choose otherwise.
 
 ## Deterministic Codebase Review, Verification & Explorer
 
