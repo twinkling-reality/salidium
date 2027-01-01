@@ -8,6 +8,7 @@ import type {
   ImpactPathDto,
 } from '../../api/explorerClient.ts';
 import { copyText } from '../../lib/copy.ts';
+import { NAMES } from '../names.ts';
 import { Flows } from './Flows.tsx';
 import {
   Command,
@@ -78,10 +79,10 @@ function Exports({
             setIsOpen((was) => !was);
             if (isOpen || !constraints?.promptText) return;
             const done = (await copyText(constraints.promptText)) === 'copied';
-            say(done ? 'The constraints are copied.' : 'The browser did not copy the constraints.');
+            say(done ? 'The rules are copied.' : 'The browser did not copy the rules.');
           }}
         >
-          Copy Constraints
+          {NAMES.copyForAgent}
         </button>
         {EXPORTS.map(([format, name, type]) => (
           <button
@@ -123,7 +124,7 @@ function Exports({
               end={severity}
               act={
                 evidence.length > 0
-                  ? () => openCode({ title: 'Constraint', locs: evidence.slice(0, 3), note: rule })
+                  ? () => openCode({ title: 'Rule', locs: evidence.slice(0, 3), note: rule })
                   : undefined
               }
             />
