@@ -143,9 +143,9 @@ summary.sp-ln:hover,
   line-height: 32px;
 }
 
-/* A check draws a line across. What stands below it came later. */
+/* A check draws a line across, where there is room for one. What stands below it came later. */
 .sp-ln.is-check {
-  grid-template-columns: 42px minmax(0, max-content) minmax(34px, 1fr);
+  grid-template-columns: 42px minmax(0, max-content) minmax(0, 1fr);
   color: var(--ink);
   font-weight: 500;
 }
@@ -156,9 +156,10 @@ summary.sp-ln:hover,
 
 .sp-ln.is-check::after {
   align-self: start;
+  justify-self: end;
+  width: max(0px, min(100% - 10px, (100% - 48px) * 999));
   height: 0;
   margin-top: 16px;
-  margin-left: 10px;
   border-top: 1px solid var(--seam-2);
   content: "";
 }
@@ -190,7 +191,7 @@ summary.sp-ln:hover,
 }
 
 [open] > .sp-ln.is-check {
-  grid-template-columns: 42px minmax(0, max-content) minmax(34px, 1fr) auto;
+  grid-template-columns: 42px minmax(0, max-content) minmax(0, 1fr) auto;
 }
 
 .sp-ln.is-check > .ico {
