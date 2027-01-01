@@ -218,50 +218,50 @@ jobs:
           wait "$upgraded_pid"
           trap - EXIT
 
-          # Exercise upgrading from the last released version (v0.9.0) and reopening the upgraded
-          # home with v0.9.0 again so rollback stays verified per docs/releasing.md.
-          mkdir -p "$RUNNER_TEMP/v090"
-          git archive v0.9.0 | tar -x -C "$RUNNER_TEMP/v090"
-          pnpm --dir "$RUNNER_TEMP/v090" install --frozen-lockfile
-          pnpm --dir "$RUNNER_TEMP/v090" package
-          export SALIDIUM_HOME="$RUNNER_TEMP/upgrade-v090-home"
+          # Exercise upgrading from the last released version (v0.10.3) and reopening the upgraded
+          # home with v0.10.3 again so rollback stays verified per docs/releasing.md.
+          mkdir -p "$RUNNER_TEMP/last"
+          git archive v0.10.3 | tar -x -C "$RUNNER_TEMP/last"
+          pnpm --dir "$RUNNER_TEMP/last" install --frozen-lockfile
+          pnpm --dir "$RUNNER_TEMP/last" package
+          export SALIDIUM_HOME="$RUNNER_TEMP/upgrade-last-home"
           export SALIDIUM_PORT=0
           export SALIDIUM_HISTORY_DAYS=0
-          node "$RUNNER_TEMP/v090/packages/cli/bundle/salidium.mjs" daemon &
-          v090_pid=$!
-          trap 'kill "$v090_pid" 2>/dev/null || true' EXIT
+          node "$RUNNER_TEMP/last/packages/cli/bundle/salidium.mjs" daemon &
+          last_pid=$!
+          trap 'kill "$last_pid" 2>/dev/null || true' EXIT
           for _ in $(seq 1 40); do [ -f "$SALIDIUM_HOME/daemon.json" ] && break; sleep 0.5; done
-          test -f "$SALIDIUM_HOME/daemon.json" || { echo "0.9.0 daemon never wrote daemon.json"; exit 1; }
-          node "$RUNNER_TEMP/v090/packages/cli/bundle/salidium.mjs" stop
-          wait "$v090_pid"
+          test -f "$SALIDIUM_HOME/daemon.json" || { echo "0.10.3 daemon never wrote daemon.json"; exit 1; }
+          node "$RUNNER_TEMP/last/packages/cli/bundle/salidium.mjs" stop
+          wait "$last_pid"
           trap - EXIT
 
           "$RUNNER_TEMP/install/node_modules/.bin/salidium" daemon &
-          upgraded_v090_pid=$!
-          trap 'kill "$upgraded_v090_pid" 2>/dev/null || true' EXIT
+          upgraded_last_pid=$!
+          trap 'kill "$upgraded_last_pid" 2>/dev/null || true' EXIT
           for _ in $(seq 1 40); do
-            schema_v090=$(node -e "try { console.log(require(process.env.SALIDIUM_HOME + '/daemon.json').storeSchemaVersion ?? '') } catch {}")
-            [ "$schema_v090" = 8 ] && break
+            schema_last=$(node -e "try { console.log(require(process.env.SALIDIUM_HOME + '/daemon.json').storeSchemaVersion ?? '') } catch {}")
+            [ "$schema_last" = 8 ] && break
             sleep 0.5
           done
-          [ "$schema_v090" = 8 ] || { echo "0.9.0 store did not keep schema 8 after upgrade"; exit 1; }
-          upgraded_v090_status=$("$RUNNER_TEMP/install/node_modules/.bin/salidium" status --json)
-          STATUS_JSON="$upgraded_v090_status" node <<'NODE'
+          [ "$schema_last" = 8 ] || { echo "0.10.3 store did not keep schema 8 after upgrade"; exit 1; }
+          upgraded_last_status=$("$RUNNER_TEMP/install/node_modules/.bin/salidium" status --json)
+          STATUS_JSON="$upgraded_last_status" node <<'NODE'
           const status = JSON.parse(process.env.STATUS_JSON);
-          if (status.operations?.health?.store?.schemaVersion !== 8) throw new Error('upgraded v0.9.0 health is not schema 8');
-          if (status.operations?.health?.collection?.state !== 'active') throw new Error('collection is not active after v0.9.0 upgrade');
+          if (status.operations?.health?.store?.schemaVersion !== 8) throw new Error('upgraded v0.10.3 health is not schema 8');
+          if (status.operations?.health?.collection?.state !== 'active') throw new Error('collection is not active after v0.10.3 upgrade');
           NODE
           "$RUNNER_TEMP/install/node_modules/.bin/salidium" stop
-          wait "$upgraded_v090_pid"
+          wait "$upgraded_last_pid"
           trap - EXIT
 
-          node "$RUNNER_TEMP/v090/packages/cli/bundle/salidium.mjs" daemon &
-          reopen_v090_pid=$!
-          trap 'kill "$reopen_v090_pid" 2>/dev/null || true' EXIT
+          node "$RUNNER_TEMP/last/packages/cli/bundle/salidium.mjs" daemon &
+          reopen_last_pid=$!
+          trap 'kill "$reopen_last_pid" 2>/dev/null || true' EXIT
           for _ in $(seq 1 40); do [ -f "$SALIDIUM_HOME/daemon.json" ] && break; sleep 0.5; done
-          test -f "$SALIDIUM_HOME/daemon.json" || { echo "0.9.0 could not reopen upgraded home"; exit 1; }
-          node "$RUNNER_TEMP/v090/packages/cli/bundle/salidium.mjs" stop
-          wait "$reopen_v090_pid"
+          test -f "$SALIDIUM_HOME/daemon.json" || { echo "0.10.3 could not reopen upgraded home"; exit 1; }
+          node "$RUNNER_TEMP/last/packages/cli/bundle/salidium.mjs" stop
+          wait "$reopen_last_pid"
           trap - EXIT
 
       - name: Preserve the verified package for the isolated publisher
