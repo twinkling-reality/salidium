@@ -138,9 +138,16 @@ const endOf = (element) =>
   element.evaluate((box) => {
     const ends = Array.from(box.querySelectorAll('*'))
       .filter((one) => one.childElementCount === 0 && one.checkVisibility())
-      .map((one) => one.getBoundingClientRect())
-      .filter(({ width, height }) => width > 0 && height > 0)
-      .map(({ bottom }) => bottom);
+      .map((one) => {
+        const { width, height, bottom } = one.getBoundingClientRect();
+        if (!width || !height) return 0;
+        let end = bottom;
+        // Long code goes on behind the edge of its own box.
+        for (let at = one.parentElement; at && at !== box; at = at.parentElement)
+          if (getComputedStyle(at).overflowY !== 'visible')
+            end = Math.min(end, at.getBoundingClientRect().bottom);
+        return end;
+      });
     return Math.max(...ends);
   });
 

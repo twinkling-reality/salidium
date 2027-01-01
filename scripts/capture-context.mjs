@@ -28,7 +28,8 @@ const LONGEST_WAIT = 20_000;
  */
 export async function withDemo(take) {
   const demo = await startDemo({ at: CAPTURE_INSTANT });
-  const browser = await chromium.launch();
+  // A part of the page that is painted again on top of its old picture can differ by a shade at its edge.
+  const browser = await chromium.launch({ args: ['--disable-partial-raster'] });
   try {
     await take(demo, async (address, { theme, ...options }) => {
       const context = await browser.newContext({
