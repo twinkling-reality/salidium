@@ -79,10 +79,11 @@ describe.skipIf(process.platform === 'win32')('a program of a repository', () =>
   });
 
   /** Presses Ctrl+C as often as given, and tells how the command and its program ended. */
-  async function pressed(script: string, waits: number[]) {
+  async function pressed(script: string, waits: number[], first = '') {
     const [pid, last] = [join(base, 'pid'), join(base, 'last')];
     const code = `
-      import { runProgram } from ${JSON.stringify(new URL('./runProgram.ts', import.meta.url).href)};
+      ${first}
+      const { runProgram } = await import(${JSON.stringify(new URL('./runProgram.ts', import.meta.url).href)});
       await runProgram('/bin/sh', ['-c', ${JSON.stringify(script)}, ${JSON.stringify(base)}],
         ${JSON.stringify(options)});`;
     const command = spawn(
@@ -102,10 +103,7 @@ describe.skipIf(process.platform === 'win32')('a program of a repository', () =>
     }
     expect(await ended).toBe('SIGINT');
     const took = performance.now() - start;
-    // It has ended by now. The system takes its time to clear it away when it is busy.
-    await expect
-      .poll(() => gone(Number(readFileSync(pid, 'utf8'))), { timeout: 10_000 })
-      .toBe(true);
+    await expect.poll(() => gone(Number(readFileSync(pid, 'utf8')))).toBe(true);
     return { took, saidGoodbye: existsSync(last) };
   }
 
@@ -126,6 +124,21 @@ describe.skipIf(process.platform === 'win32')('a program of a repository', () =>
     const script =
       'trap "sleep 0.3; echo > \\"$0/last\\"; exit" INT TERM; echo $$ > "$0/pid"; while :; do sleep 0.1; done';
     expect((await pressed(script, [20])).saidGoodbye).toBe(true);
+  }, 30_000);
+
+  it('ends also when a person presses Ctrl+C while it is being started', async () => {
+    // The program runs already, and the command that starts it has not gone on yet.
+    const slow = `
+      import programs from 'node:child_process';
+      import { syncBuiltinESMExports } from 'node:module';
+      const { spawn } = programs;
+      programs.spawn = (...of) => {
+        const child = spawn(...of);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1_000);
+        return child;
+      };
+      syncBuiltinESMExports();`;
+    await pressed(STUBBORN, [], slow);
   }, 30_000);
 
   it('ends at once when a person presses Ctrl+C again', async () => {

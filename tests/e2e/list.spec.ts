@@ -547,6 +547,8 @@ test('no row moves under the pointer or under the keyboard', async ({ page, daem
     ...Array.from({ length: 9 }, (_, at) => works(`w${at}`, at)),
     ...Array.from({ length: 12 }, (_, at) => session(`s${at}`, 60 + at)),
   ]);
+  // With some fonts a row is no whole number of pixels high, and WebKit scrolls by whole ones.
+  await page.addStyleTag({ content: '[data-session] { height: 30.35px; }' });
   const under = rowOf(page, 'w5');
   await link(page, 'w5').hover();
   const before = await topOf(under);
@@ -563,9 +565,10 @@ test('no row moves under the pointer or under the keyboard', async ({ page, daem
   // The same for the keyboard, which also keeps its row when ten others stand before it.
   await link(page, 'w8').focus();
   const at = await topOf(rowOf(page, 'w8'));
-  for (const id of ['x1', 'x2', 'x3', 'x4'])
+  for (const id of ['x1', 'x2', 'x3', 'x4']) {
     await answers.tell({ type: 'session', summary: works(id, 0) });
-  await expect(rowOf(page, 'x4')).toBeAttached();
+    await expect(rowOf(page, id)).toBeAttached();
+  }
   await expect(link(page, 'w8')).toBeFocused();
   expect(Math.abs((await topOf(rowOf(page, 'w8'))) - at)).toBeLessThanOrEqual(1);
 });

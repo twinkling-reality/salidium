@@ -3,6 +3,8 @@
  * with a limit for its time and for what it prints, and without leaving its process group running.
  */
 import { spawn } from 'node:child_process';
+import { closeSync, openSync } from 'node:fs';
+import { devNull } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { endGroup, signalGroup } from '@salidium/adapter-kit';
 
@@ -60,46 +62,27 @@ const notStarted = (failed: NodeJS.ErrnoException): ProgramEnd => ({
   failed,
 });
 
+/** Node aborts when it begins to listen for a signal without two free file descriptors. This throws. */
+function needsTwoDescriptors(): void {
+  const first = openSync(devNull, 'r');
+  try {
+    closeSync(openSync(devNull, 'r'));
+  } finally {
+    closeSync(first);
+  }
+}
+
 export async function runProgram(
   file: string,
   args: readonly string[],
   options: ProgramOptions,
 ): Promise<ProgramEnd> {
   let child: ReturnType<typeof start>;
-  try {
-    child = start(file, args, options);
-  } catch (error) {
-    // Some reasons are thrown, and others come as an event below.
-    return notStarted(error as NodeJS.ErrnoException);
-  }
-  if (child.pid === undefined)
-    return notStarted(await new Promise((done) => child.once('error', done)));
-
   let ending: Promise<void> | undefined;
   const endAll = (): Promise<void> => {
     ending ??= endGroup(child);
     return ending;
   };
-
-  let timedOut = false;
-  let tooMuch = false;
-  const printed = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
-  for (const name of ['stdout', 'stderr'] as const) {
-    let bytes = 0;
-    child[name].on('data', (part: Buffer) => {
-      bytes += part.length;
-      if (bytes <= options.maxBytes) {
-        printed[name].push(part);
-        return;
-      }
-      tooMuch = true;
-      void endAll();
-    });
-  }
-  const limit = setTimeout(() => {
-    timedOut = true;
-    void endAll();
-  }, options.timeoutMs);
 
   let leftAt: number | undefined;
   const passOn = (signal: NodeJS.Signals): void => {
@@ -121,10 +104,48 @@ export async function runProgram(
     for (const signal of PASSED_ON) process.off(signal, passOn);
     process.off('exit', atExit);
   };
+  // Before the program starts: a Ctrl+C that nobody hears yet would end this process and leave it running.
   if (HAS_GROUPS) {
+    try {
+      needsTwoDescriptors();
+    } catch (error) {
+      return notStarted(error as NodeJS.ErrnoException);
+    }
     for (const signal of PASSED_ON) process.on(signal, passOn);
     process.on('exit', atExit);
   }
+
+  try {
+    child = start(file, args, options);
+  } catch (error) {
+    // Some reasons are thrown, and others come as an event below.
+    leaveSignals();
+    return notStarted(error as NodeJS.ErrnoException);
+  }
+  if (child.pid === undefined) {
+    leaveSignals();
+    return notStarted(await new Promise((done) => child.once('error', done)));
+  }
+
+  let timedOut = false;
+  let tooMuch = false;
+  const printed = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
+  for (const name of ['stdout', 'stderr'] as const) {
+    let bytes = 0;
+    child[name].on('data', (part: Buffer) => {
+      bytes += part.length;
+      if (bytes <= options.maxBytes) {
+        printed[name].push(part);
+        return;
+      }
+      tooMuch = true;
+      void endAll();
+    });
+  }
+  const limit = setTimeout(() => {
+    timedOut = true;
+    void endAll();
+  }, options.timeoutMs);
 
   try {
     const closed = new Promise((done) => child.once('close', done));

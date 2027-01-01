@@ -67,6 +67,9 @@ interface StillProps {
 }
 
 class Still extends Component<StillProps> {
+  /** WebKit scrolls by whole pixels. What it leaves out must not add up from one change to the next. */
+  private kept: { id: string; top: number; is: number } | undefined;
+
   override getSnapshotBeforeUpdate(before: StillProps): { id: string; top: number } | null {
     const box = this.props.box.current;
     if (!box || before.of !== this.props.of) return null;
@@ -83,9 +86,11 @@ class Still extends Component<StillProps> {
     };
     const held = rows.filter(({ dataset }) => [pointer, keyboard].includes(dataset.session));
     const row = held.find(inSight) ?? (box.scrollTop > 0 ? rows.find(inSight) : undefined);
-    return row?.dataset.session
-      ? { id: row.dataset.session, top: row.getBoundingClientRect().top }
-      : null;
+    const id = row?.dataset.session;
+    if (!row || !id) return null;
+    const { top: is } = row.getBoundingClientRect();
+    const kept = this.kept;
+    return { id, top: kept?.id === id && Math.abs(kept.is - is) < 0.01 ? kept.top : is };
   }
 
   override componentDidUpdate(_: StillProps, __: unknown, was: { id: string; top: number } | null) {
@@ -98,6 +103,8 @@ class Still extends Component<StillProps> {
     if (!was || now === undefined || now === null || now === was.top) return;
     box.scrollTop += now - was.top;
     scrolled.put = box.scrollTop;
+    const is = rowIn(box, was.id)?.getBoundingClientRect().top;
+    this.kept = is !== undefined && Math.abs(is - was.top) < 1 ? { ...was, is } : undefined;
   }
 
   override render() {
