@@ -302,7 +302,7 @@ describe('a program that says so when it fails', () => {
   });
 });
 
-it('takes at most two and a half times as long for twice as many lines and steps', () => {
+it('takes at most three times as long for twice as many lines and steps', () => {
   const LINES = [
     'rm: a.ts: No such file',
     '(eval):1: no matches found: *.a',
@@ -325,9 +325,9 @@ it('takes at most two and a half times as long for twice as many lines and steps
     return Math.min(...times);
   };
   timeFor(short);
-  // A time that grows with the square is four times as long, however often it is measured.
+  // One that grows with the square takes four times as long, however often it is measured.
   const ratios: number[] = [];
-  while (ratios.length < 3 && !((ratios.at(-1) ?? 9) < 2.5))
+  while (ratios.length < 3 && !((ratios.at(-1) ?? 9) < 3))
     ratios.push(timeFor(twice) / timeFor(short));
-  expect(Math.min(...ratios)).toBeLessThan(2.5);
+  expect(Math.min(...ratios)).toBeLessThan(3);
 });

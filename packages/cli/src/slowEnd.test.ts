@@ -10,7 +10,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const OLD = `
 let isLeaving = false;
 const server = require('http').createServer((request, response) => {
-  response.end(JSON.stringify({ pid: process.pid }), () => isLeaving && process.exit());
+  response.end(JSON.stringify({ pid: process.pid }), () => {
+    if (!isLeaving) return;
+    server.close();
+    server.closeAllConnections();
+    setTimeout(process.exit, 300);
+  });
 }).listen(0, '127.0.0.1', () => console.log(server.address().port));
 process.on('SIGTERM', () => {
   server.close(() => console.log('asked'));
@@ -95,7 +100,7 @@ it.each(['start', 'restart'])('%s begins when the old daemon has ended at last',
 
 it('starts the new one also when the old one ended by itself after its last answer', async () => {
   const answered = once(old.stdout as NonNullable<typeof old.stdout>, 'data');
-  // It says who it is, and is gone before anything asks it to end.
+  // It says who it is and closes its port, and its process is gone a moment later.
   process.kill(old.pid as number, 'SIGUSR2');
   await answered;
   const { said, ended } = run('start', '--no-open');
