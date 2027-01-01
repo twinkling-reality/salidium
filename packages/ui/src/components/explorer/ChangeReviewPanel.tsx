@@ -186,7 +186,7 @@ function Tests({ of, openCode }: { of: AffectedTestsDto; openCode: OpenCode }) {
 const doubtOf = ({ backend, complete, openSites }: ImpactHopDto) => {
   if (backend === 'links') return 'by contract';
   if (backend === 'syntax') return 'by name only';
-  return complete && openSites === 0 ? undefined : `${openSites} unsure`;
+  return complete && openSites === 0 ? undefined : 'unsure';
 };
 
 /** What the edits can reach, with the way there. */
@@ -325,37 +325,38 @@ export function ChangeReviewPanel({
           </Few>
         </Group>
       )}
-      <Group title="Changed Files">
-        {isClean && (
-          <p className="sp-note">
-            {review.dirty ? 'No edit that could be read.' : 'Working tree matches committed HEAD.'}
-          </p>
-        )}
-        <Few list={changedFiles} most={12}>
-          {(file) => {
-            const { path, status, addedLines, removedLines } = file;
-            const isGone = status === 'deleted';
-            return (
-              <Row
-                key={path}
-                name={nameOf(path)}
-                title={path}
-                end={
-                  isGone ? (
-                    'deleted'
-                  ) : (
-                    <>
-                      {status === 'added' && 'new '}
-                      <Size added={addedLines} removed={removedLines} />
-                    </>
-                  )
-                }
-                act={isGone ? undefined : () => openCode({ title: path, locs: placesOf(file) })}
-              />
-            );
-          }}
-        </Few>
-      </Group>
+      {isClean ? (
+        <p className="ex-none">
+          {review.dirty ? 'No edit that could be read.' : 'No changes since the last commit.'}
+        </p>
+      ) : (
+        <Group title="Changed Files">
+          <Few list={changedFiles} most={12}>
+            {(file) => {
+              const { path, status, addedLines, removedLines } = file;
+              const isGone = status === 'deleted';
+              return (
+                <Row
+                  key={path}
+                  name={nameOf(path)}
+                  title={path}
+                  end={
+                    isGone ? (
+                      'deleted'
+                    ) : (
+                      <>
+                        {status === 'added' && 'new '}
+                        <Size added={addedLines} removed={removedLines} />
+                      </>
+                    )
+                  }
+                  act={isGone ? undefined : () => openCode({ title: path, locs: placesOf(file) })}
+                />
+              );
+            }}
+          </Few>
+        </Group>
+      )}
       {affectedTests && <Tests of={affectedTests} openCode={openCode} />}
       <Reached of={blastRadius} openCode={openCode} />
       {contractDiffs.length > 0 && (
@@ -391,17 +392,9 @@ export function ChangeReviewPanel({
           </Few>
         </Group>
       )}
-      {(flows.length > 0 || summary.dataflowScope) && (
-        <Flows
-          title="Data Flows"
-          list={flows}
-          total={summary.dataflowFindingsCount}
-          scope={summary.dataflowScope}
-          openCode={openCode}
-        />
-      )}
+      <Flows list={flows} total={summary.dataflowFindingsCount} openCode={openCode} />
       {notRead.length > 0 && (
-        <Group title={`Not Fully Read (${notRead.length})`} testId="review-not-read">
+        <Group title="Not Fully Read" testId="review-not-read">
           <Few list={notRead}>
             {({ path, reason }) => (
               <Row

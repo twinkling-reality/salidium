@@ -23,27 +23,25 @@ const ROLES: Readonly<Record<string, string>> = {
 };
 const MOST = 16;
 
-/** Where something from outside reaches a place that can do harm. With none it says what was looked for. */
+/**
+ * Where something from outside reaches a place that can do harm. With none nothing stands here, since
+ * the search can miss one.
+ */
 export function Flows({
-  title,
   list,
   total = list.length,
-  scope = '',
   openCode,
 }: {
-  title: string;
   list: readonly DataflowFindingDto[];
   /** All that were found, when `list` holds the first ones only. */
   total?: number;
-  /** What the search knows, for the case that it found nothing. */
-  scope?: string;
   openCode: OpenCode;
 }) {
   const shown = list.slice(0, MOST);
   const more = total - shown.length;
+  if (total === 0) return null;
   return (
-    <Group title={`${title} (${total})`} testId="dataflow-trace-explorer">
-      {list.length === 0 && <p className="sp-note">{`No data flow was found. ${scope}`.trim()}</p>}
+    <Group title="Data Flows" testId="dataflow-trace-explorer">
       <Few list={shown}>
         {(one) => {
           const name = `${FROM[one.sourceKind]} reaches ${INTO[one.sinkKind]}`;

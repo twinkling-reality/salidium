@@ -186,17 +186,11 @@ export function History({
         </Few>
       </Group>
       <Group title="Snapshots">
-        {snapshots.length === 0 ? (
-          <p className="sp-note" data-testid="drift-empty-state">
-            A snapshot keeps how the parts hang together now, so that later ones can be compared
-            with it.
-          </p>
-        ) : (
-          <Snapshots list={snapshots} now={now} />
-        )}
+        {snapshots.length > 0 && <Snapshots list={snapshots} now={now} />}
         <button
           type="button"
           className="sp-press ex-more"
+          title="Keeps how the parts hang together now"
           aria-disabled={isRecording || undefined}
           data-testid="drift-record-btn"
           onClick={() => void record()}

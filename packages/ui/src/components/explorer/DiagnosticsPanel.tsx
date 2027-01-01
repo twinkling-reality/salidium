@@ -1,20 +1,23 @@
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
-import {
-  type DiagnosticItemDto,
-  type ExplorerClient,
-  findingsToLookAt,
-  type RepoDiagnosticsDto,
+import type {
+  DiagnosticItemDto,
+  ExplorerClient,
+  RepoDiagnosticsDto,
 } from '../../api/explorerClient.ts';
 import { many } from '../../lib/checkKind.ts';
+import { NAMES } from '../names.ts';
 import { Flows } from './Flows.tsx';
 import { Few, File, Group, Loading, type OpenCode, Row, Trouble } from './parts.tsx';
 
 /** What the engine puts before the name of a finding is what its group says already. */
 const nameIn = (title: string) => title.replace(/^[^:]+: /, '').replace(/ \(open=\d+\)$/, '');
 
-const inFile = ({ title, path }: DiagnosticItemDto): ReactNode => (
+/** And what kind of thing has the name does not help to find it. */
+const bareIn = (title: string) => nameIn(title).replace(/^\S+ (?=\S)/, '');
+
+const inFile = (name: string, path: string): ReactNode => (
   <>
-    {nameIn(title)} <span className="ex-folder">{path}</span>
+    {name} <span className="ex-folder">{path}</span>
   </>
 );
 
@@ -26,15 +29,14 @@ interface Kind {
 
 /** The kinds of findings: first what a person should look at, then what only describes the code. */
 const KINDS: ReadonlyArray<readonly [category: string, kind: Kind]> = [
-  ['unmatched-contract', { title: 'Unmatched Contracts', name: inFile }],
-  ['boundary-test-gap', { title: 'Without A Test', name: inFile }],
+  [
+    'unmatched-contract',
+    { title: 'Unmatched Contracts', name: ({ title, path }) => inFile(nameIn(title), path) },
+  ],
+  ['boundary-test-gap', { title: 'Without A Test', name: ({ path }) => <File path={path} /> }],
   [
     'soundness-hotspot',
-    {
-      title: 'Hard To Follow',
-      name: inFile,
-      end: ({ blastRadius }) => `${blastRadius.openSites} unsure`,
-    },
+    { title: 'Hard To Follow', name: ({ title, path }) => inFile(bareIn(title), path) },
   ],
   [
     'complexity-churn-hub',
@@ -44,10 +46,22 @@ const KINDS: ReadonlyArray<readonly [category: string, kind: Kind]> = [
       end: ({ blastRadius }) => many(blastRadius.fanIn, 'use'),
     },
   ],
-  ['extension-point', { title: 'Extension Points', name: inFile }],
+  [
+    'extension-point',
+    { title: 'Extension Points', name: ({ title, path }) => inFile(nameIn(title), path) },
+  ],
 ];
 
-/** Exports that nothing uses. Only the compiler can prove it, so the others say why they are kept. */
+/** How many of a kind were found and do not stand in its list, which holds `shown` of them. */
+const NotListed = ({ all, shown }: { all: number; shown: number }) =>
+  all > shown ? (
+    <p className="sp-note">
+      {all - shown} {shown > 0 && 'more '}
+      {all - shown === 1 ? 'is' : 'are'} not listed.
+    </p>
+  ) : null;
+
+/** Exports that nothing was found to use: first those of which the compiler proved it. */
 function Unused({
   of,
   openCode,
@@ -55,50 +69,36 @@ function Unused({
   of: NonNullable<RepoDiagnosticsDto['unreferencedExports']>;
   openCode: OpenCode;
 }) {
-  const [isOpen, setIsOpen] = useState(false);
-  const proved = of.items.filter(({ status }) => status === 'proved-unused');
-  const unproved = of.items.filter(({ status }) => status === 'unproved');
-  if (of.provedUnusedCount + of.unprovedCount === 0) return null;
-  const lineOf = (item: (typeof of.items)[number]) => (
-    <Row
-      key={`${item.path} ${item.qualified}`}
-      name={
-        <>
-          {item.qualified} <span className="ex-folder">{item.path}</span>
-        </>
-      }
-      act={() =>
-        openCode({
-          title: item.qualified,
-          locs: [item.loc],
-          note: item.reasons.length
-            ? `Nothing was found that uses it. It is not proved, because of ${item.reasons.join(', ')}.`
-            : 'Nothing uses it.',
-        })
-      }
-    />
-  );
-  return (
-    <Group title="Unused Exports" testId="unreferenced-exports-summary">
-      <Few list={proved}>{lineOf}</Few>
-      <p className="sp-note">
-        Proved unused: {of.provedUnusedCount}. Withheld: {of.unprovedCount}, because a use can be
-        hidden.
-      </p>
-      {unproved.length > 0 && (
-        <button
-          type="button"
-          className="sp-press ex-more"
-          aria-expanded={isOpen}
-          data-testid="toggle-unproved-btn"
-          onClick={() => setIsOpen((was) => !was)}
-        >
-          {isOpen ? 'Hide Withheld' : 'Show Withheld'}
-        </button>
-      )}
-      {isOpen && <Few list={unproved}>{lineOf}</Few>}
-    </Group>
-  );
+  const kinds = [
+    ['Unused Exports', 'proved-unused', of.provedUnusedCount],
+    ['Perhaps Unused', 'unproved', of.unprovedCount],
+  ] as const;
+  return kinds.map(([title, kind, count]) => {
+    const list = of.items.filter(({ status }) => status === kind);
+    if (count === 0) return null;
+    return (
+      <Group key={kind} title={title} testId={`exports-${kind}`}>
+        <Few list={list}>
+          {({ path, qualified, loc, reasons }) => (
+            <Row
+              key={`${path} ${qualified}`}
+              name={inFile(qualified, path)}
+              act={() =>
+                openCode({
+                  title: qualified,
+                  locs: [loc],
+                  note: reasons.length
+                    ? `Nothing was found that uses it. It is not proved, because of ${reasons.join(', ')}.`
+                    : 'Nothing uses it.',
+                })
+              }
+            />
+          )}
+        </Few>
+        <NotListed all={count} shown={list.length} />
+      </Group>
+    );
+  });
 }
 
 type Answer = Awaited<ReturnType<ExplorerClient['diagnostics']>>;
@@ -141,34 +141,32 @@ export function DiagnosticsPanel({
   if (error) return <Trouble text={error} again={load} />;
   if (!answer) return <Loading />;
   const { diagnostics, dataflow } = answer;
-  const { summary, findings, unreferencedExports } = diagnostics;
-  const toLookAt = findingsToLookAt(diagnostics);
-  const others_ = summary.totalFindings - toLookAt;
-  const counts = [
-    `${toLookAt} to look at`,
-    `${others_} that describe the code`,
-    ...(summary.notShown > 0
-      ? [`${findings.length} listed`, `${summary.notShown} not listed`]
-      : []),
-  ];
+  const { summary, findings, unreferencedExports: unused } = diagnostics;
+  const count =
+    summary.totalFindings +
+    (dataflow?.summary.totalFindings ?? 0) +
+    (unused ? unused.provedUnusedCount + unused.unprovedCount : 0);
   return (
     <div className="ex-list" data-testid="explorer-diagnostics-panel">
       <h2 className="sr-only">Health</h2>
-      <p className="sp-note">{counts.join(', ')}.</p>
+      {count === 0 && (
+        <div className="ex-none">
+          <p>{NAMES.nothingFound}</p>
+          {dataflow?.summary.scope && <p className="sp-note">{dataflow.summary.scope}</p>}
+        </div>
+      )}
       {dataflow && (
         <Flows
-          title="Data Flows"
           list={dataflow.findings}
           total={dataflow.summary.totalFindings}
-          scope={dataflow.summary.scope}
           openCode={openCode}
         />
       )}
       <div data-testid="diagnostics-findings-list">
         {KINDS.map(([category, { title, name, end }]) => {
           const list = findings.filter((one) => one.category === category);
-          const more = (summary.byCategory[category] ?? 0) - list.length;
-          if (list.length === 0) return null;
+          const all = summary.byCategory[category] ?? 0;
+          if (list.length === 0 && all === 0) return null;
           return (
             <Group key={category} title={title}>
               <Few list={list}>
@@ -189,12 +187,12 @@ export function DiagnosticsPanel({
                   />
                 )}
               </Few>
-              {more > 0 && <p className="sp-note">{more} more are not listed.</p>}
+              <NotListed all={all} shown={list.length} />
             </Group>
           );
         })}
       </div>
-      {unreferencedExports && <Unused of={unreferencedExports} openCode={openCode} />}
+      {unused && <Unused of={unused} openCode={openCode} />}
     </div>
   );
 }

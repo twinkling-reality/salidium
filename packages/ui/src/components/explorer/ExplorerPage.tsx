@@ -1,6 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ExplorerSearchHitDto } from '../../api/explorerClient.ts';
-import { buildSetupAgentPrompt } from '../../lib/agentPrompts.ts';
 import { modalIsOpen, singleKeyMayAct } from '../../lib/shortcuts.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { BrandMark } from '../Brand.tsx';
@@ -18,7 +17,7 @@ import { History } from './History.tsx';
 import { ProjectHead, VIEWS, viewId } from './ProjectHead.tsx';
 import { ProjectMenu } from './ProjectMenu.tsx';
 import { ProjectRecord } from './ProjectRecord.tsx';
-import { Command, Copy, type OpenCode, withRoom } from './parts.tsx';
+import { Command, type OpenCode, withRoom } from './parts.tsx';
 import { useFolderIds } from './place.ts';
 import { Reading } from './Reading.tsx';
 import { Search } from './Search.tsx';
@@ -81,12 +80,6 @@ function Start({ project }: { project: Project }) {
           <button type="button" className="sp-act" onClick={() => void load()}>
             {NAMES.tryAgain}
           </button>
-          <Copy
-            className="sp-out"
-            text={buildSetupAgentPrompt('explorer-restart', { command: RESTART_COMMAND })}
-          >
-            {NAMES.copyForAgent}
-          </Copy>
         </div>
       </Begin>
     );

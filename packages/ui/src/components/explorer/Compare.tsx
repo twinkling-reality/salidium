@@ -5,11 +5,34 @@ import type {
   ExplorerClient,
   ExplorerRepoSummary,
 } from '../../api/explorerClient.ts';
-import { type OpenCode, Row, Trouble } from './parts.tsx';
+import { Icon } from '../Icon.tsx';
+import { NAMES } from '../names.ts';
+import { keyed } from '../session/parts.tsx';
+import { Loading, type OpenCode, Row, Trouble } from './parts.tsx';
+import { zoneName } from './zoneChoice.tsx';
 
 const baseOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
-/** Two projects beside each other, theme by theme. Which ones may be seen is decided by their zones. */
+type Side = CompareResponseDto['view']['entries'][number]['active'];
+
+/** What the engine found in one of them. The file stands below where it names something in it. */
+function Found({ of: { summary, loc }, open }: { of: Side; open?: () => void }) {
+  const pieces = summary.split('`');
+  return (
+    <td>
+      <p>
+        {keyed(pieces, (piece) => piece).map(([key, piece], at) =>
+          at % 2 ? <code key={key}>{piece}</code> : piece,
+        )}
+      </p>
+      {pieces.length > 1 && (
+        <Row name={baseOf(loc.path)} title={loc.path} {...(open ? { act: open } : {})} />
+      )}
+    </td>
+  );
+}
+
+/** Two projects beside each other, topic by topic. Which ones may be seen is decided by their zones. */
 export function Compare({
   client,
   repo,
@@ -79,93 +102,112 @@ export function Compare({
       setIsRunning(false);
     }
   };
-  const none = others?.length === 0;
+  const hasOthers = others !== undefined && others.length > 0;
   return (
     <div className="ex-list" data-testid="explorer-compare-panel">
       <h2 className="sr-only">Compare</h2>
-      <form className="ex-add ex-compare" onSubmit={compare}>
-        <label htmlFor={`${own}-with`}>Compare With</label>
-        <select
-          id={`${own}-with`}
-          className="ex-field"
-          value={chosen}
-          data-testid="compare-ref-select"
-          onChange={(event) => setChosen(event.target.value)}
+      {!others && !error && <Loading />}
+      {others && (
+        <form
+          className={`ex-add ex-compare ${hasOthers ? '' : 'is-none'}`.trim()}
+          onSubmit={compare}
         >
-          {none && <option value="">No other project may be seen from here</option>}
-          {others?.map(({ catalogId, displayName, trustZone }) => (
-            <option key={catalogId} value={catalogId}>
-              {displayName} ({trustZone})
-            </option>
-          ))}
-        </select>
-        <label htmlFor={`${own}-topic`}>Theme</label>
-        <input
-          id={`${own}-topic`}
-          type="text"
-          className="ex-field"
-          value={topic}
-          placeholder="All"
-          onChange={(event) => setTopic(event.target.value)}
-        />
-        <label className="ex-check">
-          <input
-            type="checkbox"
-            checked={isWide}
-            onChange={(event) => setIsWide(event.target.checked)}
-          />
-          Personal Projects Too
-        </label>
-        <label className="ex-check">
-          <input
-            type="checkbox"
-            checked={ndaLock}
-            disabled={repo.ndaLock}
-            data-testid="compare-nda-toggle"
-            onChange={(event) => setIsLockedHere(event.target.checked)}
-          />
-          NDA Lock
-        </label>
-        <button
-          type="submit"
-          className="sp-act"
-          data-testid="compare-run-btn"
-          aria-disabled={isRunning || !chosen || undefined}
-        >
-          Compare
-        </button>
-      </form>
+          {hasOthers ? (
+            <>
+              <label htmlFor={`${own}-with`}>Compare With</label>
+              <span className="ex-select">
+                <select
+                  id={`${own}-with`}
+                  className="ex-field"
+                  value={chosen}
+                  data-testid="compare-ref-select"
+                  onChange={(event) => setChosen(event.target.value)}
+                >
+                  {others.map(({ catalogId, displayName, trustZone }) => (
+                    <option key={catalogId} value={catalogId}>
+                      {displayName} ({zoneName(trustZone)})
+                    </option>
+                  ))}
+                </select>
+                <Icon name="down" />
+              </span>
+              <label htmlFor={`${own}-topic`}>Topic</label>
+              <input
+                id={`${own}-topic`}
+                type="text"
+                className="ex-field"
+                value={topic}
+                placeholder="All"
+                onChange={(event) => setTopic(event.target.value)}
+              />
+            </>
+          ) : (
+            <p className="ex-none" role="status">
+              {NAMES.nothingToCompare}
+            </p>
+          )}
+          <label className="ex-check">
+            <input
+              type="checkbox"
+              checked={isWide}
+              onChange={(event) => setIsWide(event.target.checked)}
+            />
+            Personal Projects Too
+          </label>
+          {(hasOthers || ndaLock) && (
+            <label className="ex-check">
+              <input
+                type="checkbox"
+                checked={ndaLock}
+                disabled={repo.ndaLock}
+                data-testid="compare-nda-toggle"
+                onChange={(event) => setIsLockedHere(event.target.checked)}
+              />
+              NDA Lock
+            </label>
+          )}
+          {hasOthers && (
+            <button
+              type="submit"
+              className="sp-act"
+              data-testid="compare-run-btn"
+              aria-disabled={isRunning || !chosen || undefined}
+            >
+              Compare
+            </button>
+          )}
+        </form>
+      )}
       {error && (
         <div data-testid="compare-error-banner">
           <Trouble text={error} again={() => setRound((n) => n + 1)} />
         </div>
       )}
       {answer && (
-        <div data-testid="comparison-entries">
-          {answer.view.entries.map(({ topic: name, active, reference, tradeoff }) => (
-            <section
-              className="ex-group ex-pair"
-              key={`${name} ${active.loc.path} ${reference.loc.path}`}
-            >
-              <h3>{name}</h3>
-              <div>
-                <h4>{answer.view.activeLabel}</h4>
-                <p>{active.summary}</p>
-                <Row
-                  name={baseOf(active.loc.path)}
-                  title={active.loc.path}
-                  act={() => openCode({ title: name, locs: [active.loc], note: active.summary })}
+        <table className="ex-pairs" data-testid="comparison-entries">
+          <thead>
+            <tr>
+              <th scope="col">{answer.view.activeLabel}</th>
+              <th scope="col">{answer.view.referenceLabel}</th>
+            </tr>
+          </thead>
+          {answer.view.entries.map(({ topic: name, active, reference }) => (
+            <tbody key={`${name} ${active.loc.path} ${reference.loc.path}`}>
+              <tr>
+                <th colSpan={2} scope="rowgroup">
+                  {name}
+                </th>
+              </tr>
+              <tr>
+                <Found
+                  of={active}
+                  open={() => openCode({ title: name, locs: [active.loc], note: active.summary })}
                 />
-              </div>
-              <div>
-                <h4>{answer.view.referenceLabel}</h4>
-                <p>{reference.summary}</p>
-                <Row name={baseOf(reference.loc.path)} title={reference.loc.path} />
-              </div>
-              <p className="sp-note">{tradeoff}</p>
-            </section>
+                <Found of={reference} />
+              </tr>
+            </tbody>
           ))}
-        </div>
+        </table>
       )}
     </div>
   );

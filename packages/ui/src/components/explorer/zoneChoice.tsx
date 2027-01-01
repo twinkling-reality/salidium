@@ -6,6 +6,13 @@ import { useExplorerNavStore } from '../../store/explorerNavStore.ts';
 /** What the Explorer of 0.10.0 gave to every client. */
 const UNNAMED_CLIENT = 'client:default';
 
+/** A zone by the name that the form gives it. */
+export function zoneName(zone: string): string {
+  if (zone === 'oss-reference') return 'Open Source';
+  if (zone === 'personal') return 'Personal';
+  return zone.replace(/^client:/, 'Client ');
+}
+
 /** For the form that adds a repository. The server says what the repository is now. */
 export function useZoneChoice(path: string) {
   const onZoneOf = useExplorerNavStore((s) => s.onZoneOf);
@@ -33,8 +40,8 @@ export function useZoneChoice(path: string) {
   }, [of, onZoneOf]);
 
   const client = typed ?? now?.client ?? '';
-  let asItIs = 'As it is, or personal if new';
-  if (now) asItIs = now.zone ? `Now: ${now.zone}` : 'Personal, because it is new';
+  let asItIs = 'As it is, or Personal if new';
+  if (now) asItIs = now.zone ? `Now: ${zoneName(now.zone)}` : 'Personal, because it is new';
   return {
     chosen: zone === 'client' ? { client } : zone ? { trustZone: zone } : {},
     reset: () => {
@@ -52,8 +59,8 @@ export function useZoneChoice(path: string) {
         >
           <option value="">{asItIs}</option>
           <option value="personal">Personal</option>
-          <option value="oss-reference">OSS reference</option>
-          <option value="client">Client (isolated)</option>
+          <option value="oss-reference">{zoneName('oss-reference')}</option>
+          <option value="client">Client</option>
         </select>
       </>
     ),
@@ -79,8 +86,8 @@ export function useZoneChoice(path: string) {
 
 /** The zone that is really in force. */
 export function zoneText({ trustZone, ndaLock, claimedBy }: ExplorerRepoSummary): string {
-  if (claimedBy) return `${claimedBy.join(' and ')}, hidden from both`;
-  return ndaLock ? `${trustZone}, NDA locked` : trustZone;
+  if (claimedBy) return `${claimedBy.map(zoneName).join(' and ')}, hidden from both`;
+  return ndaLock ? `${zoneName(trustZone)}, NDA Lock` : zoneName(trustZone);
 }
 
 /** Said while repositories share the zone that every client got until 0.10.0. */
@@ -92,9 +99,8 @@ export function SharedClientNote({ repos }: { repos: readonly ExplorerRepoSummar
   return (
     <p className="sp-note" role="note">
       {names.join(', ')}
-      {more > 0 && ` and ${more} more`} can see each other, because all are in the zone{' '}
-      {UNNAMED_CLIENT}: to separate them, add each again with its path, choose Client and name its
-      client.
+      {more > 0 && ` and ${more} more`} can see each other, because their client has no name: to
+      separate them, add each again with its path, choose Client and name its client.
     </p>
   );
 }
