@@ -1,6 +1,7 @@
 import type { Found, SessionRow, SessionSummary } from '@salidium/protocol';
+import { namesOf } from '../../lib/fileNames.ts';
 import { NAMES } from '../names.ts';
-import { type Group, lastOf, namesOf, type Placed, projectOf } from './useSessions.ts';
+import { type Group, lastOf, type Placed, projectOf } from './useSessions.ts';
 
 /** What the search found of a session. */
 export type Hit = Found['hits'][number];
