@@ -22,6 +22,13 @@
   white-space: nowrap;
 }
 
+/* What stands on one line has no soft breaks. Chromium would wrap there even where nothing may wrap. */
+:is(.sp-row-title:not(.sp-needs *), .sp-row-why, .sp-hit, .sp-soft, .sp-titles .sp-go) wbr,
+.sp-ln:not(.is-text, .is-check, .is-late) .sp-ln-name wbr,
+.sp-quiet:not([open]) > summary wbr {
+  display: none;
+}
+
 .sp-bad {
   color: var(--bad);
   font-weight: 500;
