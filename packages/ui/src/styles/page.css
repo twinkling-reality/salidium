@@ -86,7 +86,9 @@
 .sp-go,
 .sp-name {
   border-radius: var(--r-small);
-  text-decoration: underline 1px var(--seam-2);
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--seam-2);
   text-underline-offset: 4px;
   user-select: text;
   transition:

@@ -343,6 +343,16 @@ describe('the styles of the pages', () => {
     expect(reaching).toEqual([]);
   });
 
+  it('draw a line below words with rules that Safari knows on macOS 15 too', () => {
+    const styles = new URL('../styles/', import.meta.url).pathname;
+    for (const file of readdirSync(styles).filter((name) => name.endsWith('.css')))
+      // With more than the kind of line it drops the whole rule.
+      for (const [rule, value = ''] of readFileSync(join(styles, file), 'utf8').matchAll(
+        /\btext-decoration:([^;]*);/g,
+      ))
+        expect(value.trim(), `${rule} in ${file}`).toMatch(/^[a-z-]+$/);
+  });
+
   it('gives the copy fallback textarea a 3:1 boundary token', () => {
     const ui = new URL('../', import.meta.url).pathname;
     const css = readFileSync(join(ui, 'styles/page.css'), 'utf8');
