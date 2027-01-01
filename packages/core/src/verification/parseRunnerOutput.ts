@@ -1100,5 +1100,3 @@ export function printedFailure(rawOutput: string): { at: number; coverage: boole
 
 /** Whether a package manager says that a script of it failed. */
 export const scriptFailed = (output: string): boolean => SCRIPT_FAILED.test(output);
-
-export const KNOWN_RUNNER_PARSERS = Object.keys(parsers);

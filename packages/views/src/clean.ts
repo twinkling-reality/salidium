@@ -569,21 +569,3 @@ export function cleanCodeLines(path: string, lines: readonly string[], maxLine =
   const out = redact(cut.join('\n'), { data: isDataFile(path) }).text.split('\n');
   return out.map((l) => cutWhole(l, maxLine));
 }
-
-/**
- * Lines of a diff hunk (`+`, `-` or space, then the line), cleaned like `cleanCodeLines` on the line
- * itself and given back with their marks. Unit 2k: the snapshot's redaction anchors some rules at
- * the start of a line (a YAML block scalar under a secret key), so a mark in front hid the secret
- * from them; the mark is now taken off first. If cleaning ever changed the number of lines, every
- * line is withheld rather than shown against the wrong mark.
- */
-export function cleanHunkLines(path: string, lines: readonly string[], maxLine = 400): string[] {
-  const marks = lines.map((l) => (l[0] === '+' || l[0] === '-' || l[0] === ' ' ? l[0] : ''));
-  const bodies = cleanCodeLines(
-    path,
-    lines.map((l, i) => l.slice((marks[i] as string).length)),
-    maxLine - 1,
-  );
-  if (bodies.length !== lines.length) return marks.map((m) => `${m}[redacted: block]`);
-  return bodies.map((b, i) => `${marks[i]}${b}`);
-}

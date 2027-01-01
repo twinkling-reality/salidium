@@ -84,14 +84,6 @@ import { cargoTestArgs, goTests, holdsTests, readTestOutcome } from './testOutco
 
 export type AllowlistedTestRunner = 'vitest' | 'node' | 'cargo' | 'pytest' | 'go';
 
-export const ALLOWLISTED_TEST_RUNNERS: ReadonlySet<AllowlistedTestRunner> = new Set([
-  'vitest',
-  'node',
-  'cargo',
-  'pytest',
-  'go',
-]);
-
 const MAX_RUN_PROVED_TESTS = 100;
 const PER_TEST_TIMEOUT_MS = 30_000;
 const TOTAL_TEST_TIMEOUT_MS = 120_000;

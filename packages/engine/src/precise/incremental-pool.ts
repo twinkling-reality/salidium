@@ -780,35 +780,6 @@ export function getSharedPrecisePool(): PreciseIncrementalPool {
   return sharedPool;
 }
 
-export function getSharedPrecisePoolStats(): PrecisePoolStats {
-  if (!sharedPool) {
-    return {
-      residentRepos: 0,
-      busyRepos: 0,
-      maxResidentRepos: DEFAULT_MAX_RESIDENT_REPOS,
-      referenceResidentRepos: 0,
-      referenceBusyRepos: 0,
-      maxReferenceRepos: DEFAULT_MAX_REFERENCE_REPOS,
-      referenceEvictions: 0,
-      idleTtlMs: DEFAULT_IDLE_TTL_MS,
-      totalBuilds: 0,
-      incrementalBuilds: 0,
-      coldBuilds: 0,
-      evictions: 0,
-      idleEvictions: 0,
-      failures: 0,
-      checkpointHits: 0,
-      checkpointMisses: 0,
-      checkpointLoadMs: 0,
-    };
-  }
-  return sharedPool.stats();
-}
-
-export function forgetSharedPreciseRepo(repoKey: string): void {
-  sharedPool?.forget(repoKey);
-}
-
 export function closeSharedPrecisePool(): void {
   if (!sharedPool) return;
   sharedPool.close();

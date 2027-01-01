@@ -22,14 +22,6 @@ export function splitIdentifier(name: string): string[] {
     .map((part) => part.toLowerCase());
 }
 
-export function humanize(name: string): string {
-  return name
-    .split('.')
-    .map((segment) => splitIdentifier(segment).join(' '))
-    .filter((segment) => segment.length > 0)
-    .join(', ');
-}
-
 /** A light deterministic stemmer for joining plural and verb forms without corpus bias. */
 export function stem(word: string): string {
   let w = word.toLowerCase();
@@ -52,11 +44,4 @@ export function stem(word: string): string {
     }
   }
   return w;
-}
-
-export function firstSentence(text: string, max = 280): string {
-  const flat = normalizeWs(text);
-  const match = /^(.*?[.!?])(\s|$)/.exec(flat);
-  const sentence = match ? (match[1] as string) : flat;
-  return sentence.length <= max ? sentence : `${sentence.slice(0, max - 1)}...`;
 }

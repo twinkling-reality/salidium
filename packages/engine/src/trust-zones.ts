@@ -77,15 +77,6 @@ export function suggestClient(realRoot: string, inUse: ReadonlySet<string>): str
   return `${own}-${n}`;
 }
 
-export interface WorkspaceTrustPolicy {
-  /** Workspace TrustZone classification; absent means default strict workspace-only + oss-reference. */
-  trustZone?: TrustZone;
-  /** Explicit opt-in toggle allowing `personal` catalog recall (false by default). */
-  allowPersonalRecall?: boolean;
-  /** Hard NDA lock disabling all Tier-2 recall and reference mounting (false by default). */
-  ndaLock?: boolean;
-}
-
 export interface RecallPolicyInput {
   /** Active workspace TrustZone (absent on new/default workspaces). */
   workspaceTrustZone?: unknown;
