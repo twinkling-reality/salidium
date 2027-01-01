@@ -10,7 +10,7 @@ import {
 import { flushSync } from 'react-dom';
 import '../../styles/setup.css';
 import { formatBytes } from '@salidium/core';
-import { ApiError } from '../../api/client.ts';
+import { ApiError, isUnanswered } from '../../api/client.ts';
 import { many } from '../../lib/checkKind.ts';
 import { CLI } from '../../lib/cli.ts';
 import { useMedia } from '../../lib/useMedia.ts';
@@ -175,16 +175,26 @@ function useDeleting(facts: SetupFacts, { history: wanted }: Picks, isHere: bool
   const config = useAppStore((s) => s.operations?.config) ?? facts.config;
   const now = config.values.retention.days.value;
   const isShorter = typeof wanted === 'number' && (now === 'forever' || wanted < now);
-  const { preview, setPreview } = useOlder(isHere && isShorter ? wanted : undefined);
+  const older = useOlder(isHere && isShorter ? wanted : undefined);
+  const { preview, setPreview, countAgain } = older;
   const remove = useAppStore((s) => s.deleteStorage);
-  const [problem, setProblem] = useState<string>();
+  const [isBusy, setIsBusy] = useState(false);
+  /** The choice whose sessions could not be deleted. */
+  const [failed, setFailed] = useState<Picks['history']>();
   const count = isShorter ? (preview?.sessions ?? 0) : 0;
+  const hasFailed = isHere && isShorter && older.hasFailed;
   return {
-    /** It is not known yet what would go. */
-    isCounting: isHere && isShorter && !preview,
+    /** What would go is not known, so nothing leads on. */
+    isUnknown: isHere && isShorter && !preview,
+    /** It could not be found out. */
+    hasFailed,
+    countAgain,
+    /** They are being deleted. */
+    isBusy,
     count,
     say:
-      problem ??
+      (hasFailed && 'The older sessions could not be counted.') ||
+      (failed === wanted && count > 0 && 'The sessions could not be deleted.') ||
       (preview && count > 0 && (
         <>
           {many(count, 'session')} older than {wanted} days {count === 1 ? 'is' : 'are'} deleted,{' '}
@@ -194,7 +204,8 @@ function useDeleting(facts: SetupFacts, { history: wanted }: Picks, isHere: bool
     /** Whether they are gone. */
     act: async (): Promise<boolean> => {
       if (typeof wanted !== 'number') return false;
-      setProblem(undefined);
+      setFailed(undefined);
+      setIsBusy(true);
       try {
         await remove({ kind: 'retention', days: wanted }, count);
         return true;
@@ -202,8 +213,12 @@ function useDeleting(facts: SetupFacts, { history: wanted }: Picks, isHere: bool
         // It is another number by now, so the question stands there again with that one.
         if (error instanceof ApiError && error.status === 409 && error.preview)
           setPreview(error.preview);
-        else setProblem('The sessions could not be deleted.');
+        // They may be gone although no answer came.
+        else if (isUnanswered(error)) countAgain();
+        else setFailed(wanted);
         return false;
+      } finally {
+        setIsBusy(false);
       }
     },
   };
@@ -379,14 +394,23 @@ export function Setup({ facts }: { facts: SetupFacts }) {
     );
   };
 
-  const go = async (by: number) => {
+  /** `isPressed`: with the button itself, and not with the key that leads on everywhere. */
+  const go = async (by: number, isPressed = false) => {
     if (way.current.isBusy) {
       way.current.held = by;
       return;
     }
     if (at === TITLE && by < 0) return leave(false);
     if (by > 0 && step?.id === 'history') {
-      if (deleting.isCounting) return;
+      if (deleting.hasFailed) {
+        // The button may turn into the one that deletes, so the keyboard does not wait on it.
+        focusChoice();
+        return deleting.countAgain();
+      }
+      if (deleting.isUnknown) return;
+      // What cannot be undone is pressed by itself, also when this press had to wait for its turn.
+      if (deleting.count > 0 && !isPressed)
+        return stage.current?.querySelector<HTMLElement>('.su-next')?.focus();
       if (deleting.count > 0) {
         way.current.isBusy = true;
         const isDone = await deleting.act();
@@ -408,7 +432,8 @@ export function Setup({ facts }: { facts: SetupFacts }) {
   };
 
   const choose = (value: Picks[StepId]) => {
-    if (step) setPicks((all) => ({ ...all, [step.id]: value }));
+    // What is being deleted is the choice that stands there.
+    if (step && !deleting.isBusy) setPicks((all) => ({ ...all, [step.id]: value }));
   };
   const focusChoice = () =>
     stage.current?.querySelector<HTMLElement>('.su-list input:checked')?.focus({
@@ -428,7 +453,11 @@ export function Setup({ facts }: { facts: SetupFacts }) {
     // The frame of the keyboard goes its own way through the presses.
     if (/^(Tab|Shift|CapsLock|F\d+)$/.test(key)) return;
     const onPress = event.target instanceof Element && event.target.closest('.su button');
-    if (onPress && (key === 'Enter' || key === ' ')) return;
+    if (onPress && (key === 'Enter' || key === ' ')) {
+      // A key that is held down presses a button over and over, and the one it came to as well.
+      if (event.repeat) event.preventDefault();
+      return;
+    }
     event.stopPropagation();
     if (key === 'Escape') {
       event.preventDefault();
@@ -444,10 +473,7 @@ export function Setup({ facts }: { facts: SetupFacts }) {
     if (step && key !== 'Enter') return;
     event.preventDefault();
     if (event.repeat) return;
-    // What cannot be undone is pressed by itself, not with the key that leads on everywhere else.
-    if (deleting.count > 0 && step?.id === 'history')
-      stage.current?.querySelector<HTMLElement>('.su-next')?.focus();
-    else void go(1);
+    void go(1);
   };
 
   const latest = useRef({ go, onKey });
@@ -500,6 +526,15 @@ export function Setup({ facts }: { facts: SetupFacts }) {
   };
   const isDark = picks.look === 'dark' || (picks.look === 'system' && isNight);
   const cut = isWiped ? (isDark ? '0%' : '100%') : CUT[picks.look];
+  const nextLabel = deleting.isBusy
+    ? 'Deleting'
+    : deleting.hasFailed
+      ? 'Count Again'
+      : step?.id === 'history' && deleting.count > 0
+        ? `Delete ${many(deleting.count, 'Session')}`
+        : isLast
+          ? 'Start'
+          : 'Continue';
   const isMarkAway = step?.id === 'background' && (phase === 'off' || picks.background === 'hand');
 
   return (
@@ -589,16 +624,14 @@ export function Setup({ facts }: { facts: SetupFacts }) {
           <button
             type="button"
             className="su-next"
-            aria-disabled={(step.id === 'history' && deleting.isCounting) || undefined}
+            aria-disabled={
+              deleting.isBusy || (deleting.isUnknown && !deleting.hasFailed) || undefined
+            }
             onClick={(event) => {
-              if (event.detail < 2) void go(1);
+              if (event.detail < 2) void go(1, true);
             }}
           >
-            {step.id === 'history' && deleting.count > 0
-              ? `Delete ${many(deleting.count, 'Session')}`
-              : isLast
-                ? 'Start'
-                : 'Continue'}
+            {nextLabel}
             <Key>↵</Key>
           </button>
         )}

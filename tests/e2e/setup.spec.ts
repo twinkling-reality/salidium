@@ -109,9 +109,9 @@ const ask = async ({ url, token }: First, path: string) =>
   (await fetch(`${url}${path}`, { headers: { Authorization: `Bearer ${token}` } })).json();
 const kept = async (first: First) =>
   (await ask(first, '/api/operations')).config.values.retention.days.value;
-/** One session that is a year old. */
+/** One session that is older than every choice. */
 const recordOld = ({ handle: { registry } }: First) => {
-  const old = new EventBuilder('claude-code:old', '2026-01-02T10:00:00.000Z');
+  const old = new EventBuilder('claude-code:old', '2025-01-02T10:00:00.000Z');
   registry.ingest(
     old.sessionId,
     [old.sessionStarted('/repo'), old.turnStarted('Draw the logo'), old.turnEnded('It is drawn.')],
@@ -226,6 +226,14 @@ test('opened again it begins with what is set, and asks twice before it deletes'
   await openAgain(page);
   await expect(page.getByRole('button', { name: NAMES.close, exact: true })).toBeVisible();
   const go = () => page.keyboard.press('Enter');
+  /** From the agents on. Of several presses within one movement the setup keeps only one. */
+  const toTheEnd = async () => {
+    for (const name of ['Background', 'History', 'Explanations']) {
+      await go();
+      await expect(page.getByRole('radiogroup', { name, exact: true })).toBeVisible();
+    }
+    await go();
+  };
   await step('nothing is connected, so nothing is chosen', async () => {
     await go();
     await at(page, 'Look', 'System');
@@ -262,7 +270,7 @@ test('opened again it begins with what is set, and asks twice before it deletes'
     await at(page, 'Agents', 'Not Now');
     await page.keyboard.press('ArrowUp');
     await at(page, 'Agents', 'Codex');
-    for (const _ of [1, 2, 3, 4]) await go();
+    await toTheEnd();
     await expect(setup(page)).toHaveCount(0);
     await expect.poll(() => existsSync(first.hooks.codex)).toBe(true);
     await openAgain(page);
@@ -272,7 +280,7 @@ test('opened again it begins with what is set, and asks twice before it deletes'
     await expect(setup(page)).toContainText('Hooks In');
     await page.keyboard.press('ArrowDown');
     await expect(setup(page)).toContainText('Removes Hooks From');
-    for (const _ of [1, 2, 3, 4]) await go();
+    await toTheEnd();
     await expect(setup(page)).toHaveCount(0);
     await expect
       .poll(() => readFileSync(first.hooks.codex, 'utf8').includes('salidium'))
@@ -298,6 +306,87 @@ test('also the first time it names what goes, when Salidium ran before without i
   await page.keyboard.press('Escape');
   await at(page, 'Background', NAMES.startAtLogin);
   expect((await ask(first, '/api/sessions')).length).toBe(1);
+});
+
+test('nothing is deleted by a key that is held, by a hurried one, or by a choice made meanwhile', async ({
+  page,
+  first,
+}) => {
+  recordOld(first);
+  await open(page, first);
+  await page.keyboard.press('Enter');
+  for (const [name, chosen] of [
+    ['Look', 'System'],
+    ['Agents', 'Connect Both'],
+    ['Background', NAMES.startAtLogin],
+  ] as const) {
+    await at(page, name, chosen);
+    await page.keyboard.press('Enter');
+  }
+  await at(page, 'History', 'Forever');
+  const remove = page.getByRole('button', { name: 'Delete 1 Session' });
+  const sessions = async () => (await ask(first, '/api/sessions')).length;
+
+  await step('the older ones could not be counted', async () => {
+    await page.route('**/storage/preview', (route) => route.fulfill({ status: 500, body: '{}' }));
+    await page.keyboard.press('ArrowUp');
+    await expect(setup(page)).toContainText('The older sessions could not be counted.');
+    await page.unroute('**/storage/preview');
+    await page.getByRole('button', { name: 'Count Again' }).click();
+    await expect(remove).toBeVisible();
+    await at(page, 'History', '1 Year');
+  });
+  await step('Enter is held down', async () => {
+    // A key that goes down again without having come up repeats.
+    for (const _ of [1, 2, 3, 4]) await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await expect(remove).toBeFocused();
+    expect(await sessions()).toBe(1);
+  });
+  await step('Enter twice, the second time before the number is there', async () => {
+    await page.keyboard.press('Escape');
+    await at(page, 'Background', NAMES.startAtLogin);
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await expect(remove).toBeVisible();
+    await page.waitForTimeout(400);
+    expect(await sessions()).toBe(1);
+  });
+  await step('it fails, and the words go with the choice', async () => {
+    await page.route('**/storage/delete', (route) => route.fulfill({ status: 500, body: '{}' }));
+    await remove.click();
+    await expect(setup(page)).toContainText('The sessions could not be deleted.');
+    await page.unroute('**/storage/delete');
+    await choice(page, '1 Year').focus();
+    await page.keyboard.press('ArrowUp');
+    await at(page, 'History', '90 Days');
+    await expect(setup(page)).toContainText('1 session older than 90 days is deleted');
+  });
+  await step('another choice while it runs', async () => {
+    let go = () => {};
+    const wait = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    await page.route('**/storage/delete', async (route) => {
+      await wait;
+      await route.continue();
+    });
+    await remove.click();
+    await expect(page.getByRole('button', { name: 'Deleting' })).toBeVisible();
+    await page.keyboard.press('ArrowUp');
+    await page.locator('.su-list label', { hasText: '30 Days' }).click();
+    await expect(choice(page, '90 Days')).toBeChecked();
+    go();
+    await at(page, 'Explanations', 'Off');
+    expect(await kept(first)).toBe(90);
+  });
+  await page.route('**/hooks/codex', (route) => route.fulfill({ status: 500, body: '{}' }));
+  await page.keyboard.press('Enter');
+  await expect(setup(page)).toHaveCount(0);
+  // One that fails takes none of the others with it.
+  await expect(page.locator('.sp-notice')).toHaveText(/^.?Codex could not be connected\.Settings$/);
+  expect(first.asked).toEqual([true]);
+  expect(await kept(first)).toBe(90);
 });
 
 test.describe('with one agent and without the tools of Apple', () => {

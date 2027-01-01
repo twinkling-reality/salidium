@@ -73,24 +73,26 @@ export function useOlder(days: Kept | undefined) {
   const api = useAppStore((state) => state.api);
   const [preview, setPreview] = useState<StorageDeletionPreview>();
   const [isCounting, setIsCounting] = useState(false);
+  const [hasFailed, setHasFailed] = useState(false);
   const [round, countAgain] = useReducer((times: number) => times + 1, 0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: each round counts once more.
   useEffect(() => {
     setPreview(undefined);
     setIsCounting(false);
+    setHasFailed(false);
     if (!api || typeof days !== 'number') return;
     let current = true;
     setIsCounting(true);
     api
       .previewStorageDeletion({ kind: 'retention', days })
       .then((next) => current && setPreview(next))
-      .catch(() => {})
+      .catch(() => current && setHasFailed(true))
       .finally(() => current && setIsCounting(false));
     return () => {
       current = false;
     };
   }, [api, days, round]);
-  return { preview, setPreview, isCounting, countAgain };
+  return { preview, setPreview, isCounting, hasFailed, countAgain };
 }
 
 function OlderWords({

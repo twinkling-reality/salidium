@@ -6,6 +6,8 @@ import { hooksFor, type Picks } from './steps.tsx';
 /** One after the other, because the program makes one change at a time. */
 async function change(what: () => Promise<unknown>, problem: string): Promise<string | undefined> {
   try {
+    // What an earlier change left there says nothing about this one.
+    useAppStore.setState({ operationsActionError: undefined });
     await what();
     return useAppStore.getState().operationsActionError && problem;
   } catch {
