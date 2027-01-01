@@ -240,7 +240,11 @@ describe('macOS always-on service', () => {
         'Foundation',
         '-framework',
         'WebKit',
+        '__info_plist',
       ]),
+    );
+    expect(readFileSync(join(paths.current, 'Info.plist'), 'utf8')).toContain(
+      '<string>Salidium</string>',
     );
     expect(JSON.parse(readFileSync(join(paths.current, 'package.json'), 'utf8'))).toMatchObject({
       version: '1.2.3',

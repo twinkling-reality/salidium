@@ -717,6 +717,12 @@ function inSystemEvents(argv) {
       size: attempt(() => window.size()),
       screen: [screen.width, screen.height],
       isFull: attempt(() => window.attributes.byName('AXFullScreen').value()),
+      // Where the red button is, from the upper left corner of the window.
+      close: attempt(() => {
+        const [x, y] = window.buttons.whose({ subrole: 'AXCloseButton' })[0].position();
+        const [left, top] = window.position();
+        return [x - left, y - top];
+      }),
     });
   }
   if (order.do === 'full')
@@ -887,6 +893,10 @@ async function useTheWindow(home, version) {
     menu.choose('Open Salidium');
     must(await named('Salidium'), 'Open Salidium in the menu opens no window');
     await sleep(2_000);
+    must(
+      JSON.stringify(menu.ask({ do: 'find' })).includes('"Salidium"'),
+      'the menu bar does not call the program Salidium',
+    );
     seePage('After Open Salidium');
     picture('window-1-list');
 
@@ -899,6 +909,8 @@ async function useTheWindow(home, version) {
     seePage('In the session');
     picture('window-2-session');
 
+    const before = window();
+    say(`The window: ${JSON.stringify(before)}`);
     menu.ask({ do: 'full', on: true });
     const full = await menu.patiently(20, () => {
       const now = window();
@@ -915,6 +927,11 @@ async function useTheWindow(home, version) {
     );
     await sleep(2_000);
     picture('window-4-back');
+    const back = window();
+    must(
+      JSON.stringify(back) === JSON.stringify(before),
+      `after full screen the window is not as it was: ${JSON.stringify(back)}`,
+    );
 
     must(await press('shop'), 'the page of the session does not lead to the code of its project');
     await sleep(6_000);

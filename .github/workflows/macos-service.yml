@@ -11,6 +11,9 @@ on:
       walks:
         description: Which walks, separated by commas
         default: person,name,node,window
+      mac:
+        description: The image of GitHub, such as macos-15 for an older macOS
+        default: macos-latest
   schedule:
     - cron: "47 7 * * 1"
   # GitHub starts a workflow by hand only once it is on the default branch. Until then, and to try a
@@ -19,7 +22,7 @@ on:
     branches: ["walk-macos-service"]
 
 concurrency:
-  group: macos-service-${{ github.ref }}
+  group: macos-service-${{ github.ref }}-${{ inputs.mac }}
   cancel-in-progress: true
 
 permissions:
@@ -28,7 +31,7 @@ permissions:
 jobs:
   walk:
     name: Install, update, crash, login and removal
-    runs-on: macos-latest
+    runs-on: ${{ inputs.mac || 'macos-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3

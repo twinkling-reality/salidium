@@ -187,21 +187,22 @@ private final class GlassPage: NSView, WKScriptMessageHandler {
         window.titleVisibility = .hidden
         window.isOpaque = false
         window.backgroundColor = .clear
-        // An empty toolbar gives the window the round corners and the place of the three buttons.
-        window.toolbar = NSToolbar()
         if #available(macOS 11.0, *) {
             window.toolbarStyle = .unified
             window.titlebarSeparatorStyle = .none
         }
-        // In full screen the toolbar would lie over the page, and the three buttons are away.
+        // An empty toolbar gives the window the round corners and the place of the three buttons.
+        window.toolbar = NSToolbar()
+        // In full screen the toolbar would lie over the page, and the three buttons are away. One that
+        // was only hidden there does not come back, so the window gets a new one.
         let center = NotificationCenter.default
         watch(center, NSWindow.willEnterFullScreenNotification, of: window) { [weak self, weak window] in
-            window?.toolbar?.isVisible = false
+            window?.toolbar = nil
             self?.isFull = true
             self?.tellPage()
         }
         watch(center, NSWindow.willExitFullScreenNotification, of: window) { [weak self, weak window] in
-            window?.toolbar?.isVisible = true
+            window?.toolbar = NSToolbar()
             self?.isFull = false
             self?.tellPage()
         }
@@ -1275,6 +1276,13 @@ private final class AppDelegate: NSObject,
         }
     }
 
+    /// A program without a bundle has no icon of its own in a dialog. macOS draws a folder there.
+    private static func alert() -> NSAlert {
+        let alert = NSAlert()
+        alert.icon = applicationIcon()
+        return alert
+    }
+
     /*
      * Names the thing that failed, says why in the daemon's own words, and offers the log rather
      * than printing a path into the body. The old text was "Salidium could not complete that
@@ -1283,7 +1291,7 @@ private final class AppDelegate: NSObject,
      */
     private func showError(_ message: String, detail: String) {
         NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
+        let alert = Self.alert()
         alert.alertStyle = .warning
         alert.messageText = message
         alert.informativeText = detail
@@ -1437,7 +1445,9 @@ private final class AppDelegate: NSObject,
             return
         }
 
-        let defaultFrame = NSRect(x: 0, y: 0, width: 1280, height: 820)
+        // A window that is made larger than the screen comes back from full screen that large.
+        let room = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 820)
+        let defaultFrame = NSRect(x: 0, y: 0, width: min(1280, room.width), height: min(820, room.height))
         let glass = GlassPage(frame: defaultFrame)
         let createdWebView = glass.page
         createdWebView.navigationDelegate = self
@@ -1729,7 +1739,7 @@ private final class AppDelegate: NSObject,
         let port = refusal["port"] as? Int ?? 0
         let encrypted = refusal["encrypted"] as? Bool ?? false
         NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
+        let alert = Self.alert()
         alert.alertStyle = .warning
         alert.messageText = "Open Salidium to other devices on your network?"
         alert.informativeText = "Salidium will listen on \(host), port \(port). "
@@ -1778,7 +1788,7 @@ private final class AppDelegate: NSObject,
         let encrypted = payload?["encrypted"] as? Bool ?? false
 
         NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
+        let alert = Self.alert()
         alert.alertStyle = .informational
         alert.messageText = "Pair Companion Display (iPad)"
         alert.informativeText = "Scan with the iPad Camera app to read your sessions there."
@@ -1812,7 +1822,7 @@ private final class AppDelegate: NSObject,
 
     @objc private func turnOffAlwaysOn() {
         NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
+        let alert = Self.alert()
         alert.alertStyle = .warning
         alert.messageText = "Turn off Salidium always-on mode?"
         alert.informativeText = "This stops Salidium and removes its menu-bar control until you run “npx salidium service enable”. Your reports and settings stay on this Mac."
