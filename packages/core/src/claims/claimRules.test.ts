@@ -4,7 +4,7 @@ import { projectSession } from '../projections/projectSession.ts';
 import { createInitialState } from '../state/createInitialState.ts';
 import { applyEvent } from '../state/reducer.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
-import { bearsOut, readCheckClaim } from './checkClaims.ts';
+import { bearsOut, passesSaid, readCheckClaim } from './checkClaims.ts';
 
 /** Rules 25 and 26: what is said about the agent's own words. */
 
@@ -89,6 +89,39 @@ describe('what a sentence says about checks', () => {
       expect(['test', 'typecheck', 'build', 'lint'].filter((m) => bearsOut(claim, m))).toEqual(
         kinds,
       );
+  });
+});
+
+describe('the words that say that a check passed', () => {
+  it.each<[text: string, said: Array<[words: string, kind?: string, count?: number]>]>([
+    ['All 48 tests pass.', [['All 48 tests pass', 'tests', 48]]],
+    [
+      'I ran it again, and all 20,604 unit tests pass now.',
+      [['all 20,604 unit tests pass', 'tests', 20604]],
+    ],
+    [
+      '12 of 12 tests passed. The build is green. 3 of 3 passed.',
+      [
+        ['12 of 12 tests passed', 'tests', 12],
+        ['The build is green', 'build'],
+      ],
+    ],
+    [
+      'Type check passes and lint is clean.',
+      [
+        ['Type check passes', 'typecheck'],
+        ['lint is clean', 'lint'],
+      ],
+    ],
+    ['All checks pass.', [['All checks pass']]],
+    ['The tests should pass now.', []],
+    ['3 of 4 tests pass.', []],
+    ['2 tests failed.', []],
+    ['I passed the token to the test helper.', []],
+  ])('%s', (text, said) => {
+    expect(
+      passesSaid(text).map(({ from, to, kind, count }) => [text.slice(from, to), kind, count]),
+    ).toEqual(said.map(([words, kind, count]) => [words, kind, count]));
   });
 });
 

@@ -1,3 +1,4 @@
+export { type PassSaid, passesSaid } from '../claims/checkClaims.ts';
 export * from './answerText.ts';
 export { askedIn, isNotice, namedBy } from './asked.ts';
 export * from './copied.ts';

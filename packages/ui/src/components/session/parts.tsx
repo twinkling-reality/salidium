@@ -1,5 +1,5 @@
 import { inOneLine, LABELS, type Mark, type NotDone, wordsIn } from '@salidium/core/facts';
-import type { Words } from '@salidium/protocol';
+import type { Run, Words } from '@salidium/protocol';
 import {
   createContext,
   Fragment,
@@ -110,6 +110,7 @@ export const placeOf = {
   part: (at: number) => `part-${at}`,
   file: (path: string) => `file-${encodeURIComponent(path)}`,
   step: (id: string) => `step-${encodeURIComponent(id)}`,
+  run: ({ at, check }: Run) => `run-${encodeURIComponent(`${at} ${check}`)}`,
   session: 'session',
   facts: 'recorded',
   earlier: 'earlier',

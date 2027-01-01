@@ -107,6 +107,12 @@
   unicode-bidi: isolate;
 }
 
+/* What an answer says of a check stands in the letters of the answer. */
+.sp-name.is-words {
+  font: inherit;
+  text-align: inherit;
+}
+
 .sp-name:is(:hover, .is-lit, [aria-expanded="true"]) {
   background: var(--wash-2);
   box-shadow: 0 0 0 3px var(--wash-2);

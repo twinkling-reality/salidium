@@ -1,4 +1,4 @@
-import { withoutSettings } from '@salidium/core/facts';
+import { type PassSaid, withoutSettings } from '@salidium/core/facts';
 import type { Apart, Run, ShortRun } from '@salidium/protocol';
 
 const KINDS: ReadonlyArray<[of: RegExp, kind: string]> = [
@@ -26,6 +26,19 @@ export const calledOf = (check: string) => {
   const kind = kindOf(check);
   return kind === 'Check' ? withoutSettings(check) : kind;
 };
+
+const SAID = { tests: 'Tests', typecheck: 'Type check', build: 'Build', lint: 'Lint' } as const;
+
+/**
+ * The run of which an answer says that it passed. Undefined where more than one can be meant: the
+ * number of tests may tell them apart, and nobody guesses.
+ */
+export function runOfSaid({ kind, count }: PassSaid, runs: readonly Run[]): Run | undefined {
+  const own = kind ? runs.filter(({ check }) => kindOf(check) === SAID[kind]) : runs;
+  const same = count ? own.filter(({ counts }) => counts?.passed === count) : [];
+  const [run, another] = same.length ? same : own;
+  return another ? undefined : run;
+}
 
 /** The file or the script that a run names, when it ran a part of the checks only. */
 export function scopeOf({ part, command }: Pick<Run, 'part' | 'command'>): string | undefined {

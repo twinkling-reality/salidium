@@ -3,7 +3,7 @@ import type { After, Facts, Run, SessionPage } from '@salidium/protocol';
 import { calledOf, endOf, hasFailed, many, scopeOf } from '../../lib/checkKind.ts';
 import { NAMES } from '../names.ts';
 import { Line } from './Line.tsx';
-import { Absent, CopyPress, keyed, Printed, Raw, Soft, Some, say } from './parts.tsx';
+import { Absent, CopyPress, keyed, Printed, placeOf, Raw, Soft, Some, say } from './parts.tsx';
 import { ToStep } from './ToStep.tsx';
 
 /** Where a check ran, in the words of a line, and whether it covered only a part. */
@@ -67,6 +67,8 @@ export function CheckLine({ page, run, after }: { page: SessionPage; run: Run; a
   return (
     <div className="sp-ln-with">
       <Line
+        id={placeOf.run(run)}
+        of={placeOf.run(run)}
         at={run.at}
         wide={text !== undefined && text !== ''}
         className={`is-check ${isBad ? 'is-bad' : ''}`.trim()}

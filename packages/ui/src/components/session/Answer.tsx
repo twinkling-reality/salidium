@@ -147,7 +147,7 @@ function Block({ block, gap }: { block: AnswerBlock; gap: Words['gap'] }): React
     case 'text':
       return (
         <p {...written(block.text)}>
-          <Quoted text={block.text} />
+          <Quoted text={block.text} isAnswer />
         </p>
       );
     case 'item': {
@@ -157,7 +157,7 @@ function Block({ block, gap }: { block: AnswerBlock; gap: Words['gap'] }): React
         <div className={depth ? `sp-point is-${depth}` : 'sp-point'} {...written(block.text)}>
           <span className="sp-mark">{sign}</span>
           <p>
-            <Quoted text={block.text} />
+            <Quoted text={block.text} isAnswer />
           </p>
         </div>
       );
@@ -185,7 +185,7 @@ export function Parts({
       <div className="sp-part" key={n} id={named ? placeOf.part(n) : undefined}>
         {part.head && (
           <Title {...written(part.head)}>
-            <Quoted text={part.head} />
+            <Quoted text={part.head} isAnswer />
           </Title>
         )}
         {rows(part.body).map((row, line) => (

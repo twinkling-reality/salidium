@@ -356,6 +356,34 @@ describe('the last answer', () => {
   });
 });
 
+describe('what an answer says of its checks', () => {
+  const { passed } = examplePages;
+  const [run] = passed.page.facts.runs;
+  if (!run) throw new Error('the example has no run');
+  const leads = async (runs: typeof passed.page.facts.runs) => {
+    const { page } = passed;
+    const shown = await openPages(address(page), [
+      { ...passed, page: { ...page, facts: { ...page.facts, runs } } },
+    ]);
+    const to = shown.findButtonByText('All 48 tests pass')?.getAttribute('data-of') ?? undefined;
+    const line = to && shown.findByAttr('id', to)?.textContent;
+    await shown.unmount();
+    return line;
+  };
+
+  it('leads to the run that was recorded, also when that says something else', async () => {
+    expect(await leads([run])).toContain('48 tests passed');
+    const failed = { ...run, end: 'failed' as const, counts: { failed: 2, passed: 46 } };
+    expect(await leads([failed])).toContain('2 tests failed');
+  });
+
+  it('leads nowhere when two runs can be meant', async () => {
+    const other = { ...run, check: 'playwright test', command: 'playwright test' };
+    expect(await leads([run, other])).toBeUndefined();
+    expect(await leads([])).toBeUndefined();
+  });
+});
+
 describe('the titles over an answer', () => {
   const { page } = examplePages.talk;
   const titlesOf = (html: string) =>

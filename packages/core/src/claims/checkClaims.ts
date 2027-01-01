@@ -57,6 +57,9 @@ const NEGATED =
 /** A failure that is told as history. */
 const REPAIRED =
   /\b(?:fix|fixed|fixes|fixing|repaired|resolved|corrected|no longer|previously|earlier|used to|was|were|before|no|zero|none|without)\b/i;
+/** What stands between two clauses. */
+const BETWEEN =
+  /[.!?](?:\s+|$)|[;\n]+|,\s+(?!except\b|apart\b)|\s+(?:and|(?<!\ball\s)but|while|though|because)\s+/i;
 const ANY_NOUN = new RegExp(String.raw`\b${NOUN}\b`, 'i');
 
 export function readCheckClaim(text: string): CheckClaim {
@@ -74,9 +77,7 @@ export function readCheckClaim(text: string): CheckClaim {
   let lastNoun: string | undefined;
   // "Tests, lint and typecheck pass" says it of all three.
   let listed: string[] = [];
-  for (const clause of text.split(
-    /[.!?](?:\s+|$)|[;\n]+|,\s+(?!except\b|apart\b)|\s+(?:and|(?<!\ball\s)but|while|though|because)\s+/i,
-  )) {
+  for (const clause of text.split(BETWEEN)) {
     const spoken = ANY_NOUN.exec(clause)?.[1]?.toLowerCase();
     const pass = PASS.exec(clause) ?? COUNTED_PASS.exec(clause);
     const failed = COUNTED_FAIL.exec(clause);
@@ -125,4 +126,50 @@ export function bearsOut(claim: CheckClaim, method: string): boolean {
     return method === 'lint';
   }
   return method === 'test' || method === 'typecheck' || method === 'build';
+}
+
+/** The words of a text that say that a check passed: from where to where, and which kind it is. */
+export interface PassSaid {
+  from: number;
+  to: number;
+  /** Absent: only "checks", without a kind. */
+  kind?: 'tests' | 'typecheck' | 'build' | 'lint';
+  /** The number of tests that it names. */
+  count?: number;
+}
+
+/** What can stand before the words of a pass and belongs to them: "All 48 unit tests pass". */
+const BEFORE_PASS =
+  /(?:\b(?:all|the|of)\s+){0,3}(?:(?<![\d.,/])\d[\d,]*\s+(?:of\s+\d[\d,]*\s+)?)?(?:(?:unit|integration|browser|end-to-end|e2e|type|production)\s+)?$/i;
+
+/** Where a text says that a check passed. Not where it passed in part, and not where it is a wish. */
+export function passesSaid(text: string): PassSaid[] {
+  const out: PassSaid[] = [];
+  let start = 0;
+  for (const clause of text.split(BETWEEN)) {
+    const at = text.indexOf(clause, start);
+    start = at + clause.length;
+    const { passes, fails, partly } = readCheckClaim(clause);
+    const match = PASS.exec(clause) ?? COUNTED_PASS.exec(clause);
+    if (!passes || fails || partly || !match) continue;
+    const before = BEFORE_PASS.exec(clause.slice(0, match.index))?.[0] ?? '';
+    const words = before + match[0];
+    const count = Number(/\d[\d,]*/.exec(words)?.[0].replaceAll(',', ''));
+    const kind = /\btype/i.test(words)
+      ? 'typecheck'
+      : /\b(?:tests?|suites?|specs?|cases?)\b/i.test(words)
+        ? 'tests'
+        : /\b(?:builds?|compile)\b/i.test(words)
+          ? 'build'
+          : /\blint\b/i.test(words)
+            ? 'lint'
+            : undefined;
+    out.push({
+      from: at + match.index - before.length,
+      to: at + match.index + match[0].length,
+      ...(kind ? { kind } : {}),
+      ...(count ? { count } : {}),
+    });
+  }
+  return out;
 }

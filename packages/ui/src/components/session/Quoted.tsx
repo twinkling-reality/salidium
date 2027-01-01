@@ -1,6 +1,7 @@
-import { LABELS, near, type Piece, pieces } from '@salidium/core/facts';
+import { LABELS, near, type Piece, passesSaid, pieces } from '@salidium/core/facts';
 import type { ChangedFile, SessionPage } from '@salidium/protocol';
 import { createContext, type ReactNode, useContext } from 'react';
+import { runOfSaid } from '../../lib/checkKind.ts';
 import { isFold, turn, useOpened } from './moves.ts';
 import { Ending, lead, placeOf, Soft } from './parts.tsx';
 
@@ -70,28 +71,65 @@ export function Name({ name }: { name: string }) {
   const next = places[(at + 1) % places.length];
   if (!next) return <Soft text={name} />;
   const isOne = places.length === 1;
-  const isOpen = isOne && at === 0;
+  return (
+    <ToLine place={next} of={places.join(' ')} isOpen={isOne ? at === 0 : undefined}>
+      <Soft text={name} />
+      {!isOne && <Ending>{LABELS.toFile}</Ending>}
+    </ToLine>
+  );
+}
+
+/** Words that open a line of the record, and close it when it is open. */
+function ToLine({
+  place,
+  of,
+  isOpen,
+  className = '',
+  children,
+}: {
+  place: string;
+  of: string;
+  /** Undefined: they lead to several lines, one after the other. */
+  isOpen?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
   return (
     <button
       type="button"
-      className="sp-name"
-      aria-expanded={isOne ? isOpen : undefined}
-      data-of={places.join(' ')}
+      className={`sp-name ${className}`.trim()}
+      aria-expanded={isOpen}
+      data-of={of}
       onClick={({ currentTarget: pressed, detail }) => {
-        const open = isOpen ? document.getElementById(next) : null;
+        const open = isOpen ? document.getElementById(place) : null;
         if (isFold(open)) turn(open, false, pressed);
         // A press of the keyboard has no place. It goes along, and Esc brings it back.
-        else lead(next, { pressed, stay: detail > 0 });
+        else lead(place, { pressed, stay: detail > 0 });
       }}
     >
-      <Soft text={name} />
-      {!isOne && <Ending>{LABELS.toFile}</Ending>}
+      {children}
     </button>
   );
 }
 
+/** What an answer says of a check. A press opens the run that was recorded, whatever its result is. */
+function Passed({ place, text }: { place: string; text: string }) {
+  const isOpen = useOpened((s) => s.places.has(place));
+  return (
+    <ToLine place={place} of={place} isOpen={isOpen} className="is-words">
+      <Soft text={text} />
+    </ToLine>
+  );
+}
+
+interface Inside {
+  quotes: Quotes;
+  /** What the agent says of its checks leads to them. */
+  isAnswer?: boolean;
+}
+
 /** Words with the folder of the project left out, line breaks as written, and names that open. */
-function Plain({ text, quotes }: { text: string; quotes: Quotes }) {
+function Plain({ text, quotes, isAnswer }: Inside & { text: string }) {
   const out: ReactNode[] = [];
   const add = (part: string) =>
     part.split(/\n|<br ?\/?>/).forEach((line, at) => {
@@ -99,11 +137,26 @@ function Plain({ text, quotes }: { text: string; quotes: Quotes }) {
       if (line) out.push(<Soft key={out.length} text={line} />);
     });
   const short = near(text, quotes.page);
+  const found = Array.from(short.matchAll(quotes.find), ({ 0: name, index }) => ({
+    from: index,
+    to: index + name.length,
+    draw: () => <Name key={out.length} name={name} />,
+  }));
+  for (const said of isAnswer && quotes.links ? passesSaid(short) : []) {
+    const run = runOfSaid(said, quotes.page.facts.runs);
+    const words = short.slice(said.from, said.to);
+    if (run && !found.some((one) => one.from < said.to && said.from < one.to))
+      found.push({
+        from: said.from,
+        to: said.to,
+        draw: () => <Passed key={out.length} place={placeOf.run(run)} text={words} />,
+      });
+  }
   let from = 0;
-  for (const match of short.matchAll(quotes.find)) {
-    add(short.slice(from, match.index));
-    out.push(<Name key={out.length} name={match[0]} />);
-    from = match.index + match[0].length;
+  for (const one of found.toSorted((a, b) => a.from - b.from)) {
+    add(short.slice(from, one.from));
+    out.push(one.draw());
+    from = one.to;
   }
   add(short.slice(from));
   return out;
@@ -111,19 +164,20 @@ function Plain({ text, quotes }: { text: string; quotes: Quotes }) {
 
 const ELEMENTS = { bold: 'b', slanted: 'em', struck: 's' } as const;
 
-function Pieces({ list, quotes }: { list: readonly Piece[]; quotes: Quotes }) {
+function Pieces({ list, quotes, isAnswer }: Inside & { list: readonly Piece[] }) {
   return list.map((piece, at) => {
     // biome-ignore-start lint/suspicious/noArrayIndexKey: the pieces of one text have no name but their place.
     if ('inside' in piece) {
       const Element = ELEMENTS[piece.kind];
       return (
         <Element key={at}>
-          <Pieces list={piece.inside} quotes={quotes} />
+          <Pieces list={piece.inside} quotes={quotes} isAnswer={isAnswer} />
         </Element>
       );
     }
     if (piece.kind === 'link') return <Link key={at} piece={piece} quotes={quotes} />;
-    if (piece.kind === 'text') return <Plain key={at} text={piece.text} quotes={quotes} />;
+    if (piece.kind === 'text')
+      return <Plain key={at} text={piece.text} quotes={quotes} isAnswer={isAnswer} />;
     const name = near(piece.text, quotes.page);
     if (filesAt(quotes, name)) return <Name key={at} name={name} />;
     return (
@@ -165,10 +219,10 @@ function Link({ piece, quotes }: { piece: Extract<Piece, { kind: 'link' }>; quot
 }
 
 /** Quoted words, word for word, with code, bold words and links set as such. */
-export function Quoted({ text }: { text: string }) {
+export function Quoted({ text, isAnswer }: { text: string } & Pick<Inside, 'isAnswer'>) {
   const quotes = useContext(QuotesContext);
   if (!quotes) throw new Error('quoted words stand outside of a page');
-  return <Pieces list={pieces(text)} quotes={quotes} />;
+  return <Pieces list={pieces(text)} quotes={quotes} isAnswer={isAnswer} />;
 }
 
 /**
