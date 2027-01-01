@@ -14,16 +14,16 @@ import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  closeHints,
+  drawing,
   facts,
   fold,
-  LABELS,
   main,
-  part,
-  pressMore,
+  NAMES,
+  openSteps,
+  press,
   steady,
+  steps,
   THEMES,
-  tab,
   withDemo,
 } from './capture-context.mjs';
 
@@ -56,7 +56,7 @@ const PICTURES = [
     window: NARROW,
     take: async (page) => {
       await main(page).getByText('Fix double charges on checkout retry').waitFor();
-      return { of: main(page), before: main(page).getByText('Working', { exact: true }) };
+      return { of: main(page), toItsEnd: true };
     },
   },
   {
@@ -64,10 +64,9 @@ const PICTURES = [
     from: (demo) => demo.page(),
     window: NARROW,
     take: async (page) => {
-      await main(page).getByText('118 passed').waitFor();
-      await closeHints(page);
+      await facts(page).getByText('118 tests passed').first().waitFor();
       const next = main(page).getByRole('heading', { name: 'How I checked it', exact: true });
-      return { of: main(page), before: next };
+      return { of: page.locator('body'), before: next };
     },
   },
   {
@@ -75,12 +74,9 @@ const PICTURES = [
     from: (demo) => demo.page('images'),
     window: NARROW,
     take: async (page) => {
-      await tab(page, 'Checks').click();
-      await facts(page).getByText('3 failed').first().waitFor();
-      await closeHints(page);
-      await fold(facts(page), 'Output of this run').click();
+      await fold(facts(page), '3 tests failed').click();
       await facts(page).getByText('signs a private address').first().waitFor();
-      return { of: facts(page), pad: 24 };
+      return { of: facts(page), toItsEnd: true };
     },
   },
   {
@@ -88,11 +84,9 @@ const PICTURES = [
     from: (demo) => demo.page(),
     window: FULL,
     take: async (page) => {
-      await tab(page, 'Files').click();
-      const files = part(page, LABELS.files);
-      await fold(files, 'stripe.ts').click();
-      await files.getByText('created.set(key, charge)').waitFor();
-      return { of: files, pad: 24 };
+      await fold(facts(page), 'stripe.ts').click();
+      await facts(page).getByText('created.set(key, charge)').first().waitFor();
+      return { of: facts(page), toItsEnd: true };
     },
   },
   {
@@ -100,10 +94,9 @@ const PICTURES = [
     from: (demo) => demo.page(),
     window: FULL,
     take: async (page) => {
-      await tab(page, 'Activity').click();
-      const activity = part(page, LABELS.way);
-      await activity.getByText('Run all tests').waitFor();
-      return { of: activity, pad: 24 };
+      await openSteps(page);
+      await steps(page).getByText('Run all tests').first().waitFor();
+      return { of: steps(page), pad: 8 };
     },
   },
   {
@@ -111,34 +104,30 @@ const PICTURES = [
     from: (demo) => demo.page(),
     window: FULL,
     take: async (page) => {
-      const explanation = part(page, LABELS.why);
-      await explanation.getByText('Two charges for one order').waitFor();
-      return { of: explanation, pad: 24 };
+      await drawing(page).getByText('Two charges for one order').waitFor();
+      return { of: drawing(page), pad: 12 };
     },
   },
   {
     name: 'models-usage',
     from: (demo) => demo.page(),
     take: async (page) => {
-      await pressMore(page, LABELS.settings);
-      await page.getByRole('button', { name: 'Models', exact: true }).click();
-      await page.getByRole('button', { name: 'When done', exact: true }).click();
-      const models = page.getByLabel('Settings: Models', { exact: true });
-      await fold(models, 'Choose a model').click();
-      await models.getByRole('list', { name: 'Models for the summaries' }).waitFor();
-      return { of: models, toItsEnd: true };
+      await press(page, NAMES.settings);
+      const settings = page.getByRole('dialog', { name: NAMES.settings, exact: true });
+      await settings.getByRole('button', { name: 'When Done', exact: true }).click();
+      await settings.getByRole('combobox', { name: 'Model' }).waitFor();
+      return { of: settings, toItsEnd: true };
     },
   },
   {
     name: 'record',
     from: (demo) => demo.page(),
     take: async (page) => {
-      await tab(page, 'Activity').click();
-      const activity = part(page, LABELS.way);
-      await fold(activity, 'Run all tests').click();
-      await activity.getByRole('button', { name: LABELS.raw, exact: true }).click();
-      const record = page.getByRole('dialog');
-      await record.getByText('How we know').waitFor();
+      await openSteps(page);
+      await fold(steps(page), 'Run all tests').click();
+      await steps(page).getByRole('button', { name: NAMES.rawRecord, exact: true }).first().click();
+      const record = page.getByRole('dialog', { name: new RegExp(NAMES.rawRecord) });
+      await record.getByText('How We Know').waitFor();
       return { of: record, toItsEnd: true };
     },
   },

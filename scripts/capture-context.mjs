@@ -12,9 +12,10 @@
  */
 import { chromium } from '@playwright/test';
 import { LABELS } from '../packages/core/dist/facts/index.js';
+import { NAMES } from '../packages/ui/src/components/names.ts';
 import { CAPTURE_INSTANT, startDemo } from './demo-daemon.mjs';
 
-export { LABELS };
+export { LABELS, NAMES };
 export const THEMES = ['light', 'dark'];
 
 const LONGEST_WAIT = 20_000;
@@ -83,31 +84,19 @@ export async function steady(page, clip) {
 // ---- Things on the page
 
 export const main = (page) => page.getByRole('main');
-/** A tab button inside the session workspace. */
-export const tab = (page, name) => main(page).getByRole('tab', { name: new RegExp(`^${name}`) });
-/** What Salidium recorded, on the Checks tab. */
-export const facts = (page) => page.getByRole('complementary', { name: LABELS.recorded });
+/** What Salidium recorded, beside the words. */
+export const facts = (page) => page.getByRole('complementary');
 export const list = (page) => page.getByRole('navigation', { name: LABELS.sessions });
-/** A part of the page, by its title. */
-export const part = (page, title) =>
-  main(page)
-    .locator('section')
-    .filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+/** The drawing over the answer. */
+export const drawing = (page) => page.getByRole('region', { name: NAMES.explanation });
+/** All steps, at the end of the record, once they were asked for. */
+export const steps = (page) => facts(page).getByRole('region', { name: NAMES.allSteps });
 /** A line that opens, by words in it. */
 export const fold = (within, words) => within.locator('summary').filter({ hasText: words }).first();
 export const press = (page, name) =>
   page.getByRole('button', { name, exact: true }).first().click();
-
-/** Closes the hints of a first visit, so that a picture shows the page as it is from then on. */
-export async function closeHints(page) {
-  const hints = page.getByRole('button', { name: LABELS.close, exact: true });
-  // Not with the pointer, which would bring a hint further down into view first.
-  for (let left = await hints.count(); left > 0; left -= 1)
-    await hints.first().dispatchEvent('click');
-}
-
-/** Opens an entry behind More. */
-export async function pressMore(page, name) {
-  await press(page, LABELS.more);
-  await page.getByRole('menuitem', { name }).click();
+/** The menu leads to all steps. */
+export async function openSteps(page) {
+  await press(page, NAMES.details);
+  await press(page, NAMES.allSteps);
 }
