@@ -547,8 +547,19 @@ ol > li > .sp-point {
   box-decoration-break: clone;
 }
 
-.sp-end mark.is-lit {
+.sp-end mark.is-lit,
+.sp-wanted.is-lit > .sp-code {
   background: var(--seam-2);
+}
+
+/* What a yes would run stands there whole. */
+.sp-wanted > .sp-code {
+  max-height: none;
+  transition: background-color var(--fast);
+}
+
+.sp-wanted + .sp-note {
+  margin-top: 6px;
 }
 
 /* A new request came while somebody reads. */

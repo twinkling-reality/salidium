@@ -1,4 +1,4 @@
-import { cut, inOneLine, LABELS, near } from '@salidium/core/facts';
+import { cut, inOneLine, near } from '@salidium/core/facts';
 import type {
   ChangedFile,
   OtherChange,
@@ -238,30 +238,19 @@ function Numbers({ page }: { page: SessionPage }) {
   );
 }
 
-/** What the agent asks for. Of a command all is there that was recorded. */
+/** That the agent asks for something. What it is stands under its words, where this line leads. */
 function Asks({ page }: { page: SessionPage }) {
   const { waits, state } = page;
   if (!waits || waits.for === 'person') return null;
-  const isOver = state === 'ended';
-  if (!waits.command) {
-    const name = isOver ? 'Asked you' : 'Asks you';
-    return (
-      <Line
-        at={waits.since}
-        className="is-late"
-        name={waits.words ? <Go to={placeOf.asked}>{name}</Go> : name}
-        of="asked"
-      />
-    );
-  }
+  const did = state === 'ended' ? 'Asked' : 'Asks';
+  const name = `${did} ${waits.for === 'permission' ? 'for permission' : 'you'}`;
   return (
-    <div className="sp-ln-with">
-      <Line at={waits.since} className="is-late" name={isOver ? 'Asked to run' : 'Asks to run'} />
-      <div className="sp-box is-asked" data-of="asked">
-        <Printed className="sp-out-text" text={near(waits.command, page)} name={LABELS.command} />
-        {waits.left !== undefined && <p className="sp-note">{say.notAll(waits)}</p>}
-      </div>
-    </div>
+    <Line
+      at={waits.since}
+      className="is-late"
+      name={waits.words || waits.command ? <Go to={placeOf.asked}>{name}</Go> : name}
+      of="asked"
+    />
   );
 }
 
@@ -667,8 +656,7 @@ export function Record({
   const absent = absentOf(page, files);
   const works = state === 'works' && !page.paused;
   const wanted = useRecordWanted();
-  // A command that waits for a yes is seen without a press.
-  const open = !narrow || (wanted ?? page.waits?.command !== undefined);
+  const open = !narrow || (wanted ?? false);
   // A new page can bring a line that is open, or take one away.
   useEffect(noteOpened);
 

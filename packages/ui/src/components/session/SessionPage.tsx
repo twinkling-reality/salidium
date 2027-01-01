@@ -1,4 +1,4 @@
-import { inOneLine, LABELS, type NotDone, near } from '@salidium/core/facts';
+import { inOneLine, LABELS, type NotDone, near, programName } from '@salidium/core/facts';
 import type { SessionPage as Page, PageTurn, SessionSummary } from '@salidium/protocol';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -33,7 +33,9 @@ import {
   Left,
   notDone,
   OfSession,
+  Printed,
   placeOf,
+  Recorded,
   say,
   Unseen,
   useAround,
@@ -133,6 +135,32 @@ function Answer({ turn, load }: { turn: PageTurn; load: () => void }) {
   );
 }
 
+/**
+ * What a yes would run: the command as it was recorded, all of it that is there, and below it what
+ * the agent says that it is for.
+ */
+function Wanted({ page, waits }: { page: Page; waits: NonNullable<Page['waits']> }) {
+  const { command = '', words } = waits;
+  return (
+    <>
+      <p>
+        {programName(page.program)} {page.state === 'ended' ? 'asked' : 'asks'} to run
+      </p>
+      <Recorded>
+        <div className="sp-wanted" data-of="asked">
+          <Printed className="sp-code" text={near(command, page)} name={LABELS.command} />
+        </div>
+        {waits.left !== undefined && <p className="sp-note">{say.notAll(waits)}</p>}
+      </Recorded>
+      {words && (
+        <p {...written(words)}>
+          “<Quoted text={words} />”
+        </p>
+      )}
+    </>
+  );
+}
+
 /** What the agent waits for, or how it came to its end without an answer. `asks`: its answer asks something. */
 function End({ page, turn, asks }: { page: Page; turn: PageTurn; asks: boolean }) {
   const { waits } = page;
@@ -140,13 +168,14 @@ function End({ page, turn, asks }: { page: Page; turn: PageTurn; asks: boolean }
   if (asks)
     return (
       <div className="sp-end">
-        <p className="sp-note">{say.there({ ...page, state: 'waits' })}</p>
+        <p>{say.there({ ...page, state: 'waits' })}</p>
       </div>
     );
   if (!waits && !end) return null;
   return (
     <div className="sp-end" id={waits && placeOf.asked}>
-      {waits?.words && (
+      {waits?.command && <Wanted page={page} waits={waits} />}
+      {waits?.words && !waits.command && (
         <p {...written(waits.words)}>
           <mark data-of="asked">
             <Quoted text={waits.words} />
@@ -155,7 +184,7 @@ function End({ page, turn, asks }: { page: Page; turn: PageTurn; asks: boolean }
       )}
       {/* The finding over the record says it already. Those who hear the page hear it here too. */}
       {waits && (
-        <p className={say.there(page) ? 'sp-note' : 'sr-only'}>
+        <p className={say.there(page) ? undefined : 'sr-only'}>
           <Unseen>{`${say.waits(page)}. `}</Unseen>
           {say.there(page)}
         </p>
