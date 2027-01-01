@@ -186,9 +186,11 @@ export interface Way<One extends Change> {
   isLater: boolean;
 }
 
-const isStaging = (one: Change | Staging): one is Staging => 'isMeant' in one;
-
-/** Follows a file from step to step. `isNew`: Git does not know it before them. */
+/**
+ * Follows a file from step to step. `isNew`: Git does not know it before them. The steps come in their
+ * order. A long session has thousands of files and as many steps, so a step that can say nothing of
+ * the file is only passed.
+ */
 export function followed<One extends Change>(
   path: string,
   isNew: boolean,
@@ -200,13 +202,24 @@ export function followed<One extends Change>(
   type Changes = Way<One>['open'];
   let [held, staged, unstaged]: [Changes, Changes, Changes] = [[], [], []];
   const taken: number[] = [];
-  const own = steps.filter((one) => one.takes || one.isUnread || one.isMeant(path));
-  for (const step of [...changes, ...own].sort(inOrder)) {
-    if (!isStaging(step)) {
-      unstaged.push({ ...step, next: n });
-      isLater ||= !step.isGuess;
+  const coming = changes.toSorted(inOrder);
+  let passed = 0;
+  const changeUntil = (step?: Staging) => {
+    for (let one = coming[passed]; one && !(step && isBefore(step, one)); one = coming[passed]) {
+      unstaged.push({ ...one, next: n });
+      isLater ||= !one.isGuess;
+      passed += 1;
+    }
+  };
+  for (const step of steps) {
+    changeUntil(step);
+    if (!staged.length && !unstaged.length && !held.length) {
+      // Nothing of the file is there yet, or any more.
+      if (passed === coming.length) break;
+      if (step.takes) n += 1;
       continue;
     }
+    if (!step.takes && !step.isUnread && !step.isMeant(path)) continue;
     const { takes, isKnown, isUpdate, isUnread, goesBack, folder = '' } = step;
     const isApart = takes !== undefined && takes !== 'named' && !isWithinFolder(folder, path);
     if (goesBack && held.length) {
@@ -236,6 +249,7 @@ export function followed<One extends Change>(
     isLater = false;
     n += 1;
   }
+  changeUntil();
   const open = [...staged, ...unstaged];
   return { taken, open, isUnsure, isReopened, isTracked, isLater };
 }
