@@ -24,6 +24,7 @@ import {
   type StructuralInvariantItem,
   type StructuralSoundnessItem,
 } from '@salidium/core';
+import { askedIn, isNotice, namedBy } from '@salidium/core/facts';
 import {
   type AffectedTestsReport,
   type ArchitectureDriftStore,
@@ -127,7 +128,9 @@ export function extractTurnsFromEvents(
       // A hook and the record both tell a request, and the person can add to it.
       if (ev.turnId && begun.has(ev.turnId)) continue;
       if (ev.turnId) begun.add(ev.turnId);
-      const promptSnippet = sanitizeLabel(ev.prompt || `Turn ${turns.length + 1}`, scrubRoots, 80);
+      // What the program told the agent is no request. What followed belongs to the one before.
+      if (current && isNotice(ev.prompt)) continue;
+      const promptSnippet = sanitizeLabel(namedBy(askedIn(ev.prompt)), scrubRoots, 80);
       current = {
         turnIndex: turns.length + 1,
         seq: ev.seq,

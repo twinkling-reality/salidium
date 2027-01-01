@@ -164,7 +164,8 @@ export function History({
         <Few list={sessions} most={12}>
           {({ sessionId, title, changedFiles, turnBadges }) => {
             const time = timeOf(sessionId);
-            const name = inOneLine(title || sessionId);
+            const { row } = known[sessionId] ?? {};
+            const name = inOneLine(row?.name ?? row?.first ?? (title || sessionId));
             return (
               <Row
                 key={sessionId}

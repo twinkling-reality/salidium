@@ -1,4 +1,5 @@
 export * from './answerText.ts';
+export { askedIn, isNotice, namedBy } from './asked.ts';
 export * from './copied.ts';
 export { readOutputs } from './outputs.ts';
 export {

@@ -62,3 +62,22 @@ it('takes the task of a helper, as 0.9.0 stored it for Codex, for no request of 
 it('says so of no other program, where nothing is known of such an entry', () => {
   expect(turnsOf('claude-code')).toHaveLength(3);
 });
+
+it('leaves what the program told the agent to the request before it', () => {
+  const at = { sessionId: 'claude-code:s1', ts: '2026-08-19T12:34:56.000Z', tsSource: 'provider' };
+  const source = { provider: 'claude-code', channel: 'transcript' };
+  const asks = (prompt: string, seq: number): StoredEvent => ({
+    ...CanonicalEventSchema.parse({ id: `t${seq}`, ...at, source, kind: 'turn.started', prompt }),
+    seq,
+  });
+  const { turns } = extractTurnsFromEvents(
+    [
+      asks('<pasted_content id="a1">\nMove the basket\n</pasted_content id="a1">', 1),
+      asks('<task-notification>\n<task-id>b1</task-id>\n</task-notification>', 2),
+      asks('Now the footer', 3),
+    ],
+    FOLDER,
+    [],
+  );
+  expect(turns.map(({ label }) => label)).toEqual(['Move the basket', 'Now the footer']);
+});
