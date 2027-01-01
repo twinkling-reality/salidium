@@ -128,6 +128,13 @@ export function goTo(place: string, from?: { pressed: Element; stay: boolean }):
   const target = document.getElementById(place);
   if (!target) return false;
   if (target.closest('.sp-track[hidden]')) flushSync(() => useRecordFold.setState({ open: true }));
+  // All steps stand in the place of the other lines, so they go for the one that is sought.
+  const all = document.getElementById(placeOf.way);
+  const steps = all?.querySelector<HTMLDetailsElement>(':scope > details');
+  if (steps?.open && !all?.contains(target) && target.closest('.sp-track'))
+    steady(() => {
+      steps.open = false;
+    }, from?.pressed);
   const fold = isFold(target) ? target : undefined;
   const inside = fold ?? target.querySelector<HTMLDetailsElement>(':scope > details');
   if (inside) turn(inside, true, from?.pressed);

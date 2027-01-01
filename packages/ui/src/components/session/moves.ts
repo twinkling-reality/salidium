@@ -79,8 +79,10 @@ const innerOf = (box: HTMLElement) =>
   box.firstElementChild instanceof HTMLElement ? box.firstElementChild : undefined;
 
 function hold({ box, line, top }: Held): void {
-  if (!line.isConnected) return;
-  const by = line.getBoundingClientRect().top - top;
+  const now = line.getBoundingClientRect();
+  // It may be gone, or hidden by what took its place.
+  if (!line.isConnected || now.height === 0) return;
+  const by = now.top - top;
   const room = box.scrollHeight - box.clientHeight - box.scrollTop;
   const inner = innerOf(box);
   if (by > room && inner) {

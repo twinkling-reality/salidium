@@ -449,12 +449,9 @@ summary.sp-ln:hover,
   box-shadow: none;
 }
 
-/* All steps are asked for in the menu. Closed, nothing of them is left here. */
-.sp-all {
-  margin-top: 20px;
-}
-
-.sp-all:not(:has(> [open])) {
+/* All steps are asked for in the menu. They take the place of the lines over them until they close. */
+.sp-all:not(:has(> [open])),
+.sp-track-in:has(> .sp-all > [open]) > :not(.sp-all, .sp-finding, .sp-limit) {
   display: none;
 }
 
