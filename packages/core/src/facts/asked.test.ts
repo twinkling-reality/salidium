@@ -78,6 +78,9 @@ describe('the words of the person', () => {
     const browser =
       '<in-app-browser-context source="x">\n# In app browser:\n- a\n</in-app-browser-context>\n\n## My request for Codex:\nMake it blue.';
     expect(askedIn(browser)).toBe('Make it blue.');
+    const older =
+      '## Referenced ChatGPT conversation:\nA preview.\n\n## My request:\nGo on with it.';
+    expect(askedIn(older)).toBe('Go on with it.');
   });
 
   it('keep a heading with these words where the person wrote it', () => {

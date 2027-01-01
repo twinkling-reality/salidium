@@ -18,8 +18,9 @@ const BESIDE = [
 /** The marks around words that were pasted. */
 const PASTED = /<pasted_content id="\w+">\n?|\n?<\/pasted_content id="\w+">/g;
 
-/** What Codex writes before a request that came with files. */
-const FILES = /^# Files (?:mentioned|pasted) by the user:\n/;
+/** What Codex writes before a request that came with files, a page or an older conversation. */
+const BEFORE =
+  /^#{1,2} (?:Files (?:mentioned|pasted) by the user|In app browser|Referenced ChatGPT conversation):\s*\n/;
 const MY_REQUEST = /^## My request(?: for Codex)?:[^\S\n]*\n?/m;
 const ONE_FILE = /^## ([^\n]+?): (?:\/|~|[A-Za-z]:\\)[^\n]*$/gm;
 
@@ -85,11 +86,9 @@ export function askedIn(prompt: string): string {
   if (notice) return notice.name === 'cross-session-message' ? notice.inside : '';
   const text = besideOf(prompt).replace(PASTED, '').trim();
   const mine = MY_REQUEST.exec(text);
-  const isBehind = mine && (FILES.test(text) || prompt.trimStart().startsWith(`<${BESIDE[0]}`));
+  const isBehind = mine && (BEFORE.test(text) || prompt.trimStart().startsWith(`<${BESIDE[0]}`));
   if (!isBehind) return text || prompt.trim();
-  const files = FILES.test(text)
-    ? [...text.slice(0, mine.index).matchAll(ONE_FILE)].map(([, name]) => `[${name}]`)
-    : [];
+  const files = Array.from(text.slice(0, mine.index).matchAll(ONE_FILE), ([, name]) => `[${name}]`);
   const words = text.slice(mine.index + mine[0].length).trim();
   return [files.join(' '), words].filter(Boolean).join('\n') || text;
 }
