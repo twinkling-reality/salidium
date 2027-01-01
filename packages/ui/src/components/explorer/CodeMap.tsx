@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GraphOverviewDto, GraphSubsystemDto } from '../../api/explorerClient.ts';
+import { many } from '../../lib/checkKind.ts';
 import { bringIntoSight } from '../session/moves.ts';
-import { layOut } from './mapLayout.ts';
+import { layOut, type MapWire } from './mapLayout.ts';
 import { drawnOf, fileNames } from './projectParts.ts';
 
 /** The type of the page, by which a box is as wide as its longest name. */
@@ -26,6 +27,17 @@ function useWidth() {
     return () => watch.disconnect();
   }, []);
   return [box, width] as const;
+}
+
+/** A line between two parts. Its heads point at the one that is used. */
+function Wire({ of: { d, down, up } }: { of: MapWire }) {
+  return (
+    <>
+      <path d={d} />
+      {down && <path className="ex-tip" d={`M${down.join(' ')}l-3.5-6h7z`} />}
+      {up && <path className="ex-tip" d={`M${up.join(' ')}l-3.5 6h7z`} />}
+    </>
+  );
 }
 
 /**
@@ -89,6 +101,8 @@ export function CodeMap({
     return layOut(drawn.map(boxOf), overview.edges, width);
   }, [drawn, overview.edges, filesOf, names, width]);
   const lit = near ?? chosen;
+  const isLit = ({ from, to }: MapWire) =>
+    from === lit || to === lit || (way.has(from) && way.has(to));
   // On a narrow window the record comes out over the map for what is chosen.
   useEffect(() => {
     if (!chosen) return;
@@ -103,15 +117,15 @@ export function CodeMap({
           aria-hidden="true"
           key={`${width} ${drawn.length}`}
         >
-          {map.wires.map(({ from, to, d }) => (
-            <path
-              key={`${from} ${to}`}
-              d={d}
-              className={
-                from === lit || to === lit || (way.has(from) && way.has(to)) ? 'is-lit' : undefined
-              }
-            />
+          {map.wires.map((one) => (
+            <Wire key={`${one.from} ${one.to}`} of={one} />
           ))}
+          {/* Once more over the others, where several run together. */}
+          <g className="is-lit">
+            {map.wires.filter(isLit).map((one) => (
+              <Wire key={`${one.from} ${one.to}`} of={one} />
+            ))}
+          </g>
         </svg>
         {map.boxes.map((one) => {
           const files = filesOf.get(one.id) ?? [];
@@ -162,9 +176,13 @@ export function CodeMap({
           {isAll ? 'Show Fewer' : `${left} More`}
         </button>
       )}
-      {overview.leftOut && (
-        <p className="sp-note" data-testid="overview-left-out">
-          {overview.leftOut.text}
+      {overview.leftOut !== undefined && overview.leftOut.codeFiles > 0 && (
+        <p
+          className="sp-note"
+          data-testid="overview-left-out"
+          title={overview.leftOut.text.replace(', and in none of these numbers', '')}
+        >
+          {`${many(overview.leftOut.codeFiles, 'file')} that may hold code ${overview.leftOut.codeFiles === 1 ? 'was' : 'were'} not read.`}
         </p>
       )}
     </div>

@@ -117,10 +117,11 @@
   /* The keyboard */
   --focus: light-dark(#0e64b8, #64c4ff);
 
-  /* A part of the code map */
-  --solid: light-dark(#f0f0f3, #26262a);
-  --solid-2: light-dark(#e6e6ea, #303035);
-  --line: light-dark(#d2d2d8, #3a3a40);
+  /* A part of the code map, and the lines between the parts, 3 to 1 */
+  --solid: light-dark(#f3f3f6, #222226);
+  --solid-2: light-dark(#e8e8ec, #2e2e33);
+  --solid-edge: light-dark(#cfcfd6, #3d3d44);
+  --line: light-dark(#8e8e97, #6a6a73);
 }
 
 :root[data-theme="light"] {
@@ -138,6 +139,7 @@
 :root[data-glass] {
   --frame: light-dark(rgb(244 244 247 / 26%), rgb(20 20 23 / 26%));
   --sheet: light-dark(rgb(255 255 255 / 78%), rgb(17 17 19 / 78%));
+  --line: light-dark(#7d7d86, #7e7e88);
 }
 
 @media (prefers-contrast: more) {
@@ -151,6 +153,8 @@
     --edge: light-dark(rgb(0 0 0 / 72%), rgb(255 255 255 / 70%));
     --frame: light-dark(#ececef, #1c1c1f);
     --sheet: light-dark(#ffffff, #0c0c0e);
+    --solid-edge: light-dark(#767680, #85858f);
+    --line: light-dark(#5c5c65, #a3a3ad);
     --rim: inset 0 0 0 1px light-dark(rgb(0 0 0 / 34%), rgb(255 255 255 / 34%));
   }
 }

@@ -6,6 +6,8 @@ import { isToolingSubsystem } from './moduleCopy.ts';
 const HOLDERS = new Set(['packages', 'apps', 'crates', 'modules', 'libs', 'src', 'lib', 'source']);
 /** So many parts stand on the map at first. */
 const MOST = 16;
+/** So few are not left out, because the press for them would take as much room as they do. */
+const FEW = 2;
 
 const isIn = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
 
@@ -54,7 +56,8 @@ export function drawnOf(
   if (all) return [...parts];
   const core = parts.filter((one) => !isToolingSubsystem(one));
   const first = new Set((core.length < 2 ? parts : core).slice(0, MOST));
-  return parts.filter((one) => first.has(one) || always.has(one.id));
+  const drawn = parts.filter((one) => first.has(one) || always.has(one.id));
+  return parts.length - drawn.length <= FEW ? [...parts] : drawn;
 }
 
 /** What the files are called where their part is known: their name, or their folder too if two share it. */

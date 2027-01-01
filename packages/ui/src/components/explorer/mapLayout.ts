@@ -24,6 +24,9 @@ export interface PlacedBox extends MapBox {
 
 export interface MapWire extends MapLink {
   d: string;
+  /** Where the line meets the lower box, when the upper one uses it, and the other way round. */
+  down?: readonly [x: number, y: number];
+  up?: readonly [x: number, y: number];
 }
 
 export interface MapLayout {
@@ -295,19 +298,34 @@ export function layOut(
     return node.x - node.width / 2 + (node.width * (list.indexOf(other) + 1)) / (list.length + 1);
   };
   const round = (n: number) => Math.round(n * 10) / 10;
+  const isUsed = new Set(known.map(({ from, to }) => `${from}\n${to}`));
   const wires = lines.map(({ link, through }): MapWire => {
     let d = '';
+    let up: readonly [number, number] = [0, 0];
+    let down = up;
     through.forEach((node, i) => {
       const before = through[i - 1];
       if (!before) return;
-      const [x1, x2] = [port(before, node, 'down'), port(node, before, 'up')].map(round);
+      const [x1, x2] = [port(before, node, 'down'), port(node, before, 'up')].map(round) as [
+        number,
+        number,
+      ];
       const [y1, y2] = [endOf(before), topOf(node)].map(round) as [number, number];
       const bend = round(Math.max(18, (y2 - y1) * 0.55));
-      if (i === 1) d += `M${x1} ${y1}`;
+      if (i === 1) {
+        d += `M${x1} ${y1}`;
+        up = [x1, y1];
+      }
+      down = [x2, y2];
       d += `C${x1} ${y1 + bend} ${x2} ${y2 - bend} ${x2} ${y2}`;
       if (!node.box) d += `L${round(node.x)} ${round(endOf(node))}`;
     });
-    return { ...link, d };
+    return {
+      ...link,
+      d,
+      ...(isUsed.has(`${link.from}\n${link.to}`) ? { down } : {}),
+      ...(isUsed.has(`${link.to}\n${link.from}`) ? { up } : {}),
+    };
   });
 
   return {
