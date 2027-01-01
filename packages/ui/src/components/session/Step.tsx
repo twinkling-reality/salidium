@@ -64,6 +64,13 @@ export function titleOf({ title, name, command, path }: WayStep, page: SessionPa
   return cut(near(commandName(command) ?? LABELS.script, page), 70);
 }
 
+/**
+ * The time that a step shows. An edit can wait for a yes before it is made, and the record of the
+ * files has the time at which it was made.
+ */
+export const timeOf = ({ command, files, at, end }: WayStep): string =>
+  (!command && files > 0 && end) || at;
+
 /** A long output has its beginning and its end, and between them stands how much is missing. */
 function Output({ of: { text, gap, left } }: { of: NonNullable<WayStep['printed']> }) {
   return (
@@ -107,7 +114,7 @@ export function Step({
       className="sp-step"
       summary={
         <>
-          <Time at={step.at}>{say.clock(step.at)}</Time>
+          <Time at={timeOf(step)}>{say.clock(timeOf(step))}</Time>
           <span className="sp-what">
             <Soft text={titleOf(step, page)} />
           </span>

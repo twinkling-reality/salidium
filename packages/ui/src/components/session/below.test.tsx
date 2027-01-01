@@ -27,7 +27,7 @@ import { useOpened } from './moves.ts';
 import { AroundPages, OfSession, placeOf, say } from './parts.tsx';
 import { Quoting, quotesOf } from './Quoted.tsx';
 import { Record as Recorded } from './Record.tsx';
-import { titleOf } from './Step.tsx';
+import { timeOf, titleOf } from './Step.tsx';
 import { openStep } from './Way.tsx';
 import { NoneWritten } from './Written.tsx';
 
@@ -1200,6 +1200,17 @@ describe('text of a person, an agent or a program', () => {
     expect(called({ command: "python3 - <<'E'\nprint(1)\nE" })).toBe(LABELS.script);
     expect(called({ path: 'web/a.ts' })).toBe('web/a.ts');
     expect(called({ title: 'Build it', command: 'npm run build' })).toBe('Build it');
+  });
+
+  it('gives an edit the time at which it was made, as the record does, and a command its start', () => {
+    const step = failed.ways.flatMap(({ entries }) => entries).find((one) => one.is === 'step');
+    if (step?.is !== 'step') throw new Error('no step');
+    const [at, end] = ['2026-08-16T09:50:10.000Z', '2026-08-16T09:51:40.000Z'];
+    const edit = { ...step, at, end, command: undefined, path: 'web/a.ts', files: 1 };
+    expect(timeOf(edit)).toBe(end);
+    expect(timeOf({ ...edit, end: undefined })).toBe(at);
+    expect(timeOf({ ...edit, files: 0 })).toBe(at);
+    expect(timeOf({ ...edit, command: 'npm run build' })).toBe(at);
   });
 
   it('breaks a long name at its joints', async () => {
