@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { kindOf } from './checkKind.ts';
+import { calledOf, kindOf } from './checkKind.ts';
 
 it('names a check by what it does, and one that it does not know a check', () => {
   const kinds = {
@@ -16,4 +16,10 @@ it('names a check by what it does, and one that it does not know a check', () =>
     './verify.sh': 'Check',
   };
   for (const [check, kind] of Object.entries(kinds)) expect(kindOf(check), check).toBe(kind);
+});
+
+it('does not take the settings in front of a program for what it checks', () => {
+  expect(kindOf('TEST_HOME=/tmp/tests ./verify.sh')).toBe('Check');
+  expect(calledOf('TEST_HOME="/tmp/my tests" CI=1 ./verify.sh')).toBe('./verify.sh');
+  expect(calledOf('HOME=/tmp/build vitest run')).toBe('Tests');
 });

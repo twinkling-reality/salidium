@@ -13,6 +13,7 @@ export {
 } from './pageOf.ts';
 export * from './rowOf.ts';
 export { cameLater, type RunGroup, type RunSet, runGroups } from './runGroups.ts';
+export { withoutSettings } from './runsOf.ts';
 export { TOLD_KINDS, type Told, toldIn } from './told.ts';
 export { pathIn, projectFolder, treesOf } from './trees.ts';
 export { type Request, requestsOf } from './turnOf.ts';

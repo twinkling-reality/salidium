@@ -1,3 +1,4 @@
+import { withoutSettings } from '@salidium/core/facts';
 import type { Run, ShortRun } from '@salidium/protocol';
 
 const KINDS: ReadonlyArray<[of: RegExp, kind: string]> = [
@@ -13,7 +14,8 @@ const KINDS: ReadonlyArray<[of: RegExp, kind: string]> = [
 
 /** What a check is, in a word that does not need its command: tests, a type check, lint, a build. */
 export function kindOf(check: string): string {
-  return KINDS.find(([of]) => of.test(check))?.[1] ?? 'Check';
+  const name = withoutSettings(check);
+  return KINDS.find(([of]) => of.test(name))?.[1] ?? 'Check';
 }
 
 export const many = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
@@ -21,7 +23,7 @@ export const many = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : '
 /** What a check is called in a line. One of an unknown kind keeps the name that its project gave it. */
 export const calledOf = (check: string) => {
   const kind = kindOf(check);
-  return kind === 'Check' ? check : kind;
+  return kind === 'Check' ? withoutSettings(check) : kind;
 };
 
 /** The file or the script that a run names, when it ran a part of the checks only. */
