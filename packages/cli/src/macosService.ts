@@ -125,7 +125,9 @@ interface InstallationManifest {
   nodeExecutable?: string;
 }
 
-function commandRunner(environment: NodeJS.ProcessEnv): ServiceCommandRunner {
+export function macOSServiceRunner(
+  environment: NodeJS.ProcessEnv = process.env,
+): ServiceCommandRunner {
   // The compiler looks for programs of its own, and npx puts the ones of a project first.
   const path = trustedPathEntries({ environment, preserveSymlinks: true }).join(delimiter);
   return (command, args) => {
@@ -442,7 +444,7 @@ function normalizedOptions(options: MacOSServiceOptions) {
     swiftc: options.swiftc ?? '/usr/bin/swiftc',
     version: options.version ?? '0.0.0',
     now: options.now ?? Date.now,
-    run: options.run ?? commandRunner(environment),
+    run: options.run ?? macOSServiceRunner(environment),
     paths: macOSServicePaths(home, userHome),
   };
 }
@@ -637,6 +639,18 @@ function target(uid: number, label: string): string {
   return `gui/${uid}/${label}`;
 }
 
+/** Whether macOS starts the daemon and the menu bar at the next login. What runs is not touched. */
+function setAtLogin(
+  { run, launchctl, uid }: ReturnType<typeof normalizedOptions>,
+  to: 'enable' | 'disable',
+): void {
+  for (const label of [MACOS_DAEMON_LABEL, MACOS_MENU_LABEL]) {
+    const result = run(launchctl, [to, target(uid, label)]);
+    if (result.status !== 0)
+      throw commandFailure(`${to === 'enable' ? 'enabling' : 'disabling'} ${label}`, result);
+  }
+}
+
 function bootoutIfLoaded(
   run: ServiceCommandRunner,
   launchctl: string,
@@ -657,10 +671,7 @@ export function activateMacOSService(options: MacOSServiceOptions = {}): MacOSSe
 
   bootoutIfLoaded(resolved.run, resolved.launchctl, resolved.uid, MACOS_MENU_LABEL);
   bootoutIfLoaded(resolved.run, resolved.launchctl, resolved.uid, MACOS_DAEMON_LABEL);
-  for (const label of [MACOS_DAEMON_LABEL, MACOS_MENU_LABEL]) {
-    const enabled = resolved.run(resolved.launchctl, ['enable', target(resolved.uid, label)]);
-    if (enabled.status !== 0) throw commandFailure(`enabling ${label}`, enabled);
-  }
+  setAtLogin(resolved, 'enable');
   const daemon = resolved.run(resolved.launchctl, [
     'bootstrap',
     `gui/${resolved.uid}`,
@@ -679,14 +690,48 @@ export function activateMacOSService(options: MacOSServiceOptions = {}): MacOSSe
   return resolved.paths;
 }
 
+/** Whether the files that the login items start are there, of this version, and can be started. */
+export function runtimeIsInstalled(state: MacOSServiceState, version?: string): boolean {
+  return (
+    state.installed &&
+    state.installedVersion === version &&
+    !state.nodeMissing &&
+    existsSync(state.paths.runtime) &&
+    existsSync(state.paths.menuBinary)
+  );
+}
+
+/**
+ * Makes Salidium start at the next login and puts its icon into the menu bar at once. The daemon that
+ * runs stays as it is: whoever asked for this looks at a page of it, and a new one has another key.
+ */
+export function startMacOSServiceAtLogin(options: MacOSServiceOptions = {}): void {
+  const resolved = normalizedOptions(options);
+  const before = inspectMacOSService(options);
+  const isReady = runtimeIsInstalled(before, resolved.version);
+  if (!isReady) prepareMacOSService(options);
+  setAtLogin(resolved, 'enable');
+  if (isReady && before.menuLoaded) return;
+  const { run, launchctl, uid } = resolved;
+  bootoutIfLoaded(run, launchctl, uid, MACOS_MENU_LABEL);
+  const menu = run(launchctl, ['bootstrap', `gui/${uid}`, resolved.paths.menuPlist]);
+  if (menu.status !== 0) throw commandFailure('starting the Salidium menu bar', menu);
+}
+
+/** Salidium does not start at the next login, and its icon goes. The daemon that runs stays. */
+export function leaveMacOSServiceAtLogin(options: MacOSServiceOptions = {}): void {
+  const resolved = normalizedOptions(options);
+  assertMacOS(resolved.platform);
+  assertOwnedOrAbsent(resolved.paths);
+  setAtLogin(resolved, 'disable');
+  bootoutIfLoaded(resolved.run, resolved.launchctl, resolved.uid, MACOS_MENU_LABEL);
+}
+
 export function disableMacOSService(options: MacOSServiceOptions = {}): MacOSServicePaths {
   const resolved = normalizedOptions(options);
   assertMacOS(resolved.platform);
   assertOwnedOrAbsent(resolved.paths);
-  for (const label of [MACOS_DAEMON_LABEL, MACOS_MENU_LABEL]) {
-    const disabled = resolved.run(resolved.launchctl, ['disable', target(resolved.uid, label)]);
-    if (disabled.status !== 0) throw commandFailure(`disabling ${label}`, disabled);
-  }
+  setAtLogin(resolved, 'disable');
   bootoutIfLoaded(resolved.run, resolved.launchctl, resolved.uid, MACOS_DAEMON_LABEL);
   bootoutIfLoaded(resolved.run, resolved.launchctl, resolved.uid, MACOS_MENU_LABEL);
   return resolved.paths;
@@ -863,6 +908,10 @@ export function kickstartManagedDaemon(options: MacOSServiceOptions = {}): Manag
 }
 
 /** Only for user-facing diagnostics; never place secrets or daemon tokens in a LaunchAgent. */
+/** With the button in the program the daemon that runs stays, and launchd starts the next one. */
+export const daemonItemState = (state: Pick<MacOSServiceState, 'daemonLoaded' | 'enabled'>) =>
+  state.daemonLoaded ? 'loaded' : state.enabled ? 'starts at the next login' : 'not loaded';
+
 export function describeMacOSService(state: MacOSServiceState, currentVersion?: string): string[] {
   if (!state.supported) return ['Always-on mode: unavailable on this operating system'];
   if (state.manifestInvalid)
@@ -881,7 +930,7 @@ export function describeMacOSService(state: MacOSServiceState, currentVersion?: 
   return [
     `Always-on mode: ${state.enabled ? 'enabled' : 'disabled'}`,
     `Installed runtime: ${state.installedVersion ?? 'unknown'}`,
-    `Daemon service: ${state.daemonLoaded ? 'loaded' : 'not loaded'}`,
+    `Daemon service: ${daemonItemState(state)}`,
     `Menu bar: ${state.menuLoaded ? 'loaded' : 'not loaded'}`,
     `Runtime: ${state.paths.current}`,
     `Node.js: ${state.nodeExecutable ?? 'not known'}`,

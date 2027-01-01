@@ -153,8 +153,8 @@ describe('public setup instructions', () => {
 
   it('describes onboarding and automation flags in CLI help', () => {
     const main = read('packages/cli/src/main.ts');
-    expect(main).toMatch(/Connect detected agents on first run/);
-    expect(main).toMatch(/--yes, -y\s+Approve detected provider configuration/);
+    expect(main).toMatch(/The first time, its setup opens in your browser/);
+    expect(main).toMatch(/--yes, -y\s+Connect the agents found here/);
     expect(main).toMatch(/--no-open\s+Start Salidium without opening a browser/);
   });
 });

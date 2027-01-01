@@ -21,6 +21,8 @@ export interface OnboardingIO {
 export interface OnboardingOptions {
   assumeYes?: boolean;
   firstRun?: boolean;
+  /** Only what is broken. Everything else is chosen in the window. */
+  repairOnly?: boolean;
   integrations?: readonly ProviderIntegration[];
   /** Providers read from their own database; listed, never connected or changed by setup. */
   stores?: readonly StoreIntegration[];
@@ -65,7 +67,7 @@ export async function runFirstRunOnboarding(
   );
   const pending = hookCapable.filter((provider) => {
     const status = inspections.get(provider.id)?.status;
-    return status === 'not-configured' || status === 'partial';
+    return status === 'partial' || (status === 'not-configured' && !options.repairOnly);
   });
   const shouldDescribe = Boolean(options.firstRun || pending.length || invalid.length);
 

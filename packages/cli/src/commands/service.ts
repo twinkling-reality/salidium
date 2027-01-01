@@ -10,6 +10,7 @@ import {
   readSettings,
   resetOperationalConfig,
   setOperationalConfigValue,
+  setupComesUp,
   writeSettings,
 } from '@salidium/daemon';
 import {
@@ -19,7 +20,7 @@ import {
 } from '@salidium/protocol';
 import { refusal } from '../daemonAnswer.ts';
 import { explanationMode, parseExplanationMode } from '../explanationMode.ts';
-import type { IntegrationContext } from '../integrations.ts';
+import type { IntegrationContext, IntegrationValidation } from '../integrations.ts';
 import { integrationById, providerIntegrations } from '../integrations.ts';
 import {
   activateMacOSService,
@@ -32,6 +33,7 @@ import {
   uninstallMacOSService,
 } from '../macosService.ts';
 import { runFirstRunOnboarding } from '../onboarding.ts';
+import { canOpenBrowser } from '../runtime.ts';
 import {
   consentKeyResult,
   selectionKeyResult,
@@ -400,6 +402,14 @@ export async function runHooksCommand(
   return failed ? 1 : 0;
 }
 
+/** This copy of the program, its folder and whose login items they are. */
+export const serviceOptions = {
+  home: salidiumHome,
+  userHome,
+  currentScript: process.argv[1] ?? '',
+  version: VERSION,
+};
+
 export async function serviceCommand(
   action: string | undefined,
   options: { json: boolean; quiet: boolean },
@@ -409,12 +419,6 @@ export async function serviceCommand(
     process.stderr.write('service accepts install, status, enable, disable, or uninstall\n');
     return 2;
   }
-  const serviceOptions = {
-    home: salidiumHome,
-    userHome,
-    currentScript: process.argv[1] ?? '',
-    version: VERSION,
-  };
   if (command === 'status') {
     const state = inspectMacOSService(serviceOptions);
     if (!options.quiet) {
@@ -647,6 +651,14 @@ async function selectTerminalOption(
   });
 }
 
+const attentionIn = (validations: readonly IntegrationValidation[]) =>
+  validations.filter(({ level }) => level === 'attention');
+
+function sayAttention(validations: readonly IntegrationValidation[]): void {
+  for (const { message } of attentionIn(validations))
+    process.stdout.write(`Needs attention: ${message}.\n`);
+}
+
 export async function runUpCommand(options: {
   assumeYes: boolean;
   noOpen: boolean;
@@ -654,10 +666,22 @@ export async function runUpCommand(options: {
   const context: IntegrationContext = { userHome, salidiumHome };
   const color = supportsTerminalColor(Boolean(process.stdout.isTTY));
   const firstRun = !existsSync(daemonPaths(salidiumHome).db);
+  const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  const opensBrowser = !options.noOpen && Boolean(process.stdout.isTTY);
+  const hasWindow = interactive && opensBrowser && canOpenBrowser();
+  // The window asks the same with a picture of what each choice does, so nothing is asked twice.
+  const asksThere = hasWindow && !options.assumeYes && setupComesUp(salidiumHome);
+  if (asksThere) {
+    sayAttention(essentialValidations());
+    const running = await ensureDaemon();
+    openBrowser(uiUrl(running));
+    process.stdout.write(new TerminalUi(color).setup(printedUrl(running)));
+    return 0;
+  }
   const onboarding = await runFirstRunOnboarding(
     context,
     {
-      interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+      interactive,
       color,
       confirm: (question) => confirmSetup(question, color),
       select: (question, optionsList, selectedIndex) =>
@@ -667,17 +691,17 @@ export async function runUpCommand(options: {
     {
       assumeYes: options.assumeYes,
       firstRun,
+      repairOnly: hasWindow && !firstRun && !options.assumeYes,
     },
   );
-  if (onboarding.explainerCadence) {
+  // Where nobody was asked nothing is stored, so the setup comes up once somebody opens the page.
+  if (onboarding.explainerCadence && (interactive || options.assumeYes)) {
     writeSettings(salidiumHome, {
       ...readSettings(salidiumHome),
       explainerCadence: onboarding.explainerCadence,
     });
   }
-  const systemAttention = essentialValidations().filter(
-    (validation) => validation.level === 'attention',
-  );
+  const systemAttention = attentionIn(essentialValidations());
   if (systemAttention.length > 0 && onboarding.presented) {
     const ui = new TerminalUi(color);
     process.stdout.write(ui.section('System'));
@@ -686,22 +710,15 @@ export async function runUpCommand(options: {
     const last = systemAttention.at(-1);
     if (last) process.stdout.write(ui.close('!', last.message, 'warn'));
   } else {
-    for (const validation of systemAttention)
-      process.stdout.write(`Needs attention: ${validation.message}.\n`);
+    sayAttention(systemAttention);
   }
   const running = await ensureDaemon();
-  if (!options.noOpen && process.stdout.isTTY) openBrowser(uiUrl(running));
+  if (opensBrowser) openBrowser(uiUrl(running));
   const url = uiUrl(running);
   const ui = new TerminalUi(color);
   const state = await currentExplanationState(running, 'reachable');
   if (onboarding.presented) {
-    process.stdout.write(
-      ui.open(
-        printedUrl(running),
-        !options.noOpen && Boolean(process.stdout.isTTY),
-        Boolean(firstRun),
-      ),
-    );
+    process.stdout.write(ui.open(printedUrl(running), opensBrowser, firstRun));
   } else if (process.stdout.isTTY) {
     const mode = explanationMode(state.effective);
     process.stdout.write(ui.running(mode.label, mode.detail));
