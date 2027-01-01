@@ -193,18 +193,20 @@ private final class GlassPage: NSView, WKScriptMessageHandler {
         }
         // An empty toolbar gives the window the round corners and the place of the three buttons.
         window.toolbar = NSToolbar()
-        // In full screen the toolbar would lie over the page, and the three buttons are away. One that
-        // was only hidden there does not come back, so the window gets a new one.
+        // In full screen the toolbar would lie over the page, and the three buttons are away.
         let center = NotificationCenter.default
         watch(center, NSWindow.willEnterFullScreenNotification, of: window) { [weak self, weak window] in
             window?.toolbar = nil
             self?.isFull = true
             self?.tellPage()
         }
-        watch(center, NSWindow.willExitFullScreenNotification, of: window) { [weak self, weak window] in
-            window?.toolbar = NSToolbar()
+        watch(center, NSWindow.willExitFullScreenNotification, of: window) { [weak self] in
             self?.isFull = false
             self?.tellPage()
+        }
+        // A toolbar that comes back earlier does not move the three buttons to their place.
+        watch(center, NSWindow.didExitFullScreenNotification, of: window) { [weak window] in
+            window?.toolbar = NSToolbar()
         }
     }
 
