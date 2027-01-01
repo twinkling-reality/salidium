@@ -34,18 +34,21 @@ const startsLarge = (text: string) => text.charAt(0).toUpperCase() + text.slice(
 
 function failedOf(runs: readonly Run[]): Finding | undefined {
   const failed = runs.filter(hasFailed);
-  const [first, second] = failed;
+  const [first, second, third] = failed;
   if (!first) return undefined;
-  if (failed.length > 2) return { text: `${failed.length} checks failed.`, bad: true };
-  if (second)
+  if (second && !third)
     return {
       text: `${startsLarge(theCheck(first))} and ${theCheck(second)} failed.`,
       bad: true,
     };
   const { failed: n, passed } = first.counts ?? {};
-  if (isTests(first) && n && passed !== undefined)
-    return { text: `${n} of ${many(n + passed, 'test')} failed.`, bad: true };
-  return { text: `${endOf(first)}.`, bad: true };
+  const how =
+    isTests(first) && n && passed !== undefined
+      ? `${n} of ${many(n + passed, 'test')} failed`
+      : endOf(first);
+  // The list names the first one too.
+  const others = third ? `, and ${failed.length - 1} other checks` : '';
+  return { text: `${how}${others}.`, bad: true };
 }
 
 /** The finding over the checks: a failure first, then what they did not see, then how they ended. */
