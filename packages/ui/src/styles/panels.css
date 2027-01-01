@@ -12,7 +12,10 @@
   align-items: start;
   justify-items: center;
   /* The list of the settings stands in the middle. */
-  padding: max(24px, 50vh - 312px) 16px 24px;
+  padding: max(24px, 50vh - 301px) 16px 24px;
+  /* The page behind it steps back. */
+  background: light-dark(rgb(0 0 0 / 14%), rgb(0 0 0 / 40%));
+  animation: sp-dims var(--mid) var(--ease-out);
 }
 
 .sp-panel {
@@ -35,12 +38,6 @@
 
 .sp-panel.is-question {
   width: 420px;
-}
-
-/* A question stands alone, so the page behind it steps back. */
-.sp-dim:has(> .is-question) {
-  background: light-dark(rgb(0 0 0 / 14%), rgb(0 0 0 / 40%));
-  animation: sp-dims var(--mid) var(--ease-out);
 }
 
 @keyframes sp-rise {

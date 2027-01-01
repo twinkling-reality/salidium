@@ -193,7 +193,7 @@ function Head({ raw, text }: { raw: Raw; text: string }) {
       <Presses>
         <CopyPress text={text}>Copy Entry</CopyPress>
         <button type="button" className="sp-btn" onClick={() => save(raw)}>
-          {NAMES.saveFile}
+          Save Entry
         </button>
       </Presses>
     </>

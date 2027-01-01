@@ -1,3 +1,4 @@
+import { rowGroup, rowOf } from '@salidium/core/facts';
 import type { Run, SessionPage } from '@salidium/protocol';
 import { endOf, hasFailed, hasPassed, isUnsure, kindOf, many, scopeOf } from './checkKind.ts';
 
@@ -5,8 +6,8 @@ import { endOf, hasFailed, hasPassed, isUnsure, kindOf, many, scopeOf } from './
 export interface Finding {
   text: string;
   bad?: true;
-  /** The files as they are now were not checked. What checks them again is offered. */
-  behind?: true;
+  /** It is the question that the agent left, in its own words. */
+  asks?: true;
   /** What follows from it for what happens now. */
   more?: string;
 }
@@ -64,15 +65,16 @@ function checksOf({ facts, way }: SessionPage): Finding {
     const later = after[run.after];
     return (later?.changed.length ?? 0) + (later?.more ?? 0);
   };
+  // A text for people cannot change how a check ends, so it alone is no reason here, as in the list.
+  const isBehind = (run: Run) => after[run.after]?.changed.some(({ kind }) => kind === 'code');
   const passed = runs.filter(hasPassed);
-  const behind = passed.filter(lateFor);
+  const behind = passed.filter(isBehind);
   const last = behind.find(isTests) ?? behind[0];
   if (last) {
     const { changed = [], more } = after[last.after] ?? {};
     const did = !more && changed.every(({ gone }) => gone) ? 'deleted' : 'changed';
     return {
       text: `${many(lateFor(last), 'file')} ${did} after ${theCheck(last)} passed.`,
-      behind: true,
     };
   }
 
@@ -95,12 +97,22 @@ function checksOf({ facts, way }: SessionPage): Finding {
 }
 
 /**
- * The line that stands over the record. It says only what was recorded: how the session stands, and
- * what the checks came to. `clock` writes a time as the page does. `paused`: what is said while
- * recording is paused. Then its first sentence is the finding.
+ * The question that an answer leaves open. The row of the list is asked for it, so that the page and
+ * the list never say two things: what is older than a week waits for nobody there.
+ */
+export function questionOf(page: SessionPage, now: number): string | undefined {
+  const row = rowOf(page);
+  return rowGroup(row, page.last, now) === 'holds' ? row.questions?.list[0] : undefined;
+}
+
+/**
+ * The line that stands over the record. It says only what was recorded: what the person is asked,
+ * how the session stands, and what the checks came to. `clock` writes a time as the page does.
+ * `paused`: what is said while recording is paused. Then its first sentence is the finding.
  */
 export function findingOf(
   page: SessionPage,
+  now: number,
   clock: (at: string) => string,
   paused?: string,
 ): Finding {
@@ -111,18 +123,20 @@ export function findingOf(
   }
   if (waits && state === 'waits') {
     const what = { permission: 'your permission', answer: 'your answer', person: 'you' }[waits.for];
-    return { text: `Waits for ${what} since ${clock(waits.since)}.` };
+    return { text: `Waiting for ${what} since ${clock(waits.since)}.` };
   }
   if (state === 'works') {
     const running = facts.started.find(({ left }) => !left);
     const kind = running && kindOf(running.label);
-    if (kind === 'Tests') return { text: 'Working. The tests are running.' };
+    if (kind === 'Tests') return { text: 'The tests are running.' };
     if (kind && kind !== 'Check')
-      return { text: `Working. ${startsLarge(LAST_WORD[kind] ?? kind)} is running.` };
-    if (!facts.runs.length) return { text: 'Working. No check yet.' };
+      return { text: `${startsLarge(LAST_WORD[kind] ?? kind)} is running.` };
+    if (!facts.runs.length) return { text: 'Working.' };
     const found = checksOf(page);
-    return { ...found, behind: undefined, text: `Working. ${found.text}` };
+    return { ...found, text: `Working. ${found.text}` };
   }
+  const question = questionOf(page, now);
+  if (question) return { text: `“${question}”`, asks: true };
   const end = turns.at(-1)?.end;
   if (!end) return checksOf(page);
   const how =

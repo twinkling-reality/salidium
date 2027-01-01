@@ -15,7 +15,7 @@ function saidOf(more: Partial<Run>) {
   const run: Run = { ...base, counts: undefined, ...more };
   const group = rowGroup({ ...failed.row, run }, EXAMPLE_NOW, NOW);
   const page = { ...failed.page, facts: { ...failed.page.facts, runs: [run] } };
-  return { list: needOf({ ...failed.row, run }, group), page: findingOf(page, clock) };
+  return { list: needOf({ ...failed.row, run }, group), page: findingOf(page, NOW, clock) };
 }
 
 describe('why a session needs the person', () => {
@@ -28,7 +28,7 @@ describe('why a session needs the person', () => {
     ['error', 'Ended with an error'],
     ['silent', 'Stopped without an answer'],
     ['permission', 'Asks for permission'],
-    ['question', 'Waits for you'],
+    ['question', 'Waiting for you'],
     ['passed', undefined],
   ] as const)('of the example %s is what was recorded', (name, text) => {
     const { page, row } = examplePages[name];

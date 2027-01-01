@@ -400,8 +400,8 @@
 
 .sp-titles .sp-go {
   max-width: 100%;
+  color: var(--ink-2);
   overflow: hidden;
-  text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -537,7 +537,10 @@ ol > li > .sp-point {
   margin-top: 8px;
 }
 
+/* No ground of its own: it lights up with its line in the record. */
 .sp-end mark {
+  background: none;
+  box-shadow: none;
   font-weight: 500;
   transition: background-color var(--fast);
   -webkit-box-decoration-break: clone;

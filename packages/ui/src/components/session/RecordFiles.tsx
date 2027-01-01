@@ -2,7 +2,7 @@ import { LABELS } from '@salidium/core/facts';
 import type { ChangedFile, SessionPage } from '@salidium/protocol';
 import { FileLines } from './FileLines.tsx';
 import { Line } from './Line.tsx';
-import { Ending, placeOf, Soft, say } from './parts.tsx';
+import { Ending, placeOf, Soft, say, Unseen } from './parts.tsx';
 import { isOpen } from './Step.tsx';
 import { openStep } from './Way.tsx';
 
@@ -81,7 +81,8 @@ export function FileLine({
           </code>
           {what && <span>{what}</span>}
         </p>
-        {late && <p className="sp-note">{say.late(file)}</p>}
+        {/* Its place below the check shows it. */}
+        {late && <Unseen>{`${say.late(file)}. `}</Unseen>}
         {moved && <p className="sp-note">{moved}</p>}
         {back && step && (
           <p className="sp-note">

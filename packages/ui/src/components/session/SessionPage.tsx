@@ -6,6 +6,7 @@ import '../../styles/page.css';
 import '../../styles/below.css';
 import '../../styles/record.css';
 import '../../styles/drawing.css';
+import { questionOf } from '../../lib/finding.ts';
 import { keyboardIsIn } from '../../lib/shortcuts.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { DeleteQuestion } from '../DeleteQuestion.tsx';
@@ -132,10 +133,16 @@ function Answer({ turn, load }: { turn: PageTurn; load: () => void }) {
   );
 }
 
-/** What the agent waits for, or how it came to its end without an answer. */
-function End({ page, turn }: { page: Page; turn: PageTurn }) {
+/** What the agent waits for, or how it came to its end without an answer. `asks`: its answer asks something. */
+function End({ page, turn, asks }: { page: Page; turn: PageTurn; asks: boolean }) {
   const { waits } = page;
   const { end } = turn;
+  if (asks)
+    return (
+      <div className="sp-end">
+        <p className="sp-note">{say.there({ ...page, state: 'waits' })}</p>
+      </div>
+    );
   if (!waits && !end) return null;
   return (
     <div className="sp-end" id={waits && placeOf.asked}>
@@ -175,16 +182,19 @@ const canBeAsked = (page: Page) =>
 /** What is read: the drawing, then what was asked and what the agent answered. */
 function Words({
   page,
+  now,
   requests,
   again,
   isAsking,
 }: {
   page: Page;
+  now: number;
   requests: Requests;
   again: () => void;
   isAsking: boolean;
 }) {
   const [turn, load] = useLastTurn(page);
+  const asks = questionOf(page, now) !== undefined;
   if (!turn) return null;
   return (
     <>
@@ -192,12 +202,12 @@ function Words({
       <EarlierFold page={page} requests={requests} />
       <Request page={page} turn={turn} load={load} key={turn.id} />
       <Answer turn={turn} load={load} />
-      <End page={page} turn={turn} />
+      <End page={page} turn={turn} asks={asks} />
       <div id={placeOf.ask} hidden={!wasAsked(page) && !isAsking}>
         <Ask page={page} again={again} />
       </div>
       <ExplainedWords page={page} />
-      <NoneWritten page={page} />
+      {!asks && <NoneWritten page={page} />}
     </>
   );
 }
@@ -319,7 +329,7 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
     />
   );
   const record = page?.turns.length ? (
-    <Record key="record" page={page} requests={requests} narrow={isNarrow} back={back}>
+    <Record key="record" page={page} now={now} requests={requests} narrow={isNarrow} back={back}>
       {details}
     </Record>
   ) : page || !error || isNarrow ? (
@@ -361,7 +371,13 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
             <>
               <Head page={page} title={title} folder={summary?.repoRoot} now={now} />
               {page ? (
-                <Words page={page} requests={requests} again={again} isAsking={isAsking} />
+                <Words
+                  page={page}
+                  now={now}
+                  requests={requests}
+                  again={again}
+                  isAsking={isAsking}
+                />
               ) : (
                 !error && (
                   <div className="sp-says" role="status">

@@ -1,4 +1,4 @@
-import { copiedCommands, cut, inOneLine, LABELS, near } from '@salidium/core/facts';
+import { cut, inOneLine, LABELS, near } from '@salidium/core/facts';
 import type {
   ChangedFile,
   OtherChange,
@@ -15,7 +15,7 @@ import {
   useLayoutEffect,
   useRef,
 } from 'react';
-import { kindOf, many } from '../../lib/checkKind.ts';
+import { many } from '../../lib/checkKind.ts';
 import { type Finding, findingOf } from '../../lib/finding.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { Icon } from '../Icon.tsx';
@@ -25,7 +25,6 @@ import { Line } from './Line.tsx';
 import { isFold, noteOpened, turn, useRecordFold, useRecordWanted } from './moves.ts';
 import {
   Absent,
-  CopyPress,
   Go,
   keyed,
   Printed,
@@ -45,6 +44,7 @@ import {
   StartedLine,
   Unsures,
   unsureBetween,
+  unsureName,
 } from './RecordChecks.tsx';
 import { FileEntry, type FileRow, fileRows, namesOf } from './RecordFiles.tsx';
 import { isOpen } from './Step.tsx';
@@ -485,16 +485,8 @@ function UnsureLines({
   of: Parameters<typeof Unsures>[0]['of'];
   later: boolean;
 }) {
-  const { wrote, perhaps, shared = [], less } = of;
-  const files = [perhaps.length, shared.length, less?.perhaps ?? 0, less?.shared ?? 0].reduce(
-    (sum, n) => sum + n,
-  );
-  const commands = wrote.length + (less?.wrote ?? 0);
-  const name = files
-    ? `${many(files, 'file')} may have changed`
-    : `${many(commands, 'command')} may have changed files`;
   return (
-    <Line name={name} className="is-text">
+    <Line name={unsureName(of)} className="is-text">
       <div className="sp-box">
         <Unsures page={page} of={of} later={later} />
       </div>
@@ -626,71 +618,15 @@ function Limits({ page }: { page: SessionPage }) {
   );
 }
 
-/** What is known only in part, or changed elsewhere. */
-function Notes({ page }: { page: SessionPage }) {
-  const { facts, files } = page;
-  const { outside, wrote, perhaps, shared, less } = files;
-  const sentences = [
-    say.uncompared(facts),
-    say.cutOff(facts),
-    say.background(facts),
-    say.passed(files),
-    say.maybe(files),
-    say.andMore(facts.more, 'check'),
-    say.andMore(facts.less?.started ?? 0, 'check'),
-    say.andMore(facts.less?.apart ?? 0, 'check'),
-    say.andMore(facts.less?.pauses ?? 0, 'pause'),
-  ].filter((one) => one !== undefined);
-  const unsure = { wrote, perhaps, shared, less };
-  const isUnsure = facts.runs.length > 0 && !isSure(unsure);
-  const n = sentences.length + (outside ? 1 : 0) + (isUnsure && !say.maybe(files) ? 1 : 0);
-  if (!n) return null;
-  return (
-    <Line className="is-text" name={many(n, 'note')}>
-      <div className="sp-box">
-        {keyed(sentences, (one) => one).map(([key, one]) => (
-          <p key={key}>
-            <Soft text={one} />
-          </p>
-        ))}
-        {isUnsure && <Unsures page={page} of={unsure} later={false} />}
-        {outside && (
-          <>
-            <p>{say.outside(files)}</p>
-            <ul className="sp-names">
-              {outside.paths.map((path) => (
-                <li key={path}>
-                  <code>
-                    <Soft text={near(path, page)} />
-                  </code>
-                </li>
-              ))}
-            </ul>
-            <Absent n={outside.files + (outside.perhaps ?? 0) - outside.paths.length} what="file" />
-          </>
-        )}
-      </div>
-    </Line>
-  );
-}
+const Found = ({ of: { text, bad, asks } }: { of: Finding }) => (
+  <>
+    {asks && <Unseen>{'Asks: '}</Unseen>}
+    {bad ? <b className="sp-bad">{text}</b> : text}
+  </>
+);
 
-/** What runs the checks again that did not see the last changes. */
-function CopyAgain({ page }: { page: SessionPage }) {
-  const repeat = copiedCommands(say, page.facts);
-  if (!repeat) return null;
-  const isOne = !/\bcommands\b/.test(repeat.label);
-  const late = page.facts.runs.filter(({ after }) => page.facts.after[after]?.changed.length);
-  const isTests = isOne && late.length === 1 && kindOf(late[0]?.check ?? '') === 'Tests';
-  return (
-    <CopyPress className="sp-act" text={repeat.text}>
-      {isTests ? NAMES.copyTestCommand : isOne ? NAMES.copyCommand : NAMES.copyCommands}
-      <Unseen>{`, ${repeat.label}`}</Unseen>
-    </CopyPress>
-  );
-}
-
-const Found = ({ of: { text, bad } }: { of: Finding }) =>
-  bad ? <b className="sp-bad">{text}</b> : text;
+/** A longer question is set smaller, so that it takes no more than a few lines. */
+const LONG = 70;
 
 /** What the finding means for what comes now. It is one text with it, and speaks lower. */
 const Meaning = ({ of: { more } }: { of: Finding }) =>
@@ -702,12 +638,14 @@ const Meaning = ({ of: { more } }: { of: Finding }) =>
  */
 export function Record({
   page,
+  now,
   requests,
   narrow,
   back,
   children,
 }: {
   page: SessionPage;
+  now: number;
   requests: Requests;
   narrow: boolean;
   /** On a narrow window the way back to the list stands before the finding. */
@@ -725,7 +663,7 @@ export function Record({
     );
   });
   const shown = say.shown(page);
-  const finding = findingOf(page, (at) => say.moment(at, shown), say.paused(page, shown));
+  const finding = findingOf(page, now, (at) => say.moment(at, shown), say.paused(page, shown));
   const absent = absentOf(page, files);
   const works = state === 'works' && !page.paused;
   const wanted = useRecordWanted();
@@ -744,6 +682,11 @@ export function Record({
   };
   const stashes = say.stashes(facts, shown);
   const unsure = { ...page.files };
+  const { started = 0, apart = 0, pauses = 0 } = facts.less ?? {};
+  const left = [
+    say.andMore(facts.more + started + apart, 'check'),
+    say.andMore(pauses, 'pause'),
+  ].filter((one) => one !== undefined);
   return (
     <Recorded as="aside" className="sp-record sp-facts" by={placeOf.facts}>
       <h2 id={placeOf.facts} className="sr-only">
@@ -773,7 +716,7 @@ export function Record({
           {narrow ? (
             finding.more && <p className="sp-limit">{finding.more}</p>
           ) : (
-            <p className="sp-finding">
+            <p className={finding.text.length > LONG ? 'sp-finding is-long' : 'sp-finding'}>
               <Found of={finding} />
               <Meaning of={finding} />
             </p>
@@ -787,6 +730,9 @@ export function Record({
             isLoaded={isLoaded}
             load={load}
           />
+          {left.map((one) => (
+            <Line className="is-text" name={one} key={one} />
+          ))}
           {stashes && <Line className="is-text" name={stashes} />}
           {!facts.runs.length && !isSure(unsure) && (
             <UnsureLines page={page} of={unsure} later={false} />
@@ -802,11 +748,7 @@ export function Record({
               }
             />
           )}
-          <CopyAgain page={page} />
-          <div className="sp-rest">
-            <Way page={page} requests={requests} />
-            <Notes page={page} />
-          </div>
+          <Way page={page} requests={requests} />
         </div>
       </div>
     </Recorded>

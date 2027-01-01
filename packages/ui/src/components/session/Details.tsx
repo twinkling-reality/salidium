@@ -1,75 +1,130 @@
-import { copiedForAgent, copiedRecord, LABELS } from '@salidium/core/facts';
+import { copiedForAgent, copiedRecord, LABELS, near } from '@salidium/core/facts';
 import type { SessionPage } from '@salidium/protocol';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { many } from '../../lib/checkKind.ts';
 import { copyText } from '../../lib/copy.ts';
 import { downloadSessionExport } from '../../lib/sessionExport.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { useDismiss } from '../Controls.tsx';
 import { Icon } from '../Icon.tsx';
 import { NAMES } from '../names.ts';
-import { ByHand, Go, notDone, placeOf, Soft, say, useAround, useEscape } from './parts.tsx';
+import {
+  Absent,
+  ByHand,
+  goTo,
+  notDone,
+  placeOf,
+  Soft,
+  say,
+  useAround,
+  useEscape,
+} from './parts.tsx';
+import { isSure, Unsures, unsureName } from './RecordChecks.tsx';
 
-function Fact({ name, children }: { name: string; children: ReactNode }) {
+/** What is known under one name, each sentence on a line of its own. */
+function Fact({
+  name,
+  of,
+  children,
+}: {
+  name: string;
+  of: ReadonlyArray<string | undefined>;
+  children?: ReactNode;
+}) {
+  const known = of.filter((one) => one);
+  if (!known.length && !children) return null;
   return (
     <>
       <dt>{name}</dt>
-      <dd>{children}</dd>
+      <dd>
+        {known.map((one) => (
+          <p key={one}>
+            <Soft text={one ?? ''} />
+          </p>
+        ))}
+        {children}
+      </dd>
     </>
   );
 }
 
-/** What is known of the session as a whole. */
-function Facts({ page, close }: { page: SessionPage; close: () => void }) {
-  const { facts, files, way } = page;
+/** A sentence that counts something, and behind it what it counts. */
+function Counted({ says, children }: { says?: string; children: ReactNode }) {
+  return (
+    <details>
+      <summary>
+        <span>{says}</span>
+        <Icon name="down" />
+      </summary>
+      {children}
+    </details>
+  );
+}
+
+/** Files that were changed elsewhere, by name. */
+function Outside({ page }: { page: SessionPage }) {
+  const { outside } = page.files;
+  const says = say.outside(page.files);
+  if (!outside?.paths.length) return says && <p>{says}</p>;
+  return (
+    <Counted says={says}>
+      <ul className="sp-names">
+        {outside.paths.map((path) => (
+          <li key={path}>
+            <code>
+              <Soft text={near(path, page)} />
+            </code>
+          </li>
+        ))}
+      </ul>
+      <Absent n={outside.files + (outside.perhaps ?? 0) - outside.paths.length} what="file" />
+    </Counted>
+  );
+}
+
+/** What is known of the session as a whole, and what of it is known only in part. */
+function Facts({ page }: { page: SessionPage }) {
+  const { facts, files, from, to = page.last } = page;
+  const { wrote, perhaps, shared, less } = files;
   const shown = say.shown(page);
-  const [none, plan, changed, folder] = [
-    say.none(facts),
-    say.plan(facts),
-    [say.files(files.sum), say.lines(files.sum, true)].filter(Boolean).join(', '),
-    say.folder(files),
-  ];
-  const git = [
-    ...[say.branch(page), say.commits(page), say.behind(facts), say.leftOut(facts)],
-    say.pushed(page),
-  ].filter((one) => one !== undefined);
-  const { from, to = page.last } = page;
+  const git = [say.branch(page), say.commits(page), say.behind(facts), say.leftOut(facts)];
+  const sum = [say.files(files.sum), say.lines(files.sum, true)].filter(Boolean).join(', ');
+  const together = (list: ReadonlyArray<string | undefined>) => list.filter(Boolean).join(' ');
+  const unsure = { wrote, perhaps, shared, less };
+  // Without a check the record names them itself.
+  const isNamed = facts.runs.length > 0 && !isSure(unsure);
   return (
     <dl>
-      <Fact name={LABELS.agent}>
-        <Soft text={say.agent(page)} />
+      <Fact name={LABELS.agent} of={[say.agent(page)]} />
+      <Fact name={LABELS.git} of={[together([...git, say.pushed(page)])]} />
+      <Fact
+        name={LABELS.changed}
+        of={[
+          together([sum || say.noFiles(page), say.folder(files)]),
+          say.passed(files),
+          isNamed ? undefined : say.maybe(files),
+        ]}
+      >
+        {isNamed && (
+          <Counted says={say.maybe(files) ?? unsureName(unsure)}>
+            <Unsures page={page} of={unsure} later={false} />
+          </Counted>
+        )}
+        <Outside page={page} />
       </Fact>
-      {git.length > 0 && (
-        <Fact name={LABELS.git}>
-          <Soft text={git.join(' ')} />
-        </Fact>
-      )}
-      {(changed || say.noFiles(page)) && (
-        <Fact name={LABELS.changed}>
-          {changed || say.noFiles(page)}
-          {folder && ` ${folder}`}
-        </Fact>
-      )}
-      {none && <Fact name={NAMES.checks}>{none}</Fact>}
-      {plan && <Fact name={LABELS.plan}>{plan}</Fact>}
+      <Fact name={NAMES.checks} of={[say.none(facts), say.cutOff(facts), say.uncompared(facts)]} />
+      <Fact name={NAMES.background} of={[say.background(facts)]} />
+      <Fact name={LABELS.plan} of={[say.plan(facts)]} />
       {from && (
-        <Fact name={NAMES.time}>
-          {say.moment(from, shown)}
-          {to && ` to ${say.moment(to, shown)}`}
-          {say.works(page) && ` ${say.works(page)}`}
-        </Fact>
-      )}
-      {way.steps > 0 && (
-        <Fact name={LABELS.steps}>
-          {/* biome-ignore lint/a11y/useKeyWithClickEvents: the press inside of it has the keys. */}
-          {/* biome-ignore lint/a11y/noStaticElementInteractions: as above. */}
-          <span onClick={close}>
-            <Go to={placeOf.way}>
-              {way.steps}
-              <span className="sr-only">{` ${many(way.steps, 'step').replace(/^\S+ /, '')}`}</span>
-            </Go>
-          </span>
-        </Fact>
+        <Fact
+          name={NAMES.time}
+          of={[
+            together([
+              say.moment(from, shown),
+              to && `to ${say.moment(to, shown)}`,
+              say.works(page),
+            ]),
+          ]}
+        />
       )}
     </dl>
   );
@@ -209,10 +264,15 @@ export function Details({
         ref={box}
         hidden={!open}
       >
-        {page && <Facts page={page} close={close} />}
-        <div className="sp-pop-acts">
-          {page && (
-            <>
+        {page && <Facts page={page} />}
+        {page && (
+          <>
+            <div className="sp-pop-acts">
+              {say.way(page) && press(NAMES.allSteps, () => goTo(placeOf.way))}
+              {page.files.sum.files > 0 && press(NAMES.projectMap, () => openPanel('where'))}
+              {press(NAMES.rawRecord, newestRecord)}
+            </div>
+            <div className="sp-pop-acts">
               {ask && press(NAMES.askAnother, ask)}
               {press(NAMES.copyForAgent, () => copyForAgent(page), {
                 stays: true,
@@ -222,16 +282,14 @@ export function Details({
                 stays: true,
                 isDone: copied === 'facts',
               })}
-              {press(NAMES.saveFile, () => save(page), { stays: true })}
-              {press(NAMES.rawRecord, newestRecord)}
-              {page.files.sum.files > 0 && press(NAMES.projectMap, () => openPanel('where'))}
-            </>
-          )}
-          {putAway && press(isAway ? NAMES.restore : NAMES.archive, putAway)}
-        </div>
-        {page && remove && (
-          <div className="sp-pop-acts">{press(NAMES.delete, remove, { className: 'is-bad' })}</div>
+              {press(NAMES.saveSession, () => save(page), { stays: true })}
+            </div>
+          </>
         )}
+        <div className="sp-pop-acts">
+          {putAway && press(isAway ? NAMES.restore : NAMES.archive, putAway)}
+          {page && remove && press(NAMES.delete, remove, { className: 'is-bad' })}
+        </div>
         {byHand !== undefined && <ByHand text={byHand} onClose={closeByHand} />}
       </div>
       <span className="sr-only" aria-live="polite">

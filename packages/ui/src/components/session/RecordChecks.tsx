@@ -1,6 +1,6 @@
-import { copiedFailure, cut, near } from '@salidium/core/facts';
+import { copiedCommands, copiedFailure, cut, near } from '@salidium/core/facts';
 import type { After, Facts, Run, SessionPage } from '@salidium/protocol';
-import { calledOf, endOf, hasFailed, scopeOf } from '../../lib/checkKind.ts';
+import { calledOf, endOf, hasFailed, many, scopeOf } from '../../lib/checkKind.ts';
 import { NAMES } from '../names.ts';
 import { Line } from './Line.tsx';
 import { Absent, CopyPress, keyed, Printed, Raw, Soft, Some, say } from './parts.tsx';
@@ -77,10 +77,15 @@ export function CheckLine({
   isSaid?: boolean;
 }) {
   const isBad = hasFailed(run);
-  const [again, output] = [say.again(run, say.shown(page)), say.output(run)];
+  const again = say.again(run, say.shown(page));
+  // That it is the output of this run is seen. That it is more or less than that has to be said.
+  const { tail, rest, more } = run.printed ?? {};
+  const output = tail || rest || more ? say.output(run) : undefined;
   const text = run.printed?.text;
   const limits = isSaid ? [] : limitsOf(page, run);
   const held = after && say.held(after);
+  // What runs it again, where files changed after it.
+  const repeat = copiedCommands(say, { ...page.facts, runs: [run] })?.text;
   const end = endOf(run);
   return (
     <div className="sp-ln-with">
@@ -115,6 +120,11 @@ export function CheckLine({
           )}
           {text && <Printed className="sp-out-text" text={near(text, page)} />}
           <div className="sp-box-acts">
+            {repeat && (
+              <CopyPress className="sp-press" text={repeat}>
+                {NAMES.copyCommand}
+              </CopyPress>
+            )}
             {run.end === 'failed' && (
               <CopyPress className="sp-press" text={() => copiedFailure(say, page, run)}>
                 {NAMES.copyFailure}
@@ -172,6 +182,14 @@ export type Unsure = Pick<After, 'wrote' | 'perhaps' | 'shared'> & {
 export const isSure = ({ wrote, perhaps, shared = [] }: Unsure) =>
   !wrote.length && !perhaps.length && !shared.length;
 
+/** How much may have changed, as the name of what holds it. */
+export function unsureName({ wrote, perhaps, shared = [], less }: Unsure): string {
+  const files = perhaps.length + shared.length + (less?.perhaps ?? 0) + (less?.shared ?? 0);
+  return files
+    ? `${many(files, 'file')} may have changed`
+    : `${many(wrote.length + (less?.wrote ?? 0), 'command')} may have changed files`;
+}
+
 /**
  * What may have changed after a check and before the `next` one. What came after a later check came
  * after each earlier one too, so of an earlier one only the rest is left.
@@ -218,7 +236,10 @@ export function Unsures({ page, of, later }: { page: SessionPage; of: Unsure; la
     <>
       {wrote.length > 0 && (
         <>
-          <p className="sp-note">{say.wrote(wrote, later)}</p>
+          {/* Where nothing else stands beside the commands, the name of the line says it. */}
+          {perhaps.length + shared.length > 0 && (
+            <p className="sp-note">{say.wrote(wrote, later)}</p>
+          )}
           <ul className="sp-names">
             {keyed(wrote, ({ what }) => what).map(([key, one]) => (
               <li key={key}>

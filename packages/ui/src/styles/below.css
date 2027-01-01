@@ -134,8 +134,9 @@
   padding: 4px 8px 14px;
 }
 
-.sp-steps > .sp-note {
+.sp-inside.sp-steps > .sp-note {
   margin: 0 0 6px;
+  padding: 0 0 0 42px;
   color: var(--ink-3);
 }
 

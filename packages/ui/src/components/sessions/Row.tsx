@@ -68,7 +68,7 @@ export function needOf(
   group: Placed['group'],
 ): { text: string; bad?: true; isAsked?: true } | undefined {
   if (group === 'waiting')
-    return { text: row.waits?.for === 'permission' ? 'Asks for permission' : 'Waits for you' };
+    return { text: row.waits?.for === 'permission' ? 'Asks for permission' : 'Waiting for you' };
   if (group === 'holds') {
     const question = row.questions?.list[0];
     return question

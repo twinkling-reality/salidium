@@ -49,6 +49,12 @@
   text-wrap: balance;
 }
 
+.sp-finding.is-long {
+  font-size: var(--text-lead);
+  letter-spacing: -0.01em;
+  line-height: 24px;
+}
+
 .sp-track p.sp-limit {
   max-width: 276px;
   margin: -6px 0 16px;
@@ -438,21 +444,13 @@ summary.sp-ln:hover,
   box-shadow: none;
 }
 
-/* The one next step, and what is seldom asked for */
-.sp-track .sp-act {
-  margin: 12px 0 0 42px;
-}
-
-.sp-rest {
+/* All steps are asked for in the menu. Closed, nothing of them is left here. */
+.sp-all {
   margin-top: 20px;
 }
 
-.sp-rest .sp-ln {
-  color: var(--ink-3);
-}
-
-.sp-rest .sp-ln:is(:hover, [open] > *) {
-  color: var(--ink);
+.sp-all:not(:has(> [open])) {
+  display: none;
 }
 
 /* Behind the three dots */
@@ -461,7 +459,7 @@ summary.sp-ln:hover,
   top: 48px;
   right: 12px;
   z-index: 30;
-  width: 264px;
+  width: 288px;
   max-height: calc(100vh - 72px);
   padding: 12px 14px;
   border-radius: var(--r-inner);
@@ -484,7 +482,7 @@ summary.sp-ln:hover,
 
 .sp-pop dl {
   display: grid;
-  grid-template-columns: 70px minmax(0, 1fr);
+  grid-template-columns: 82px minmax(0, 1fr);
   row-gap: 6px;
   line-height: 18px;
 }
@@ -496,6 +494,49 @@ summary.sp-ln:hover,
 
 .sp-pop dd {
   overflow-wrap: anywhere;
+}
+
+/* What a sentence counts opens below it. */
+.sp-pop summary {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border-radius: var(--r-small);
+  list-style: none;
+  cursor: default;
+  transition: background-color var(--fast);
+}
+
+.sp-pop summary::-webkit-details-marker {
+  display: none;
+}
+
+.sp-pop summary:hover {
+  background: var(--wash-2);
+}
+
+.sp-pop summary .ico {
+  flex: none;
+  width: 13px;
+  height: 18px;
+  color: var(--ink-3);
+  transform: rotate(-90deg);
+  transition: transform var(--mid) var(--ease-out);
+}
+
+.sp-pop [open] > summary .ico {
+  transform: none;
+}
+
+.sp-pop details > :is(.sp-names, .sp-note) {
+  padding-top: 4px;
+  color: var(--ink-2);
+}
+
+.sp-pop details > :last-child {
+  padding-bottom: 6px;
 }
 
 .sp-pop-acts {
@@ -623,7 +664,6 @@ summary.sp-ln:hover,
     margin-top: 18px;
   }
 
-  .sp-track .sp-act,
   .sp-soft,
   .sp-pop-acts button {
     height: 36px;

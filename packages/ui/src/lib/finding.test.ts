@@ -1,11 +1,12 @@
-import { examplePages } from '@salidium/core/testing/examplePages';
+import { EXAMPLE_NOW, examplePages } from '@salidium/core/testing/examplePages';
 import type { Run, SessionPage } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { endOf, scopeOf } from './checkKind.ts';
 import { findingOf } from './finding.ts';
 
+const NOW = Date.parse(EXAMPLE_NOW);
 const clock = (at: string) => at.slice(11, 16);
-const says = (page: SessionPage) => findingOf(page, clock);
+const says = (page: SessionPage, now = NOW) => findingOf(page, now, clock);
 
 describe('the finding over the record', () => {
   it.each([
@@ -13,11 +14,11 @@ describe('the finding over the record', () => {
     ['failed', '1 of 42 tests failed.'],
     ['changedAfter', '3 files changed after the tests passed.'],
     ['talk', 'Nothing was run or changed.'],
-    ['questions', 'No check recorded.'],
-    ['permission', 'Waits for your permission since 15:52.'],
-    ['question', 'Waits for your answer since 15:33.'],
-    ['waitsAgain', 'Waits for you since 15:11.'],
-    ['atWork', 'Working. The tests are running.'],
+    ['questions', '“Should an entry without a currency be refused from now on?”'],
+    ['permission', 'Waiting for your permission since 15:52.'],
+    ['question', 'Waiting for your answer since 15:33.'],
+    ['waitsAgain', 'Waiting for you since 15:11.'],
+    ['atWork', 'The tests are running.'],
     ['atWorkLater', 'Working. 1 file changed after the tests passed.'],
     ['stopped', 'You stopped it. No check recorded.'],
     ['error', 'Ended with an error.'],
@@ -36,11 +37,11 @@ describe('the finding over the record', () => {
     expect(red).toEqual(['failed']);
   });
 
-  it('offers to check again only what is behind the files', () => {
-    const behind = Object.entries(examplePages)
-      .filter(([, { page }]) => says(page).behind)
-      .map(([name]) => name);
-    expect(behind).toEqual(['changedAfter', 'long']);
+  it('is the question of the agent for as long as the list says that it waits', () => {
+    const { page, row } = examplePages.questions;
+    expect(says(page)).toEqual({ text: `“${row.questions?.list[0]}”`, asks: true });
+    const aWeekLater = Date.parse(page.last ?? '') + 8 * 24 * 60 * 60 * 1_000;
+    expect(says(page, aWeekLater)).toEqual({ text: 'No check recorded.' });
   });
 
   it('never says that nothing changed later when a command may have changed something', () => {
@@ -78,6 +79,17 @@ describe('the finding over tests that may have run only in part', () => {
     [[ofFile, whole], 'All checks passed.'],
   ])('says so where no line does it', (runs, text) => {
     expect(over(runs, none)).toBe(text);
+  });
+
+  it('counts a changed text for people only beside changed code', () => {
+    const [code, text] = [
+      { path: 'src/a.ts', at: run.at, kind: 'code' as const },
+      { path: 'README.md', at: run.at, kind: 'text' as const },
+    ];
+    const after = (changed: Array<typeof code | typeof text>) =>
+      none.map((one) => ({ ...one, changed }));
+    expect(over([whole], after([text]))).toBe('48 tests passed.');
+    expect(over([whole], after([code, text]))).toBe('2 files changed after the tests passed.');
   });
 
   it('names the file of the tests that did not see a change', () => {
