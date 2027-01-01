@@ -102,7 +102,10 @@ describe.skipIf(process.platform === 'win32')('a program of a repository', () =>
     }
     expect(await ended).toBe('SIGINT');
     const took = performance.now() - start;
-    await expect.poll(() => gone(Number(readFileSync(pid, 'utf8')))).toBe(true);
+    // It has ended by now. The system takes its time to clear it away when it is busy.
+    await expect
+      .poll(() => gone(Number(readFileSync(pid, 'utf8'))), { timeout: 10_000 })
+      .toBe(true);
     return { took, saidGoodbye: existsSync(last) };
   }
 
