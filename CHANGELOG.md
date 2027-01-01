@@ -46,6 +46,8 @@ sessions this can take half an hour, and the pages answer meanwhile.
 
 - Settings are one list. Contrast, transparency and motion follow your system.
 - The window on a Mac is made of the system's own glass. It turns solid when you reduce transparency.
+- The menu bar, the Dock and the app switcher call the program Salidium, and its dialogs carry its mark.
+  Mission Control and VoiceOver name the window after the session that it shows.
 
 ### What went away
 

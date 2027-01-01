@@ -1,7 +1,8 @@
 /*
  * Walks through always-on mode on macOS the way a person does: from the last release to this
- * version, through a crash, a login, turning it off and taking it out. The unit tests play
- * launchctl and the Swift compiler; here both are real, and so are npx and the hook script.
+ * version, through a crash, a login, turning it off and taking it out, and through the window. The
+ * unit tests play launchctl and the Swift compiler; here both are real, and so are npx and the hook
+ * script.
  *
  *   node scripts/walk-macos-service.mjs --to salidium-X.Y.Z.tgz [--from salidium@latest] [--out DIR]
  *
@@ -51,7 +52,7 @@ const { values: options } = parseArgs({
     osascript: { type: 'string', default: REAL_OSASCRIPT },
     // For a machine where the usual port is taken.
     port: { type: 'string' },
-    walks: { type: 'string', default: 'person,name,node' },
+    walks: { type: 'string', default: 'person,name,node,window' },
     // Leaves out the last step, `salidium uninstall`.
     'keep-hooks': { type: 'boolean', default: false },
   },
@@ -704,6 +705,70 @@ function inSystemEvents(argv) {
     attempt(() => dialog().press(order.name));
     return 'null';
   }
+  const window = attempt(() => program.windows()[0]);
+  if (order.do === 'window') {
+    if (!window) return 'null';
+    ObjC.import('AppKit');
+    const screen = $.NSScreen.mainScreen.frame.size;
+    return JSON.stringify({
+      count: attempt(() => program.windows().length),
+      name: attempt(() => window.name()),
+      place: attempt(() => window.position()),
+      size: attempt(() => window.size()),
+      screen: [screen.width, screen.height],
+      isFull: attempt(() => window.attributes.byName('AXFullScreen').value()),
+      // Where the red button is, from the upper left corner of the window.
+      close: attempt(() => {
+        const [x, y] = window.buttons.whose({ subrole: 'AXCloseButton' })[0].position();
+        const [left, top] = window.position();
+        return [x - left, y - top];
+      }),
+    });
+  }
+  if (order.do === 'full')
+    attempt(() => {
+      window.attributes.byName('AXFullScreen').value = order.on;
+    });
+  if (order.do === 'dark') events.appearancePreferences.darkMode = order.on;
+  if (order.do === 'type') {
+    program.frontmost = true;
+    delay(0.3);
+    events.keystroke(order.text, { using: order.using });
+  }
+  if (order.do === 'page') {
+    // What can be pressed in the page, as VoiceOver names it. The first one with the name is pressed,
+    // or words go into the first field, with Return behind them.
+    const kinds = ['AXButton', 'AXLink', 'AXDisclosureTriangle', 'AXPopUpButton', 'AXMenuItem'];
+    const names = [];
+    const look = (parent, depth) => {
+      for (const element of attempt(() => parent.uiElements()) ?? []) {
+        const role = attempt(() => element.role());
+        if (kinds.includes(role)) {
+          const name = [element.title, element.description, element.name]
+            .map((ask) => attempt(() => ask()))
+            .filter((words, at, all) => words && all.indexOf(words) === at)
+            .join(' ');
+          names.push(name);
+          if (order.press && name.includes(order.press)) {
+            attempt(() => element.actions.byName('AXPress').perform());
+            return true;
+          }
+        } else if (role === 'AXTextField' && order.write) {
+          program.frontmost = true;
+          element.focused = true;
+          delay(0.5);
+          events.keystroke(order.write);
+          delay(0.5);
+          events.keyCode(36);
+          return true;
+        } else if (depth > 0 && look(element, depth - 1)) return true;
+      }
+      return false;
+    };
+    const pressed = look(window, 40);
+    return JSON.stringify({ pressed, names });
+  }
+  if (['full', 'dark', 'type'].includes(order.do)) return 'null';
   if (!mark) throw new Error('System Events sees no menu bar item of this process');
   const rows = () => {
     const names = mark.item.menus[0].menuItems.name();
@@ -798,6 +863,126 @@ class Menu {
     this.ask({ do: 'press', name: 'OK' });
     return dialog.texts.join(' ');
   }
+}
+
+/** The window on this Mac: opened from the menu, used, in full screen and closed again. */
+async function useTheWindow(home, version) {
+  const person = new Person(home);
+  await take('The window: open, use, full screen, close', async () => {
+    const project = (folder) => {
+      const git = (...args) => sh('/usr/bin/git', args, { cwd: folder, env: person.env() });
+      const me = ['-c', 'user.name=Sam', '-c', 'user.email=sam@example.com'];
+      git('init', '-q', '-b', 'main');
+      git('add', '.');
+      git(...me, 'commit', '-q', '-m', 'Begin');
+    };
+    writeFileSync(join(person.project, 'src/total.ts'), 'export const total = 0;\n');
+    writeFileSync(
+      join(person.project, 'src/cart.ts'),
+      "import { total } from './total';\nexport const cart = total;\n",
+    );
+    project(person.project);
+    const other = join(home, 'till');
+    mkdirSync(other);
+    writeFileSync(join(other, 'open.ts'), 'export const open = true;\n');
+    project(other);
+    must(person.type(version, '--yes', '--no-open').code === 0, 'the first start failed');
+    must(person.type(version, 'service', 'install').code === 0, 'service install failed');
+    await person.up('After service install', version);
+    const requests = ['Add the tax to the total', 'Round once at the end', 'Show the total twice'];
+    for (const request of requests) person.work(request);
+    await person.whole('Before the window opens');
+    const menu = Menu.of();
+    if (!menu) return;
+
+    const window = () => menu.ask({ do: 'window' });
+    const named = (words) =>
+      menu.patiently(20, () => {
+        const now = window();
+        return now?.name?.includes(words) ? now : undefined;
+      });
+    const press = (words) =>
+      menu.patiently(20, () => menu.ask({ do: 'page', press: words }).pressed || undefined);
+    const seePage = (when) =>
+      say(`${when}, the page offers: ${menu.ask({ do: 'page' }).names.join(' | ')}`);
+
+    menu.choose('Open Salidium');
+    must(await named('Salidium'), 'Open Salidium in the menu opens no window');
+    await sleep(2_000);
+    must(
+      JSON.stringify(menu.ask({ do: 'find' })).includes('"Salidium"'),
+      'the menu bar does not call the program Salidium',
+    );
+    seePage('After Open Salidium');
+    picture('window-1-list');
+
+    must(await press(requests[0]), 'the window does not show the session of the agent');
+    must(
+      await named(requests[0]),
+      `the window is called ${window()?.name} and not after the session it shows`,
+    );
+    await sleep(1_500);
+    seePage('In the session');
+    picture('window-2-session');
+
+    const before = window();
+    say(`The window: ${JSON.stringify(before)}`);
+    menu.ask({ do: 'full', on: true });
+    const full = await menu.patiently(20, () => {
+      const now = window();
+      const fills = now?.size?.every((side, at) => side >= now.screen[at] - 40);
+      return now?.isFull && fills ? now : undefined;
+    });
+    must(full, `the window does not fill the screen: ${JSON.stringify(window())}`);
+    await sleep(2_000);
+    picture('window-3-full-screen');
+    menu.ask({ do: 'full', on: false });
+    must(
+      await menu.patiently(20, () => window()?.isFull === false || undefined),
+      'the window does not come back from full screen',
+    );
+    await sleep(2_000);
+    picture('window-4-back');
+    const back = window();
+    must(
+      JSON.stringify(back) === JSON.stringify(before),
+      `after full screen the window is not as it was: ${JSON.stringify(back)}`,
+    );
+
+    must(await press('shop'), 'the page of the session does not lead to the code of its project');
+    await sleep(6_000);
+    seePage('In the project');
+    picture('window-5-project');
+    menu.ask({ do: 'dark', on: true });
+    await sleep(2_000);
+    picture('window-6-dark');
+    menu.ask({ do: 'dark', on: false });
+
+    must(
+      (await press('shop')) && (await press('Add Project')),
+      'the name of the project does not lead to Add Project',
+    );
+    await sleep(500);
+    picture('window-7-add');
+    menu.ask({ do: 'page', write: other });
+    must(await named('till'), 'Add Project does not open the project that was added');
+    await sleep(3_000);
+    picture('window-8-added');
+
+    menu.choose('Open Salidium');
+    await sleep(2_000);
+    must(window()?.count === 1, `Open Salidium twice leaves ${window()?.count} windows`);
+    menu.ask({ do: 'type', text: 'w', using: 'command down' });
+    must(
+      await menu.patiently(10, () => window() === null || undefined),
+      'Cmd W does not close the window',
+    );
+    must(running(item(MENU).pid), 'the menu bar program ended with its window');
+    menu.choose('Open Salidium');
+    must(await named('Salidium'), 'the window does not open a second time');
+    await person.stays(item(MENU).pid, 5);
+    must(person.type(version, 'service', 'uninstall').code === 0, 'service uninstall failed');
+  });
 }
 
 /** Start from the menu, once as it should be and once with a command that hangs. */
@@ -1193,6 +1378,11 @@ try {
     const other = join(home, 'node-user');
     mkdirSync(other);
     await nodeGoesAway(other, after);
+  }
+  if (walks.includes('window')) {
+    const window = join(home, 'window-user');
+    mkdirSync(window);
+    await useTheWindow(window, after);
   }
 } finally {
   // Whatever happened: nothing that launchd would start again stays behind.

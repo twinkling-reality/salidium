@@ -22,6 +22,27 @@ export const MACOS_MENU_LABEL = 'com.salidium.menubar';
 
 const MANIFEST_VERSION = 1 as const;
 const SWIFT_SOURCE_NAME = 'SalidiumMenuBar.swift';
+/**
+ * What the menu bar program says about itself. It has no bundle, so this is built into it: without it
+ * the menu bar, the Dock and Cmd+Tab show the name of the file. It names no identifier, because the
+ * place of the window and the settings of its page are kept under the name of the file.
+ */
+const PROGRAM_INFO = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>Salidium</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
+</dict>
+</plist>
+`;
 
 interface CommandResult {
   status: number | null;
@@ -463,6 +484,8 @@ export function prepareMacOSService(options: MacOSServiceOptions = {}): MacOSSer
     cpSync(sources.menuSource, join(staging, SWIFT_SOURCE_NAME));
     chmodSync(join(staging, SWIFT_SOURCE_NAME), 0o600);
     const menuBinary = join(staging, 'salidium-menubar');
+    const programInfo = join(staging, 'Info.plist');
+    writeFileSync(programInfo, PROGRAM_INFO, { encoding: 'utf8', mode: 0o600 });
     const compiled = resolved.run(resolved.swiftc, [
       '-swift-version',
       '5',
@@ -473,6 +496,10 @@ export function prepareMacOSService(options: MacOSServiceOptions = {}): MacOSSer
       'Foundation',
       '-framework',
       'WebKit',
+      ...['-sectcreate', '__TEXT', '__info_plist', programInfo].flatMap((word) => [
+        '-Xlinker',
+        word,
+      ]),
       join(staging, SWIFT_SOURCE_NAME),
       '-o',
       menuBinary,
