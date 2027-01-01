@@ -125,7 +125,7 @@ it('the Explorer says what the search for data flows knows when it found none', 
   await shown.unmount();
 });
 
-it('the map says how many files were not read, and which', async () => {
+it('the map says how many files were not read, and which, and how many parts it leaves out', async () => {
   const which = '1 file that may hold code (src/a.ts).';
   const text = `Not read, and in none of these numbers: ${which}`;
   const shown = await mountWithMiniDom(
@@ -137,6 +137,7 @@ it('the map says how many files were not read, and which', async () => {
         concepts: [],
         subsystems: [],
         edges: [],
+        moreSubsystems: 6,
         leftOut: { codeFiles: 1, otherFiles: 0, text },
         elapsedMs: 1,
       }}
@@ -150,5 +151,6 @@ it('the map says how many files were not read, and which', async () => {
   );
   expect(shown.html()).toContain('1 file that may hold code was not read.');
   expect(shown.html()).toContain(`Not read: ${which}`);
+  expect(shown.html()).toContain('6 smaller parts are not on this map.');
   await shown.unmount();
 });

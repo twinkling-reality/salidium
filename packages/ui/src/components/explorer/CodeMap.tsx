@@ -177,6 +177,13 @@ export function CodeMap({
           {isAll ? 'Show Fewer' : `${left} More`}
         </button>
       )}
+      {overview.moreSubsystems !== undefined && (
+        <p className="sp-note" data-testid="overview-more-parts">
+          {overview.moreSubsystems === 1
+            ? '1 smaller part is not on this map.'
+            : `${overview.moreSubsystems} smaller parts are not on this map.`}
+        </p>
+      )}
       {overview.leftOut !== undefined && overview.leftOut.codeFiles > 0 && (
         <p
           className="sp-note"

@@ -87,6 +87,8 @@ export interface GraphOverviewDto {
   subsystems: GraphSubsystemDto[];
   edges: GraphEdgeDto[];
   projected?: DualBoundLabelDto[];
+  /** So many smaller parts are not among `subsystems`. */
+  moreSubsystems?: number;
   /** Files that no number of the overview counts. */
   leftOut?: { codeFiles: number; otherFiles: number; text: string };
   elapsedMs: number;
