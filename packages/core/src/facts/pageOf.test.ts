@@ -124,6 +124,36 @@ describe('a command that the program answers itself', () => {
   });
 });
 
+describe('a notice that an older version stored as a request', () => {
+  const notice =
+    '<task-notification>\n<task-id>t1</task-id>\n<status>completed</status>\n</task-notification>';
+  const noticed: Tell = (b) => [
+    b.turnStarted(notice),
+    b.command('c9', 'npx vitest run', PASSED, { exitCode: 0 }),
+    b.turnEnded('The build is through.'),
+  ];
+
+  it('belongs to the request before it', () => {
+    const page = pageFrom((b) => [
+      b.turnStarted('Add a limit'),
+      b.turnEnded('I wait for the build.'),
+      ...noticed(b),
+      ...noticed(b),
+    ]);
+    expect(page).toMatchObject({ requests: 1, first: 'Add a limit' });
+    expect(page.turns[0]?.later.map(({ text }) => text)).toEqual(
+      Array(2).fill('The build is through.'),
+    );
+  });
+
+  it('has no words of a person where nothing stands before it', () => {
+    const page = pageFrom((b) => [...noticed(b), ...noticed(b), b.turnStarted('Now the limit')]);
+    expect(page).toMatchObject({ requests: 2, first: 'Now the limit' });
+    expect(page.turns.map(({ asked }) => asked?.text)).toEqual([undefined, 'Now the limit']);
+    expect(pageFrom(noticed).first).toBeUndefined();
+  });
+});
+
 describe('a finished request', () => {
   const { page, row } = sessionFrom((b) => [
     b.turnStarted('Add a limit to the upload. It should be 10 MB.'),

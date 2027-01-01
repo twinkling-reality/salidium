@@ -1,4 +1,5 @@
 import type { SessionSummary, SessionTrustState, SessionTrustSummary } from '@salidium/protocol';
+import { firstAsked, namedBy } from '../facts/asked.ts';
 import type { ReviewSeverity, RunState } from '../state/runState.ts';
 import { COVERS_CODE_METHODS } from '../verification/deriveVerification.ts';
 import { newestRun, ofTheFiles } from '../verification/judgeRuns.ts';
@@ -147,17 +148,9 @@ export function summarizeSession(state: RunState, now: number = Date.now()): Ses
   };
 }
 
-/** Stands for a request without a word, only a picture or a recording. It names no session. */
-const NO_WORDS = /^\s*(?:\[(?:image|audio)(?: ?#?\d+)?\]\s*)+$/i;
-
 function firstPromptTitle(state: RunState): string | undefined {
-  const prompts = state.turns.map((t) => t.prompt).filter(Boolean);
-  const p = prompts.find((prompt) => !NO_WORDS.test(prompt)) ?? prompts[0];
-  if (!p) return undefined;
-  const line =
-    p
-      .split('\n')
-      .find((l) => l.trim().length > 0)
-      ?.trim() ?? '';
+  const first = firstAsked(state.turns.map(({ prompt }) => prompt));
+  if (!first) return undefined;
+  const line = namedBy(first).split('\n').find((one) => one.trim())?.trim() ?? '';
   return line.length > 80 ? `${line.slice(0, 79)}…` : line;
 }

@@ -23,6 +23,7 @@ import { detectGitWork } from '../verification/classifyCommand.ts';
 import { beganAfter } from '../verification/judgeRuns.ts';
 import { judgeSession } from '../verification/judgeSession.ts';
 import { blocks, cut, inOneLine, opening, plain, replaced, sentences } from './answerText.ts';
+import { firstAsked, isNotice, namedBy } from './asked.ts';
 import { brokenOffIn, inBackground, onlyCalled, runningNow, wasLeft } from './background.ts';
 import { leavesBranch } from './branchMoves.ts';
 import { timesChanged } from './changes.ts';
@@ -824,6 +825,9 @@ function recordedFrom(
   return to && (!lastEventAt || to <= lastEventAt) ? to : startedAt;
 }
 
+/** Words in one line, as a title is kept. */
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+
 function pageIn(from: Read, clock: Clock, size: Size): SessionPage {
   const { state, around, requests } = from;
   const { usage } = state;
@@ -832,9 +836,14 @@ function pageIn(from: Read, clock: Clock, size: Size): SessionPage {
   const status = stateOf(from, clock, Boolean(last?.answer && !last.end));
   if (last && (status === 'works' || status === 'waits')) delete last.end;
   // What was recorded before the first request has no words.
-  const first = requests.find(({ turns }) => turns.length)?.turns[0]?.prompt.trim();
-  const given = (state.title ?? '').replace(/\s+/g, ' ').trim();
-  const begins = (first ?? '').replace(/\s+/g, ' ').toLowerCase();
+  const first = firstAsked(requests.map(({ turns }) => turns[0]?.prompt ?? ''));
+  const given = isNotice(state.title ?? '') ? '' : oneLine(state.title ?? '');
+  // A title can be the beginning of the first request, as it was stored or as it stands here.
+  const isFirst = [first, state.turns[0]?.prompt].some((text) =>
+    oneLine(text ?? '')
+      .toLowerCase()
+      .startsWith(given.replace(/…$/, '').toLowerCase()),
+  );
   const steps = stepsOf(state, state.activityOrder);
   const isTitled = steps.some(({ input }) => input.kind === 'command' && input.description);
   const ended = steps.reduce((end, { startedAt, endedAt = startedAt }) => {
@@ -849,10 +858,8 @@ function pageIn(from: Read, clock: Clock, size: Size): SessionPage {
     format: PAGE_FORMAT,
     version: String(state.revision),
     id: state.sessionId,
-    ...(given && !begins.startsWith(given.replace(/…$/, '').toLowerCase())
-      ? { name: cut(given, 300) }
-      : {}),
-    ...(first ? { first: cut(plain(opening(wordsOf(first).text)), 300) } : {}),
+    ...(given && !isFirst ? { name: cut(given, 300) } : {}),
+    ...(first ? { first: cut(plain(opening(namedBy(wordsOf(first).text))), 300) } : {}),
     ...hereOf(state),
     program: state.provider,
     ...(state.entrypoint ? { app: state.entrypoint } : {}),
