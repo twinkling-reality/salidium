@@ -736,7 +736,8 @@ function inSystemEvents(argv) {
     events.keystroke(order.text, { using: order.using });
   }
   if (order.do === 'page') {
-    // What can be pressed in the page, as VoiceOver names it. The first one with the name is pressed.
+    // What can be pressed in the page, as VoiceOver names it. The first one with the name is pressed,
+    // or words go into the first field, with Return behind them.
     const kinds = ['AXButton', 'AXLink', 'AXDisclosureTriangle', 'AXPopUpButton', 'AXMenuItem'];
     const names = [];
     const look = (parent, depth) => {
@@ -752,6 +753,14 @@ function inSystemEvents(argv) {
             attempt(() => element.actions.byName('AXPress').perform());
             return true;
           }
+        } else if (role === 'AXTextField' && order.write) {
+          program.frontmost = true;
+          element.focused = true;
+          delay(0.5);
+          events.keystroke(order.write);
+          delay(0.5);
+          events.keyCode(36);
+          return true;
         } else if (depth > 0 && look(element, depth - 1)) return true;
       }
       return false;
@@ -860,16 +869,23 @@ class Menu {
 async function useTheWindow(home, version) {
   const person = new Person(home);
   await take('The window: open, use, full screen, close', async () => {
-    const git = (...args) => sh('/usr/bin/git', args, { cwd: person.project, env: person.env() });
+    const project = (folder) => {
+      const git = (...args) => sh('/usr/bin/git', args, { cwd: folder, env: person.env() });
+      const me = ['-c', 'user.name=Sam', '-c', 'user.email=sam@example.com'];
+      git('init', '-q', '-b', 'main');
+      git('add', '.');
+      git(...me, 'commit', '-q', '-m', 'Begin');
+    };
     writeFileSync(join(person.project, 'src/total.ts'), 'export const total = 0;\n');
     writeFileSync(
       join(person.project, 'src/cart.ts'),
       "import { total } from './total';\nexport const cart = total;\n",
     );
-    const me = ['-c', 'user.name=Sam', '-c', 'user.email=sam@example.com'];
-    git('init', '-q', '-b', 'main');
-    git('add', '.');
-    git(...me, 'commit', '-q', '-m', 'Begin the shop');
+    project(person.project);
+    const other = join(home, 'till');
+    mkdirSync(other);
+    writeFileSync(join(other, 'open.ts'), 'export const open = true;\n');
+    project(other);
     must(person.type(version, '--yes', '--no-open').code === 0, 'the first start failed');
     must(person.type(version, 'service', 'install').code === 0, 'service install failed');
     await person.up('After service install', version);
@@ -941,6 +957,17 @@ async function useTheWindow(home, version) {
     await sleep(2_000);
     picture('window-6-dark');
     menu.ask({ do: 'dark', on: false });
+
+    must(
+      (await press('shop')) && (await press('Add Project')),
+      'the name of the project does not lead to Add Project',
+    );
+    await sleep(500);
+    picture('window-7-add');
+    menu.ask({ do: 'page', write: other });
+    must(await named('till'), 'Add Project does not open the project that was added');
+    await sleep(3_000);
+    picture('window-8-added');
 
     menu.choose('Open Salidium');
     await sleep(2_000);
