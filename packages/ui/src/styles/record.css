@@ -206,7 +206,7 @@ summary.sp-ln:hover,
 .sp-ln.is-check > .sp-ln-size {
   order: 1;
   align-self: start;
-  max-width: 116px;
+  max-width: 96px;
   overflow: hidden;
   font-weight: 400;
   line-height: 32px;
