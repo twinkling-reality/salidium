@@ -8,7 +8,8 @@ import type {
   ImpactPathDto,
 } from '../../api/explorerClient.ts';
 import { copyText } from '../../lib/copy.ts';
-import { NAMES } from '../names.ts';
+import { fileNames } from '../../lib/fileNames.ts';
+import { keyed, Printed } from '../session/parts.tsx';
 import { Flows } from './Flows.tsx';
 import {
   Command,
@@ -22,7 +23,7 @@ import {
   Size,
   Trouble,
 } from './parts.tsx';
-import { fileNames, placesOf } from './projectParts.ts';
+import { placesOf } from './projectParts.ts';
 
 type Answer = Awaited<ReturnType<ExplorerClient['changeReview']>>;
 
@@ -48,7 +49,6 @@ function Exports({
   repoId,
   constraints,
   isRead,
-  openCode,
   tell,
 }: {
   client: ExplorerClient;
@@ -56,7 +56,6 @@ function Exports({
   constraints: ExportedConstraintsDto | undefined;
   /** Every edit was read, so that no rule can be missing. */
   isRead: boolean;
-  openCode: OpenCode;
   tell: (text: string) => void;
 }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -65,7 +64,7 @@ function Exports({
     setSaid(text);
     tell(text);
   };
-  const rules = constraints?.constraints ?? [];
+  const { constraints: rules = [], promptText = '' } = constraints ?? {};
   return (
     <Group title="Export">
       <div className="ex-acts">
@@ -77,12 +76,12 @@ function Exports({
           title="What an agent should keep to when it goes on with these edits"
           onClick={async () => {
             setIsOpen((was) => !was);
-            if (isOpen || !constraints?.promptText) return;
-            const done = (await copyText(constraints.promptText)) === 'copied';
+            if (isOpen || !promptText) return;
+            const done = (await copyText(promptText)) === 'copied';
             say(done ? 'The rules are copied.' : 'The browser did not copy the rules.');
           }}
         >
-          {NAMES.copyForAgent}
+          Copy Agent Rules
         </button>
         {EXPORTS.map(([format, name, type]) => (
           <button
@@ -116,19 +115,12 @@ function Exports({
               {isRead ? 'These edits need none.' : 'The edits that were read need none.'}
             </p>
           )}
-          {rules.map(({ id, rule, severity, evidence }) => (
-            <Row
-              key={id}
-              className="is-text"
-              name={rule}
-              end={severity}
-              act={
-                evidence.length > 0
-                  ? () => openCode({ title: 'Rule', locs: evidence.slice(0, 3), note: rule })
-                  : undefined
-              }
-            />
-          ))}
+          {/* It is written for an agent, so it stands there as what was copied, word for word. */}
+          {rules.length > 0 && (
+            <div className="sp-box">
+              <Printed className="sp-out-text" text={promptText} name="Agent Rules" />
+            </div>
+          )}
         </div>
       )}
     </Group>
@@ -190,6 +182,30 @@ const doubtOf = ({ backend, complete, openSites }: ImpactHopDto) => {
   return complete && openSites === 0 ? undefined : 'unsure';
 };
 
+/** The names of the code in a sentence of the engine, set as code, so that none reads like a word of it. */
+function Noted({ text }: { text: string }) {
+  const [, before, names, after] =
+    /^(.* that uses? )(.+?)( (?:without a call|in another way).*)$/.exec(text) ?? [];
+  if (!names) return text;
+  return (
+    <>
+      {before}
+      {keyed(names.split(/(, | and \d+ more)/), (one) => one).map(([key, one], at) =>
+        at % 2 || !one ? one : <code key={key}>{one}</code>,
+      )}
+      {after}
+    </>
+  );
+}
+
+/** What is reached. Its part and its file stand in its label too, and the file ends the line. */
+function reachedName({ targetLabel, targetSubsystem, targetLoc }: ImpactPathDto): string {
+  const part = `${targetSubsystem} (`;
+  return targetLabel.startsWith(part) && targetLabel.endsWith(')')
+    ? targetLabel.slice(part.length, -1)
+    : targetLabel.replace(` (${targetLoc.path})`, '');
+}
+
 /** What the edits can reach, with the way there. */
 function Reached({ of, openCode }: { of: ChangeReviewDto['blastRadius']; openCode: OpenCode }) {
   const { transitiveImpactPaths: paths = [], affectedEntrypoints, notes = [] } = of;
@@ -210,14 +226,13 @@ function Reached({ of, openCode }: { of: ChangeReviewDto['blastRadius']; openCod
   return (
     <Group title="Can Be Affected" testId="review-impact-paths">
       <Few list={all}>
-        {({ targetLabel, targetLoc, hops, direction }) => (
+        {(one) => (
           <OpenRow
-            key={`${direction} ${targetLabel} ${targetLoc.path} ${targetLoc.startLine}`}
-            // The label names the file in brackets, which stands at the end of the line.
-            name={targetLabel.replace(` (${targetLoc.path})`, '')}
-            end={targetLoc.path.slice(targetLoc.path.lastIndexOf('/') + 1)}
+            key={`${one.direction} ${one.targetLabel} ${one.targetLoc.path} ${one.targetLoc.startLine}`}
+            name={reachedName(one)}
+            end={one.targetLoc.path.slice(one.targetLoc.path.lastIndexOf('/') + 1)}
           >
-            {hops.map((hop) => (
+            {one.hops.map((hop) => (
               <Row
                 key={`${hop.step} ${hop.nodeId}`}
                 testId="blast-hop-btn"
@@ -236,7 +251,7 @@ function Reached({ of, openCode }: { of: ChangeReviewDto['blastRadius']; openCod
       </Few>
       {notes.map((one) => (
         <p key={one} className="sp-note" data-testid="review-impact-note">
-          {one}
+          <Noted text={one} />
         </p>
       ))}
     </Group>
@@ -379,14 +394,14 @@ export function ChangeReviewPanel({
         </Group>
       )}
       {soundnessDeltas.length > 0 && (
-        <Group title="Unsure Calls">
+        <Group title="Untraced Uses">
           <Few list={soundnessDeltas}>
             {({ name, path, loc, beforeOpen, afterOpen }) => (
               <Row
                 key={`${name} ${path} ${loc.startLine}`}
                 name={name}
                 title={path}
-                end={`${beforeOpen} to ${afterOpen}`}
+                end={`${beforeOpen} before, ${afterOpen} now`}
                 act={() => openCode({ title: name, locs: [loc] })}
               />
             )}
@@ -415,7 +430,6 @@ export function ChangeReviewPanel({
           repoId={repoId}
           constraints={constraints}
           isRead={notRead.length === 0}
-          openCode={openCode}
           tell={tell}
         />
       )}

@@ -60,15 +60,6 @@ export function drawnOf(
   return parts.length - drawn.length <= FEW ? [...parts] : drawn;
 }
 
-/** What the files are called where their part is known: their name, or their folder too if two share it. */
-export function fileNames(paths: readonly string[]): (path: string) => string {
-  const baseOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
-  const times = new Map<string, number>();
-  for (const path of paths) times.set(baseOf(path), (times.get(baseOf(path)) ?? 0) + 1);
-  return (path) =>
-    (times.get(baseOf(path)) ?? 0) > 1 ? path.split('/').slice(-2).join('/') : baseOf(path);
-}
-
 /** So many lines of a file come at first. */
 const FIRST = 120;
 /** So many lines stand around a change. */

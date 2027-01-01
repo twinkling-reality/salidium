@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { GraphDeclDto } from '../../api/explorerClient.ts';
 import { copyText } from '../../lib/copy.ts';
+import { useScrolls } from '../../lib/useScrolls.ts';
 import { Icon } from '../Icon.tsx';
 import { NAMES } from '../names.ts';
 import { steady } from '../session/moves.ts';
@@ -35,22 +36,32 @@ export function Group({
 export function Few<T>({
   list,
   most = MOST,
+  all = list.length,
   children,
 }: {
   list: readonly T[];
   most?: number;
+  /** So many were found, when `list` holds only the first of them. */
+  all?: number;
   children: (one: T, at: number) => ReactNode;
 }) {
   const [isAll, setIsAll] = useState(false);
   // A press for one line more would take as much room as the line.
   const isCut = !isAll && list.length > most + 1;
+  const absent = all - list.length;
   return (
     <>
       {(isCut ? list.slice(0, most) : list).map(children)}
       {isCut && (
         <button type="button" className="sp-press ex-more" onClick={() => setIsAll(true)}>
-          {list.length - most} More
+          {all - most} More
         </button>
+      )}
+      {!isCut && absent > 0 && (
+        <p className="sp-note">
+          {absent} {list.length > 0 && 'more '}
+          {absent === 1 ? 'is' : 'are'} not listed.
+        </p>
       )}
     </>
   );
@@ -170,6 +181,43 @@ const textOf = (files: readonly CodeFile[]) =>
     .map(({ path, lines }) => `${path}\n${lines.map(([at, text]) => `${at}: ${text}`).join('\n')}`)
     .join('\n\n');
 
+/** The lines of one file. A long one scrolls, with the keyboard too. `fresh`: those that are new. */
+function CodeLines({
+  lines,
+  fresh,
+  name,
+}: {
+  lines: CodeFile['lines'];
+  fresh?: ReadonlySet<number>;
+  name: string;
+}) {
+  const [box, scrolls] = useScrolls<HTMLPreElement>(`${lines.length}`);
+  return (
+    <pre
+      className="sp-lines"
+      data-testid="explorer-pack-code"
+      ref={box}
+      {...(scrolls && { tabIndex: 0, role: 'group', 'aria-label': name })}
+    >
+      {lines.map(([at, text], i) => {
+        const isNew = fresh?.has(at) ?? false;
+        const before = lines[i - 1]?.[0];
+        const isAfterGap = before !== undefined && at > before + 1;
+        return (
+          <span
+            key={at}
+            data-at={at}
+            className={`${isNew ? 'is-new' : ''} ${isAfterGap ? 'is-apart' : ''}`.trim()}
+          >
+            <i>{isNew ? '+' : ' '}</i>
+            <code>{text || ' '}</code>
+          </span>
+        );
+      })}
+    </pre>
+  );
+}
+
 /** The code that is open. Lines that are not committed yet are marked. */
 export function CodeBox({ project, main }: { project: Project; main?: GraphDeclDto }) {
   const { code, review, traceFrom } = project;
@@ -197,28 +245,7 @@ export function CodeBox({ project, main }: { project: Project; main?: GraphDeclD
               <Soft text={path} />
             </code>
           </p>
-          <pre
-            className="sp-lines"
-            data-testid="explorer-pack-code"
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: a box that scrolls needs the keyboard.
-            tabIndex={0}
-          >
-            {lines.map(([at, text], i) => {
-              const isNew = fresh.get(path)?.has(at) ?? false;
-              const before = lines[i - 1]?.[0];
-              const isAfterGap = before !== undefined && at > before + 1;
-              return (
-                <span
-                  key={at}
-                  data-at={at}
-                  className={`${isNew ? 'is-new' : ''} ${isAfterGap ? 'is-apart' : ''}`.trim()}
-                >
-                  <i>{isNew ? '+' : ' '}</i>
-                  <code>{text || ' '}</code>
-                </span>
-              );
-            })}
-          </pre>
+          <CodeLines lines={lines} fresh={fresh.get(path)} name={path} />
         </div>
       ))}
       {isLoading && files.length === 0 && (

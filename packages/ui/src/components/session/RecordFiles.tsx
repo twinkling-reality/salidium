@@ -10,7 +10,6 @@ import { openStep } from './Way.tsx';
 const ALIKE = 4;
 
 const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
-const baseOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
 /** One line: a file, or several that one command changed alike. */
 export interface FileRow {
@@ -37,14 +36,6 @@ export function fileRows(
       ? list.map((file) => ({ key: file.path, at: file.at, files: [file] }))
       : [{ key, at, files: list }];
   });
-}
-
-/** What a file is called in a line. One of several with the same name has its folder before it. */
-export function namesOf(files: readonly ChangedFile[]): (path: string) => string {
-  const times = new Map<string, number>();
-  for (const { path } of files) times.set(baseOf(path), (times.get(baseOf(path)) ?? 0) + 1);
-  return (path) =>
-    (times.get(baseOf(path)) ?? 0) > 1 ? path.split('/').slice(-2).join('/') : baseOf(path);
 }
 
 export function FileLine({

@@ -37,12 +37,10 @@ export function Flows({
   total?: number;
   openCode: OpenCode;
 }) {
-  const shown = list.slice(0, MOST);
-  const more = total - shown.length;
   if (total === 0) return null;
   return (
     <Group title="Data Flows" testId="dataflow-trace-explorer">
-      <Few list={shown}>
+      <Few list={list.slice(0, MOST)} all={total}>
         {(one) => {
           const name = `${FROM[one.sourceKind]} reaches ${INTO[one.sinkKind]}`;
           const { trace, detail, path } = one;
@@ -79,7 +77,6 @@ export function Flows({
           );
         }}
       </Few>
-      {more > 0 && <p className="sp-note">{more} more are not listed.</p>}
     </Group>
   );
 }

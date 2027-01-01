@@ -1,17 +1,19 @@
-import { inOneLine } from '@salidium/core/facts';
+import { inOneLine, type RowGroup } from '@salidium/core/facts';
 import type { SessionSummary } from '@salidium/protocol';
 import { type ReactNode, useEffect, useMemo } from 'react';
 import type { GraphDeclDto } from '../../api/explorerClient.ts';
 import { ageOf } from '../../lib/age.ts';
 import { many } from '../../lib/checkKind.ts';
+import { fileNames } from '../../lib/fileNames.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { Icon } from '../Icon.tsx';
 import { NAMES } from '../names.ts';
 import { noteOpened, useRecordFold, useRecordWanted } from '../session/moves.ts';
 import { addressOf, Unseen } from '../session/parts.tsx';
+import { NEEDS_GROUPS } from '../sessions/sections.ts';
+import { useGroups } from '../sessions/useSessions.ts';
 import { CodeBox, CodeLine, Few, FileLine, Group, Row, Size, withRoom } from './parts.tsx';
 import { useFolderIds } from './place.ts';
-import { fileNames } from './projectParts.ts';
 import { filesShown, type Project, type Step } from './useProject.ts';
 
 const baseOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
@@ -30,18 +32,36 @@ function useSessionsHere(repoId: string | undefined): SessionSummary[] {
   return all.filter((one) => rootsOf(one).some((root) => ids.get(root) === repoId));
 }
 
+/** In which group of the list each session stands, so that both say the same of it. */
+function useStands(now: number): (id: string) => RowGroup | 'away' | undefined {
+  const groups = useGroups(now);
+  return useMemo(() => {
+    const all = new Map(
+      groups.flatMap(({ name, list }) => list.map(({ session }) => [session.id, name] as const)),
+    );
+    return (id) => all.get(id);
+  }, [groups]);
+}
+
 /** A session in a line, with how long ago it was. */
-function SessionLine({ of, now }: { of: SessionSummary; now: number }) {
-  const isAtWork = of.status === 'working';
+function SessionLine({
+  of,
+  now,
+  stands = 'day',
+}: {
+  of: SessionSummary;
+  now: number;
+  stands?: RowGroup | 'away';
+}) {
   const time = of.lastEventAt ?? of.startedAt;
   return (
     <Row
       name={titleOf(of)}
       href={addressOf(of.id)}
       end={
-        isAtWork ? (
+        stands === 'atWork' ? (
           <span className="sp-works" role="img" aria-label={NAMES.working} />
-        ) : of.status === 'waiting' ? (
+        ) : NEEDS_GROUPS.has(stands) ? (
           NAMES.needsYou
         ) : (
           time && ageOf(time, now)
@@ -118,8 +138,13 @@ function Changed({ project, only }: { project: Project; only?: string }) {
 
 function OfProject({ project, now }: { project: Project; now: number }) {
   const { repo, review, prefer, openView, isFollowing, follow, view } = project;
-  const here = useSessionsHere(repo?.repoId);
-  const atWork = here.filter(({ status }) => status === 'working' || status === 'waiting');
+  const standsOf = useStands(now);
+  const here = useSessionsHere(repo?.repoId).map((one) => ({ one, stands: standsOf(one.id) }));
+  // In the order of the list: first what needs the person, then what is at work.
+  const atWork = [
+    ...here.filter(({ stands }) => stands && NEEDS_GROUPS.has(stands)),
+    ...here.filter(({ stands }) => stands === 'atWork'),
+  ];
   const broken = review?.invariantReport?.violations ?? [];
   const notRead = review?.notRead ?? [];
   if (!repo) return null;
@@ -127,9 +152,9 @@ function OfProject({ project, now }: { project: Project; now: number }) {
     <>
       {atWork.length > 0 && (
         <Group title={NAMES.now}>
-          {atWork.map((one) => (
-            <SessionLine key={one.id} of={one} now={now} />
-          ))}
+          <Few list={atWork} most={5}>
+            {({ one, stands }) => <SessionLine key={one.id} of={one} now={now} stands={stands} />}
+          </Few>
         </Group>
       )}
       {broken.length > 0 && view !== 'edits' && (
@@ -189,6 +214,7 @@ function OfProject({ project, now }: { project: Project; now: number }) {
 function ChangedBy({ project, now }: { project: Project; now: number }) {
   const { sessions = [], part, partOf } = project;
   const known = useAppStore((s) => s.sessions);
+  const standsOf = useStands(now);
   const own = sessions
     .filter(({ changedFiles }) => changedFiles.some((path) => partOf(path)?.id === part?.id))
     .map((one) => ({ ...one, session: known[one.sessionId] }))
@@ -199,7 +225,7 @@ function ChangedBy({ project, now }: { project: Project; now: number }) {
       <Few list={own} most={5}>
         {({ sessionId, title, session }) =>
           session ? (
-            <SessionLine key={sessionId} of={session} now={now} />
+            <SessionLine key={sessionId} of={session} now={now} stands={standsOf(sessionId)} />
           ) : (
             <Row key={sessionId} name={inOneLine(title || sessionId)} href={addressOf(sessionId)} />
           )

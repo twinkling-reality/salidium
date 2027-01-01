@@ -25,6 +25,8 @@ interface Kind {
   title: string;
   name: (item: DiagnosticItemDto) => ReactNode;
   end?: (item: DiagnosticItemDto) => ReactNode;
+  /** What stands over its code, where the words of the engine are for those who know it. */
+  note?: (item: DiagnosticItemDto) => string;
 }
 
 /** The kinds of findings: first what a person should look at, then what only describes the code. */
@@ -36,7 +38,13 @@ const KINDS: ReadonlyArray<readonly [category: string, kind: Kind]> = [
   ['boundary-test-gap', { title: 'Without A Test', name: ({ path }) => <File path={path} /> }],
   [
     'soundness-hotspot',
-    { title: 'Hard To Follow', name: ({ title, path }) => inFile(bareIn(title), path) },
+    {
+      title: 'Untraced Uses',
+      name: ({ title, path }) => inFile(bareIn(title), path),
+      end: ({ blastRadius }) => many(blastRadius.openSites, 'use'),
+      note: ({ blastRadius: { fanIn, openSites } }) =>
+        `${many(fanIn, 'use')} found. ${openSites} more may be one, which could not be traced.`,
+    },
   ],
   [
     'complexity-churn-hub',
@@ -51,15 +59,6 @@ const KINDS: ReadonlyArray<readonly [category: string, kind: Kind]> = [
     { title: 'Extension Points', name: ({ title, path }) => inFile(nameIn(title), path) },
   ],
 ];
-
-/** How many of a kind were found and do not stand in its list, which holds `shown` of them. */
-const NotListed = ({ all, shown }: { all: number; shown: number }) =>
-  all > shown ? (
-    <p className="sp-note">
-      {all - shown} {shown > 0 && 'more '}
-      {all - shown === 1 ? 'is' : 'are'} not listed.
-    </p>
-  ) : null;
 
 /** Exports that nothing was found to use: first those of which the compiler proved it. */
 function Unused({
@@ -78,7 +77,7 @@ function Unused({
     if (count === 0) return null;
     return (
       <Group key={kind} title={title} testId={`exports-${kind}`}>
-        <Few list={list}>
+        <Few list={list} all={count}>
           {({ path, qualified, loc, reasons }) => (
             <Row
               key={`${path} ${qualified}`}
@@ -95,7 +94,6 @@ function Unused({
             />
           )}
         </Few>
-        <NotListed all={count} shown={list.length} />
       </Group>
     );
   });
@@ -163,13 +161,13 @@ export function DiagnosticsPanel({
         />
       )}
       <div data-testid="diagnostics-findings-list">
-        {KINDS.map(([category, { title, name, end }]) => {
+        {KINDS.map(([category, { title, name, end, note }]) => {
           const list = findings.filter((one) => one.category === category);
           const all = summary.byCategory[category] ?? 0;
           if (list.length === 0 && all === 0) return null;
           return (
             <Group key={category} title={title}>
-              <Few list={list}>
+              <Few list={list} all={all}>
                 {(item) => (
                   <Row
                     key={item.id}
@@ -181,13 +179,12 @@ export function DiagnosticsPanel({
                       openCode({
                         title: nameIn(item.title),
                         locs: item.locs.slice(0, 3),
-                        note: item.detail,
+                        note: note?.(item) ?? item.detail,
                       })
                     }
                   />
                 )}
               </Few>
-              <NotListed all={all} shown={list.length} />
             </Group>
           );
         })}

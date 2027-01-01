@@ -16,6 +16,7 @@ import {
   useRef,
 } from 'react';
 import { many } from '../../lib/checkKind.ts';
+import { fileNames } from '../../lib/fileNames.ts';
 import { type Finding, findingOf } from '../../lib/finding.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { Icon } from '../Icon.tsx';
@@ -46,7 +47,7 @@ import {
   unsureBetween,
   unsureName,
 } from './RecordChecks.tsx';
-import { FileEntry, type FileRow, fileRows, namesOf } from './RecordFiles.tsx';
+import { FileEntry, type FileRow, fileRows } from './RecordFiles.tsx';
 import { isOpen } from './Step.tsx';
 import { useFiles } from './useFiles.ts';
 import { Way } from './Way.tsx';
@@ -452,12 +453,14 @@ function otherEntry(page: SessionPage, of: OtherSet): Entry {
   const one = isHelper ? 'a subagent' : 'another session';
   const some = isHelper ? 'subagent' : 'other session';
   const by = known === 1 ? one : known ? many(known, some) : 'other sessions';
+  const [first, second] = list;
+  const name = first && !second && !less ? fileNames([first.path])(first.path) : undefined;
   return {
     key: `others ${at}`,
     at,
     rank: 2,
     draw: () => (
-      <Line at={at} name={`${many(list.length + less, 'file')} changed by ${by}`}>
+      <Line at={at} name={name ?? many(list.length + less, 'file')} size={`by ${by}`}>
         <Others page={page} of={of} />
       </Line>
     ),
@@ -652,6 +655,7 @@ export function Record({
     );
   });
   const shown = say.shown(page);
+  const nameOf = fileNames(files.map(({ path }) => path));
   const finding = findingOf(page, now, (at) => say.moment(at, shown), say.paused(page, shown));
   const absent = absentOf(page, files);
   const works = state === 'works' && !page.paused;
@@ -713,7 +717,7 @@ export function Record({
           {facts.runs.length > 0 && <Unseen>{`${say.lastRun(facts)}: `}</Unseen>}
           <Numbers page={page} />
           <Entries
-            entries={entriesOf(page, all, namesOf(files), absent, load)}
+            entries={entriesOf(page, all, nameOf, absent, load)}
             more={Math.max(0, more - absent.named.length - absent.more)}
             isLoaded={isLoaded}
             load={load}

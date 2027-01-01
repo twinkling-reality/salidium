@@ -16,21 +16,25 @@ const NUMBERS: ReadonlyArray<
   readonly [name: string, read: (one: DriftSnapshotDto) => string, what?: string]
 > = [
   ['Files', (one) => `${one.filesCount}`],
-  ['Links', (one) => one.avgCoupling.toFixed(2), 'How many other parts a part uses on average'],
-  ['Circles', (one) => `${one.cyclesCount}`, 'Parts that use each other in a circle'],
+  ['Links Per Part', (one) => one.avgCoupling.toFixed(2), 'How many other parts a part uses'],
+  ['Dependency Cycles', (one) => `${one.cyclesCount}`, 'Parts that use each other in a circle'],
   ['Contracts', (one) => `${one.contractCount}`, 'What the program offers to others or uses'],
   ['Broken Rules', (one) => `${one.invariantFailures}`],
 ];
 
-/** The snapshots, the newest first. A number that is not the one of the snapshot before is in ink. */
+/**
+ * The snapshots, the newest first. What never changed has no column, and a number that is not the one
+ * of the snapshot before is in ink.
+ */
 function Snapshots({ list, now }: { list: readonly DriftSnapshotDto[]; now: number }) {
+  const numbers = NUMBERS.filter(([, read], at) => at === 0 || new Set(list.map(read)).size > 1);
   return (
     <div className="ex-table">
       <table data-testid="drift-history-table">
         <thead>
           <tr>
             <th scope="col">Commit</th>
-            {NUMBERS.map(([name, , what]) => (
+            {numbers.map(([name, , what]) => (
               <th scope="col" key={name} title={what}>
                 {name}
               </th>
@@ -47,7 +51,7 @@ function Snapshots({ list, now }: { list: readonly DriftSnapshotDto[]; now: numb
                 <th scope="row">
                   <code>{one.commit.slice(0, 7)}</code>
                 </th>
-                {NUMBERS.map(([name, read]) => (
+                {numbers.map(([name, read]) => (
                   <td
                     key={name}
                     className={before && read(before) !== read(one) ? 'is-other' : undefined}

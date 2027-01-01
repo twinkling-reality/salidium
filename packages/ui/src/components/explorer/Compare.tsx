@@ -17,7 +17,8 @@ type Side = CompareResponseDto['view']['entries'][number]['active'];
 
 /** What the engine found in one of them. The file stands below where it names something in it. */
 function Found({ of: { summary, loc }, open }: { of: Side; open?: () => void }) {
-  const pieces = summary.split('`');
+  // The kind it names is that of the first one, and not of all that it counts.
+  const pieces = summary.replace(/ \(kind: [^)]*\)$/, '').split('`');
   return (
     <td>
       <p>
@@ -50,9 +51,7 @@ export function Compare({
   const [chosen, setChosen] = useState('');
   const [topic, setTopic] = useState('');
   const [isWide, setIsWide] = useState(repo.allowPersonalRecall);
-  const [isLockedHere, setIsLockedHere] = useState(false);
-  // The lock of the repository cannot be taken off for one comparison.
-  const ndaLock = isLockedHere || repo.ndaLock;
+  const { ndaLock } = repo;
   const [answer, setAnswer] = useState<CompareResponseDto>();
   const [error, setError] = useState<string>();
   const [isRunning, setIsRunning] = useState(false);
@@ -145,27 +144,19 @@ export function Compare({
             </>
           ) : (
             <p className="ex-none" role="status">
-              {NAMES.nothingToCompare}
+              {ndaLock
+                ? 'The NDA lock of this project keeps it apart from all others.'
+                : NAMES.nothingToCompare}
             </p>
           )}
-          <label className="ex-check">
-            <input
-              type="checkbox"
-              checked={isWide}
-              onChange={(event) => setIsWide(event.target.checked)}
-            />
-            Personal Projects Too
-          </label>
-          {(hasOthers || ndaLock) && (
+          {!ndaLock && (
             <label className="ex-check">
               <input
                 type="checkbox"
-                checked={ndaLock}
-                disabled={repo.ndaLock}
-                data-testid="compare-nda-toggle"
-                onChange={(event) => setIsLockedHere(event.target.checked)}
+                checked={isWide}
+                onChange={(event) => setIsWide(event.target.checked)}
               />
-              NDA Lock
+              Personal Projects Too
             </label>
           )}
           {hasOthers && (

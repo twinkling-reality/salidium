@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GraphOverviewDto, GraphSubsystemDto } from '../../api/explorerClient.ts';
 import { many } from '../../lib/checkKind.ts';
+import { fileNames } from '../../lib/fileNames.ts';
 import { bringIntoSight } from '../session/moves.ts';
 import { layOut, type MapWire } from './mapLayout.ts';
-import { drawnOf, fileNames } from './projectParts.ts';
+import { drawnOf } from './projectParts.ts';
 
 /** The type of the page, by which a box is as wide as its longest name. */
 const [LETTER, SMALL_LETTER, ASIDE] = [7.2, 7.25, 26];
