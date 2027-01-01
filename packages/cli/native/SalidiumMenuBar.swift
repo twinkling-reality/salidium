@@ -385,6 +385,7 @@ private final class AppDelegate: NSObject,
     private var timer: Timer?
     private var mainWindow: NSWindow?
     private var webView: WKWebView?
+    private var nameWatch: NSKeyValueObservation?
     private var activeEndpoint: DaemonEndpoint?
     private var lastWindowTarget: WindowTarget = .root
     /*
@@ -1464,6 +1465,12 @@ private final class AppDelegate: NSObject,
 
         mainWindow = createdWindow
         webView = createdWebView
+        // The page takes the name of each session that it shows, without being loaded again. The
+        // window shows no title, but Mission Control, the Window menu and VoiceOver say it.
+        nameWatch = createdWebView.observe(\.title, options: [.new]) { [weak createdWindow] page, _ in
+            let name = page.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            createdWindow?.title = name.isEmpty ? "Salidium" : name
+        }
         activeEndpoint = endpoint
 
         createdWebView.load(URLRequest(url: url))
@@ -1478,6 +1485,7 @@ private final class AppDelegate: NSObject,
      * leaves `Cmd+Tab` and the Dock until the window is opened again.
      */
     private func releaseWindow() {
+        nameWatch = nil
         if let activeWebView = webView {
             activeWebView.stopLoading()
             activeWebView.navigationDelegate = nil
@@ -1513,15 +1521,6 @@ private final class AppDelegate: NSObject,
 
     @objc private func reloadWebView() {
         webView?.reload()
-    }
-
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if let title = webView.title?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !title.isEmpty {
-            mainWindow?.title = title
-        } else {
-            mainWindow?.title = "Salidium"
-        }
     }
 
     func webView(_ webView: WKWebView,
