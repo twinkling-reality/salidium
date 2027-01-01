@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest';
 import type { ExplorerClient, RepoDiagnosticsDto } from '../../api/explorerClient.ts';
 import { mountWithMiniDom } from '../../testing/miniDom.ts';
+import { NAMES } from '../names.ts';
+import { CodeMap } from './CodeMap.tsx';
 import { DiagnosticsPanel } from './DiagnosticsPanel.tsx';
-import { DEFAULT_EXPLORER_PREFS } from './explorerPrefs.ts';
-import { UnderstandPanel } from './UnderstandPanel.tsx';
 
 const loc = { sourceId: 'a', commit: 'b', path: 'src/z.js', startLine: 3, endLine: 3 };
 
@@ -76,10 +76,11 @@ it('the Explorer counts what it does not list', async () => {
     .html()
     .replace(/<[^>]*>/g, ' ')
     .replace(/\s+/g, ' ');
-  expect(text).toContain('41 to look at, 16 that describe the code, 1 listed');
-  expect(text).toContain('Boundary dataflow (41)');
+  expect(text).toContain('Data Flows');
   expect(text).toContain('40 more are not listed.');
-  expect(text).toContain('56 not listed');
+  // Of these kinds none came, and they are not left out for that.
+  expect(text).toMatch(/Extension Points 12 are not listed\./);
+  expect(text).toMatch(/Hotspots 4 are not listed\./);
   await shown.unmount();
 });
 
@@ -119,17 +120,16 @@ it('the Explorer says what the search for data flows knows when it found none', 
       onOpenPack={() => undefined}
     />,
   );
-  expect(shown.html()).toContain(`No data flow was found. ${scope}`);
+  expect(shown.html()).toContain(NAMES.nothingFound);
+  expect(shown.html()).toContain(scope);
   await shown.unmount();
 });
 
-it('the map says which files are in none of its numbers', async () => {
-  const text = 'Not read, and in none of these numbers: 1 file that may hold code (src/a.ts).';
-  const nothing = () => undefined;
+it('the map says how many files were not read, and which', async () => {
+  const which = '1 file that may hold code (src/a.ts).';
+  const text = `Not read, and in none of these numbers: ${which}`;
   const shown = await mountWithMiniDom(
-    <UnderstandPanel
-      client={{} as ExplorerClient}
-      repoId="a"
+    <CodeMap
       overview={{
         sourceId: 'a',
         commit: 'b',
@@ -140,24 +140,15 @@ it('the map says which files are in none of its numbers', async () => {
         leftOut: { codeFiles: 1, otherFiles: 0, text },
         elapsedMs: 1,
       }}
-      loading={false}
-      prefs={DEFAULT_EXPLORER_PREFS}
-      mapLens="structure"
-      selectedNodeId={null}
-      selectedFolderPrefix={null}
-      expandedNode={null}
-      expandLoading={false}
-      activeTrace={null}
-      traceStepIdx={0}
-      onSelectNode={nothing}
-      onInspectFolder={nothing}
-      onInspectFile={nothing}
-      onTraceSymbol={nothing}
-      onStepTrace={nothing}
-      onCloseTrace={nothing}
-      onOpenPack={nothing}
+      names={new Map()}
+      changed={new Map()}
+      touched={false}
+      way={new Set()}
+      flashing={new Set()}
+      choose={() => undefined}
     />,
   );
-  expect(shown.html()).toContain(text);
+  expect(shown.html()).toContain('1 file that may hold code was not read.');
+  expect(shown.html()).toContain(`Not read: ${which}`);
   await shown.unmount();
 });

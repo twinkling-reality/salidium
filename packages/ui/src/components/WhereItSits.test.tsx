@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient } from '../api/client.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { mountWithMiniDom } from '../testing/miniDom.ts';
+import { NAMES } from './names.ts';
 import { RepoAccessCard, shellWord } from './RepoAccessCard.tsx';
 import { AroundPages } from './session/parts.tsx';
 import {
@@ -207,7 +208,7 @@ describe('WhereItSits', () => {
     expect(out).toContain('imports 1 file, imported by 2 files');
     expect(out).toContain('Imports money.ts packages/core/src line 3, by its shortened path');
     expect(out).toContain(
-      'Imported by checkout.ts packages/app/src line 3, by the exports in package.json',
+      'Imported By checkout.ts packages/app/src line 3, by the exports in package.json',
     );
     expect(out).toContain(
       'pay.test.ts packages/core/src also changed, probably a test, line 3, by its JavaScript path',
@@ -269,9 +270,9 @@ describe('WhereItSits', () => {
     expect(out).not.toContain('never your working tree');
     expect(shellWord('/work/acme')).toBe('/work/acme');
     expect(shellWord("/work/it's")).toBe(`'/work/it'\\''s'`);
-    expect(out).toContain('Allow this repository');
+    expect(out).toContain('Allow Repository');
     const withoutPress = inPages(<WhereItSits links={links} again={() => {}} />);
-    expect(text(renderToStaticMarkup(withoutPress))).not.toContain('Allow this repository');
+    expect(text(renderToStaticMarkup(withoutPress))).not.toContain('Allow Repository');
   });
 
   it('says why a repository has no map, and never claims a revision it did not see', () => {
@@ -375,7 +376,7 @@ describe('the project map in the program', () => {
       inPages(<WhereItSitsPanel sessionId="sess-1" changedKey="1" />),
     );
     const press = () =>
-      act(async () => panel.findButtonByText('Allow this repository')?.dispatchClick());
+      act(async () => panel.findButtonByText('Allow Repository')?.dispatchClick());
     await press();
     expect(panel.html()).toContain('Not allowed. the folder is gone');
     expect(sessionLinks).toHaveBeenCalledTimes(1);
@@ -395,7 +396,7 @@ describe('the project map in the program', () => {
       await mounted.unmount();
       return html;
     };
-    const offers = ['Allow this repository', 'map allow', 'Copy as a request for an agent'];
+    const offers = ['Allow Repository', 'map allow', NAMES.copyCommand];
     const own = await card();
     for (const offer of offers) expect(own).toContain(offer);
     useAppStore.setState({ authRealm: 'companion-readonly' });

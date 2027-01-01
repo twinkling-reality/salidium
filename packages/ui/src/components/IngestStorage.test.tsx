@@ -121,7 +121,7 @@ describe('the tools on this machine', () => {
 
   it('stand in Settings with what they recorded', () => {
     expect(shown({ discovered: true, reachable: true, totalCostUsd: 12.5 })).toBe(
-      'Tools on this machineSeorak$12.50 spent',
+      'Other ToolsSeorak$12.50 spent',
     );
   });
 
@@ -169,14 +169,14 @@ describe('an agent in Settings', () => {
     const click = (name: string, detail: number) =>
       act(async () => page.findButtonByText(`${name} Claude Code`)?.dispatchClick(detail));
     await click('Disconnect', 1);
-    await click('Confirm disconnect?', 2);
+    await click('Confirm Disconnect', 2);
     expect(disconnectHooks).not.toHaveBeenCalled();
-    await click('Confirm disconnect?', 1);
+    await click('Confirm Disconnect', 1);
     expect(disconnectHooks).toHaveBeenCalledExactlyOnceWith('claude-code');
     await page.unmount();
   });
 
-  it('cancels Confirm disconnect on Escape before closing Settings', async () => {
+  it('cancels Confirm Disconnect on Escape before closing Settings', async () => {
     const closePanel = vi.fn();
     const agent = { id: 'claude-code', displayName: 'Claude Code', hookStatus: 'configured' };
     function WithPanel() {
@@ -185,9 +185,9 @@ describe('an agent in Settings', () => {
     }
     const page = await mountWithMiniDom(<WithPanel />);
     await act(async () => page.findButtonByText('Disconnect Claude Code')?.dispatchClick(1));
-    expect(page.findButtonByText('Confirm disconnect? Claude Code') !== undefined).toBe(true);
+    expect(page.findButtonByText('Confirm Disconnect Claude Code') !== undefined).toBe(true);
     await act(async () => closeLast());
-    expect(page.findButtonByText('Confirm disconnect? Claude Code') === undefined).toBe(true);
+    expect(page.findButtonByText('Confirm Disconnect Claude Code') === undefined).toBe(true);
     expect(page.findButtonByText('Disconnect Claude Code') !== undefined).toBe(true);
     expect(closePanel).not.toHaveBeenCalled();
     await page.unmount();

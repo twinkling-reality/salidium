@@ -413,28 +413,7 @@ describe('atomic theme transitions', () => {
     expect(document.documentElement.dataset.theming).toBeUndefined();
   });
 
-  it('persists and applies appearance preferences, higher contrast, and unified settings tabs', () => {
-    const callbacks: FrameRequestCallback[] = [];
-    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
-      callbacks.push(cb);
-      return callbacks.length;
-    });
-    vi.stubGlobal('cancelAnimationFrame', vi.fn());
-
-    useAppStore.getState().setAppearance({
-      surface: 'paper',
-      accent: 'ember',
-      expression: 'vivid',
-      density: 'compact',
-      contrast: 'high',
-    });
-
-    expect(document.documentElement.dataset.surface).toBe('paper');
-    expect(document.documentElement.dataset.accent).toBe('ember');
-    expect(document.documentElement.dataset.expression).toBe('vivid');
-    expect(document.documentElement.dataset.density).toBe('compact');
-    expect(document.documentElement.dataset.contrast).toBe('high');
-
+  it('opens the part of Settings that is asked for, and a paired device only its own', () => {
     // Companion read-only users stay limited to Appearance tab
     useAppStore.setState({ authRealm: 'companion-readonly' });
     useAppStore.getState().openSettings('storage');
@@ -451,14 +430,5 @@ describe('atomic theme transitions', () => {
 
     useAppStore.getState().closeSettings();
     expect(useAppStore.getState().settingsOpen).toBe(false);
-
-    // Reset restores defaults and clears non-default dataset attributes
-    useAppStore.getState().resetAppearance();
-    expect(document.documentElement.dataset.theme).toBeUndefined();
-    expect(document.documentElement.dataset.surface).toBeUndefined();
-    expect(document.documentElement.dataset.accent).toBeUndefined();
-    expect(document.documentElement.dataset.expression).toBeUndefined();
-    expect(document.documentElement.dataset.density).toBeUndefined();
-    expect(document.documentElement.dataset.contrast).toBeUndefined();
   });
 });

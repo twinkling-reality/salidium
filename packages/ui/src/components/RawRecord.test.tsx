@@ -49,7 +49,10 @@ async function opened(at: string) {
     ...shown,
     answer: (seq: number, text: string, instead?: { raw: null; reason: string }) =>
       act(async () => waiting.get(`e${seq}`)?.({ ...entry(seq, text), ...instead })),
-    press: (name: string) => act(async () => shown.findButtonByText(name)?.dispatchClick()),
+    press: (name: string) =>
+      act(async () =>
+        (shown.findButtonByText(name) ?? shown.findByAttr('aria-label', name))?.dispatchClick(),
+      ),
   };
 }
 
@@ -65,7 +68,7 @@ describe('the raw record', () => {
     await record.answer(2, 'Make it round');
     expect(record.html()).toContain('Make it round');
     expect(record.html()).not.toContain('written: Make it round');
-    await record.press('As the agent wrote it');
+    await record.press('Written By Agent');
     expect(record.html()).toContain('written: Make it round');
     expect(record.html()).toContain('s1.jsonl:10');
     await record.unmount();
@@ -75,7 +78,7 @@ describe('the raw record', () => {
     vi.stubGlobal('HTMLTextAreaElement', class {});
     const record = await opened('e2');
     await record.answer(2, 'Make it round');
-    const written = 'As the agent wrote it';
+    const written = 'Written By Agent';
     await record.press(written);
     const arrow = (key: string) =>
       act(async () => void record.findButtonByText(written)?.dispatchKey(key));
@@ -98,7 +101,7 @@ describe('the raw record', () => {
   ])('says in plain words why the line of the agent is missing: %s', async (reason, words) => {
     const record = await opened('e2');
     await record.answer(2, 'Make it round', { raw: null, reason });
-    await record.press('As the agent wrote it');
+    await record.press('Written By Agent');
     expect(record.html()).toContain(words);
     await record.unmount();
   });
@@ -106,9 +109,9 @@ describe('the raw record', () => {
   it('goes to the entry before and after, and an answer that comes late does not take its place', async () => {
     const record = await opened('e2');
     await record.answer(2, 'the second');
-    await record.press('Next entry');
+    await record.press('Next Entry');
     expect(useAppStore.getState().rawOpen?.eventId).toBe('e3');
-    await record.press('Previous entry');
+    await record.press('Previous Entry');
     // Its neighbours are not known yet, so it stays at the third.
     expect(useAppStore.getState().rawOpen?.eventId).toBe('e3');
     await act(async () => useAppStore.getState().openRaw(SESSION, 'e1'));

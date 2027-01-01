@@ -28,7 +28,7 @@ async function shown(notRead: ChangeReviewDto['notRead'], dirty: boolean): Promi
   );
   await vi.waitFor(async () => {
     await act(async () => undefined);
-    expect(page.html()).toContain('Changed files');
+    expect(page.html()).toContain('explorer-review-panel');
   });
   const html = page.html();
   await page.unmount();
@@ -38,8 +38,8 @@ async function shown(notRead: ChangeReviewDto['notRead'], dirty: boolean): Promi
 it('a folder without an edit is clean', async () => {
   const html = await shown([], false);
   expect(html).toContain('Clean working tree');
-  expect(html).toContain('Working tree matches committed HEAD.');
-  expect(html).not.toContain('not read');
+  expect(html).toContain('No changes since the last commit.');
+  expect(html).not.toContain('Not Fully Read');
 });
 
 it('an edit that could not be read is named, and nothing says that the folder is clean', async () => {
@@ -51,8 +51,9 @@ it('an edit that could not be read is named, and nothing says that the folder is
     true,
   );
   expect(html).not.toContain('Clean working tree');
-  expect(html).not.toContain('Working tree matches committed HEAD.');
-  expect(html).toContain('Not read to the end (2)');
+  expect(html).not.toContain('No changes since the last commit.');
+  expect(html).toContain('No edit that could be read.');
+  expect(html).toContain('Not Fully Read');
   expect(html).toContain('src/a.ts');
   expect(html).toContain('not UTF-8 text');
   expect(html).toContain('git status failed');
@@ -61,7 +62,7 @@ it('an edit that could not be read is named, and nothing says that the folder is
 it('files that are missing in the index are named, and the folder without an edit stays clean', async () => {
   const reason = '3 files of this repository are missing in the index of names';
   const html = await shown([{ path: null, reason }], false);
-  expect(html).toContain('Working tree matches committed HEAD.');
-  expect(html).toContain('Not read to the end (1)');
+  expect(html).toContain('No changes since the last commit.');
+  expect(html).toContain('Not Fully Read');
   expect(html).toContain(reason);
 });

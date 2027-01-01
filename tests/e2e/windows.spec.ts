@@ -2,10 +2,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { LABELS } from '../../packages/core/dist/facts/index.js';
 import { EventBuilder } from '../../packages/core/dist/testing/eventBuilders.js';
 import { startDaemon } from '../../packages/daemon/dist/index.js';
+import { NAMES } from '../../packages/ui/src/components/names.ts';
 import { expect, openAddress, pageAddress, test, turn } from './fixtures.ts';
 
 /*
@@ -15,7 +16,13 @@ import { expect, openAddress, pageAddress, test, turn } from './fixtures.ts';
 
 test.use({ ownDaemon: true });
 
-const press = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const press = (page: Page | Locator, name: string) =>
+  page.getByRole('button', { name, exact: true });
+/** Opens the details of the session and presses what stands there. */
+const choose = async (page: Page, name: string) => {
+  await press(page, NAMES.details).click();
+  await press(page.getByRole('dialog', { name: NAMES.details, exact: true }), name).click();
+};
 
 test('the ninth window shows its session, and the first one still archives', async ({
   context,
@@ -42,14 +49,15 @@ test('the ninth window shows its session, and the first one still archives', asy
 
   const [first, second] = windows as [Page, Page];
   await turn(first, 'visible');
-  await press(first, LABELS.putAway).click();
+  await choose(first, NAMES.archive);
   await expect(first.locator('.sp-notice')).not.toBeEmpty();
-  await expect(press(first, LABELS.takeBack)).toBeVisible();
+  await expect(press(first.locator('.sp-notice'), NAMES.restore)).toBeVisible();
 
   // This one heard nothing of it. As soon as it is seen, it asks.
-  await expect(press(second, LABELS.putAway)).toBeAttached();
+  await press(second, NAMES.details).click();
+  await expect(press(second, NAMES.archive)).toBeVisible();
   await turn(second, 'visible');
-  await expect(press(second, LABELS.takeBack)).toBeVisible();
+  await expect(press(second, NAMES.restore)).toBeVisible();
 });
 
 test('a list that nobody saw for a while stands in order when it is seen again', async ({
@@ -68,6 +76,10 @@ test('a list that nobody saw for a while stands in order when it is seen again',
   for (const id of ids) goesOn(id, `Begin with ${id}.`);
   await page.clock.install();
   await openAddress(page, pageAddress(daemon));
+  await expect(page.locator('main h2').first()).toBeVisible();
+  // Another test can have left sessions at work, and of a long project only eight rows stand open.
+  const more = page.locator('.sp-others:not([open]) > summary').filter({ hasText: 'More' });
+  while (await more.count()) await more.first().click();
   await expect.poll(order).toEqual([c, b, a]);
 
   // Somebody looks at it, with the keyboard on a row.
@@ -136,7 +148,7 @@ test('after a new start one window gets the new key, and the others go on where 
     const gate = (page: Page) => page.locator('.gate-title');
     const folds = (page: Page) =>
       page
-        .locator('main details')
+        .locator('.sp-record details')
         .evaluateAll((all) => all.map((one) => 'open' in one && one.open));
 
     const list = await open('#/');
@@ -147,14 +159,23 @@ test('after a new start one window gets the new key, and the others go on where 
     // The gate is a `main` of its own, in front of the page that rests.
     const main = session.locator('main.sp-session');
     await expect(main).toContainText('is rounded to whole cents now');
-    await session.getByRole('tab', { name: /Files/ }).click();
-    await main.locator('summary').first().click();
-    await main.evaluate((one) => one.scrollTo(0, 120));
-    await expect(main).toHaveJSProperty('scrollTop', 120);
+    // On a narrow window the record is one line over the words.
+    const line = session.locator('.sp-finding[aria-expanded="false"]');
+    if (await line.isVisible()) await line.click();
+    await session.locator('#changed summary').first().click();
+    // The record scrolls by itself, beside the words.
+    const track = session.locator('.sp-record .sp-track');
+    const down = () =>
+      track.evaluate((one) => {
+        one.scrollTo(0, 80);
+        return one.scrollTop;
+      });
+    // The file opens with motion, and only then the record is long enough.
+    await expect.poll(down).toBe(80);
+    await expect(track).toHaveJSProperty('scrollTop', 80);
     const before = await folds(session);
     expect(before).toContain(true);
-    await press(session, LABELS.more).click();
-    await session.getByRole('menuitem', { name: LABELS.delete }).click();
+    await choose(session, NAMES.delete);
     await expect(session.getByRole('alertdialog')).toBeVisible();
     // This one hears nothing, like a window that rests.
     const deaf = await context.newPage();
@@ -178,10 +199,9 @@ test('after a new start one window gets the new key, and the others go on where 
     await expect(word).toHaveValue('cents');
     await expect(list.locator('mark')).toHaveText(['cents']);
     await expect(gate(session)).toHaveCount(0);
-    await expect(main).toContainText('part-0.ts');
+    await expect(session.locator('.sp-record')).toContainText('part-0.ts');
     expect(await folds(session)).toEqual(before);
-    await expect(main).toHaveJSProperty('scrollTop', 120);
-    await session.getByRole('tab', { name: /Overview/ }).click();
+    await expect(track).toHaveJSProperty('scrollTop', 80);
     await expect(main).toContainText('is rounded to whole cents now');
     await expect(session.getByRole('alertdialog')).toHaveCount(0);
 

@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 import { LABELS, wordsIn } from '../../packages/core/dist/facts/index.js';
 import { type ExamplePage, examplePages } from '../../packages/core/dist/testing/examplePages.js';
 import type { WayHelper, WayStep } from '../../packages/protocol/dist/index.js';
+import { NAMES } from '../../packages/ui/src/components/names.ts';
 import {
   answerWith,
   type BrowserDaemon,
@@ -15,6 +16,8 @@ import {
 const { changedAfter, failed, long, numbers, odd, passed, requests, withheld } = examplePages;
 const say = wordsIn(undefined);
 const main = (page: Page) => page.locator('main');
+/** What Salidium recorded, beside the words. On a narrow window it is one line over them. */
+const record = (page: Page) => page.locator('.sp-record');
 const at = (page: Page, place: string) => page.locator(`[id="${place}"]`);
 const file = (page: Page, path: string) => at(page, `file-${encodeURIComponent(path)}`);
 const step = (page: Page, id: string) => at(page, `step-${encodeURIComponent(id)}`);
@@ -57,23 +60,34 @@ async function openPage(page: Page, daemon: BrowserDaemon, example: ExamplePage)
   return { answers, show: daemonAnswers.show };
 }
 
-/** Opens every fold, also those inside others and those that come with a press. */
-async function openAll(page: Page) {
-  await expect(async () => {
-    const closed = await page.evaluate(() => {
-      const folds = document.querySelectorAll<HTMLElement>(
-        '.sp-below details:not([open]) > summary',
-      );
-      for (const fold of folds) fold.click();
-      return folds.length;
-    });
-    expect(closed).toBe(0);
-  }).toPass();
+/** Brings out the lines of the record where only what they came to stands there. */
+async function bringOut(page: Page) {
+  const lines = record(page).locator('.sp-track');
+  if (await lines.isVisible()) return;
+  await record(page).locator('.sp-finding').click();
+  await expect(lines).toBeVisible();
 }
 
-/** What axe finds in the lower half of the page. */
+/** Opens all steps, to which the menu leads. */
+async function openSteps(page: Page) {
+  await page.getByRole('button', { name: NAMES.details, exact: true }).click();
+  await page.getByRole('button', { name: NAMES.allSteps, exact: true }).click();
+  await expect(page.locator('#way .sp-ledger').first()).toBeVisible();
+}
+
+/** The record has two faces: its own lines, and all steps in their place. */
+const FACES = { 'the record': bringOut, 'all steps': openSteps };
+
+/** Opens every fold that is seen, also those inside others and those that come with a press. */
+async function openAll(page: Page) {
+  const closed = record(page).locator('details:not([open])').filter({ visible: true });
+  if ((await closed.count()) > 0) await page.keyboard.press('a');
+  await expect(closed).toHaveCount(0);
+}
+
+/** What axe finds in the record. */
 async function faults(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).include('.sp-below').analyze();
+  const { violations } = await new AxeBuilder({ page }).include('.sp-record').analyze();
   return violations.map(({ id, nodes }) => `${id}: ${nodes[0]?.html}`);
 }
 
@@ -85,36 +99,41 @@ for (const [name, example] of Object.entries({
   withheld,
   changedAfter,
 }))
-  test(`below the answer, ${name} fits at every width with everything open, in every light`, async ({
-    page,
-    daemon,
-  }) => {
-    test.slow();
-    await openPage(page, daemon, example);
-    await openAll(page);
-    for (const width of WIDTHS) {
-      await page.setViewportSize({ width, height: 900 });
-      const over = await page.evaluate(() =>
-        Array.from(document.querySelectorAll('.sp-below *'))
-          .filter((one) => {
-            const { left, right, width } = one.getBoundingClientRect();
-            return width > 0 && !one.closest('pre') && (left < -1 || right > innerWidth + 1);
-          })
-          .map((one) => `${one.className} ${one.textContent?.slice(0, 40)}`),
-      );
-      expect(over, `${width} wide`).toEqual([]);
-      expect(await faults(page), `${width} wide`).toEqual([]);
-    }
-    // The colours are the same at every width.
-    for (const [colorScheme, contrast] of [
-      ['dark', 'no-preference'],
-      ['light', 'more'],
-      ['dark', 'more'],
-    ] as const) {
-      await page.emulateMedia({ colorScheme, contrast });
-      expect(await faults(page), `${colorScheme}, contrast ${contrast}`).toEqual([]);
-    }
-  });
+  for (const [face, bring] of Object.entries(FACES))
+    test(`${face} of ${name} fits at every width with everything open, in every light`, async ({
+      page,
+      daemon,
+    }) => {
+      test.slow();
+      // Without motion the colours are those of the other light at once.
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await openPage(page, daemon, example);
+      await bring(page);
+      await openAll(page);
+      for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: 900 });
+        await bringOut(page);
+        const over = await page.evaluate(() =>
+          Array.from(document.querySelectorAll('.sp-record *'))
+            .filter((one) => {
+              const { left, right, width } = one.getBoundingClientRect();
+              return width > 0 && !one.closest('pre') && (left < -1 || right > innerWidth + 1);
+            })
+            .map((one) => `${one.className} ${one.textContent?.slice(0, 40)}`),
+        );
+        expect(over, `${width} wide`).toEqual([]);
+        expect(await faults(page), `${width} wide`).toEqual([]);
+      }
+      // The colours are the same at every width.
+      for (const [colorScheme, contrast] of [
+        ['dark', 'no-preference'],
+        ['light', 'more'],
+        ['dark', 'more'],
+      ] as const) {
+        await page.emulateMedia({ colorScheme, contrast, reducedMotion: 'reduce' });
+        expect(await faults(page), `${colorScheme}, contrast ${contrast}`).toEqual([]);
+      }
+    });
 
 test('with the wide spacing of a reader no word stands over what is beside it', async ({
   page,
@@ -123,38 +142,44 @@ test('with the wide spacing of a reader no word stands over what is beside it', 
   await page.setViewportSize({ width: 320, height: 800 });
   for (const example of [long, odd]) {
     await openPage(page, daemon, example);
-    await openAll(page);
     // The spacing that a page has to bear, by WCAG 1.4.12.
     await page.addStyleTag({
       content: '.sp * { letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }',
     });
-    const over = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('.sp-main :is(summary, .sp-cmd) > :not(time)'))
-        .filter((one) => {
-          const { display, overflowX } = getComputedStyle(one);
-          const isBox = display !== 'inline' && display !== 'none' && overflowX === 'visible';
-          return isBox && one.scrollWidth > one.clientWidth + 1;
-        })
-        .map((one) => `${one.className} ${one.textContent?.slice(0, 40)}`),
-    );
-    expect(over, example.page.id).toEqual([]);
+    for (const [face, bring] of Object.entries(FACES)) {
+      await bring(page);
+      await openAll(page);
+      const over = await page.evaluate(() =>
+        Array.from(document.querySelectorAll(':is(.sp-main, .sp-record) summary > :not(time)'))
+          .filter((one) => {
+            const { display, overflowX } = getComputedStyle(one);
+            const isBox = display !== 'inline' && display !== 'none' && overflowX === 'visible';
+            return isBox && one.scrollWidth > one.clientWidth + 1;
+          })
+          .map((one) => `${one.className} ${one.textContent?.slice(0, 40)}`),
+      );
+      expect(over, `${face} of ${example.page.id}`).toEqual([]);
+    }
   }
 });
 
-test('on a phone everything below that is pressed is at least 36 high', async ({
+test('on a phone everything in the record that is pressed is at least 36 high', async ({
   page,
   daemon,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   for (const example of [long, numbers, requests]) {
     await openPage(page, daemon, example);
-    await openAll(page);
-    const low = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('.sp-below :is(a, button, summary)'))
-        .filter((one) => one.checkVisibility() && one.getBoundingClientRect().height < 36)
-        .map((one) => `${one.className} ${one.textContent?.slice(0, 40)}`),
-    );
-    expect(low, example.page.id).toEqual([]);
+    for (const [face, bring] of Object.entries(FACES)) {
+      await bring(page);
+      await openAll(page);
+      const low = await page.evaluate(() =>
+        Array.from(document.querySelectorAll('.sp-record :is(a, button, summary)'))
+          .filter((one) => one.checkVisibility() && one.getBoundingClientRect().height < 36)
+          .map((one) => `${one.className} ${one.textContent?.slice(0, 40)}`),
+      );
+      expect(low, `${face} of ${example.page.id}`).toEqual([]);
+    }
   }
 });
 
@@ -171,11 +196,12 @@ test('the keyboard stops at a printed text that scrolls, and at no other', async
     { ...second, printed: { text: 'line 1', of: 6 } },
   ];
   await openPage(page, daemon, { ...failed, ways: [{ ...way, entries }] });
-  await page.getByRole('tab', { name: /Activity/ }).click();
+  await openSteps(page);
   await openAll(page);
-  const texts = page.locator('.sp-out-text');
+  const steps = page.locator('#way');
+  const texts = steps.locator('.sp-out-text');
   await expect(texts).toHaveCount(2);
-  await expect(page.getByRole('group', { name: LABELS.output, exact: true })).toHaveCount(1);
+  await expect(steps.getByRole('group', { name: LABELS.output, exact: true })).toHaveCount(1);
   await expect(texts.first()).toHaveAttribute('tabindex', '0');
   await expect(texts.last()).not.toHaveAttribute('tabindex');
 });
@@ -185,15 +211,18 @@ test('what is open stays open and at its place when the page changes', async ({ 
   const list = long.page.files.list.slice(0, 3).map((one) => ({ ...one, step: undefined }));
   const files = { ...long.page.files, list, more: 0 };
   const { answers, show } = await openPage(page, daemon, changed(long, { files }));
-  await page.getByRole('tab', { name: /Files/ }).click();
+  await bringOut(page);
   const [first] = list;
   const row = file(page, first?.path ?? '');
+  // It stands with others behind a line of its own. That is opened first.
+  const around = row.locator('xpath=ancestor::details[not(@open)]');
+  while ((await around.count()) > 0) await around.first().locator('> summary').click();
   await row.locator('> summary').click();
   const more = ['a', 'b'].map((name) => ({ ...first, path: `src/${name}.ts` })) as typeof list;
   show(changed(long, { files: { ...files, list: [...more, ...list] } }));
   await expect(file(page, 'src/a.ts')).toBeAttached();
   await isOpen(row);
-  await page.getByRole('tab', { name: /Activity/ }).click();
+  await openSteps(page);
   const test5 = step(page, 'sync-5');
   await test5.locator('> summary').click();
   await expect(test5).toContainText('npm test');
@@ -215,15 +244,14 @@ test('what is open stays open and at its place when the page changes', async ({ 
   expect(Math.abs((await placeOf()) - before)).toBeLessThanOrEqual(1);
 });
 
-test('a changed file in the facts leads to its lines and takes the keyboard along', async ({
+test('a file that changed after the check opens to its lines, by the keyboard too', async ({
   page,
   daemon,
 }) => {
   await openPage(page, daemon, changedAfter);
-  await page.getByRole('tab', { name: /Checks/ }).click();
+  await bringOut(page);
   const path = changedAfter.page.facts.after[0]?.changed[0]?.path ?? '';
-  const name = path.split('/').at(-1) ?? '';
-  await main(page).locator('.sp-facts .sp-go').filter({ hasText: name }).first().click();
+  await file(page, path).locator('> summary').press('Enter');
   await isOpen(file(page, path));
   await expect(file(page, path).locator('> summary')).toBeFocused();
   await expect(file(page, path)).toBeInViewport();
@@ -231,14 +259,24 @@ test('a changed file in the facts leads to its lines and takes the keyboard alon
   await expect(file(page, path)).not.toHaveAttribute('open', '');
 });
 
-test('a run in the facts leads to its step, whose request is loaded first', async ({
+/** Opens the first check of the record, and presses what it ran. */
+async function openCheck(page: Page) {
+  const check = record(page)
+    .locator('details')
+    .filter({ has: page.locator('> summary.is-check') })
+    .first();
+  await check.locator('> summary').click();
+  await check.locator('.sp-box-head .sp-go').click();
+}
+
+test('a check of the record leads to its step, whose request is loaded first', async ({
   page,
   daemon,
 }) => {
   const { answers } = await openPage(page, daemon, passed);
-  await page.getByRole('tab', { name: /Checks/ }).click();
+  await bringOut(page);
   const id = passed.page.facts.runs[0]?.step ?? '';
-  await main(page).locator('.sp-facts .sp-cmd .sp-go').first().click();
+  await openCheck(page);
   await isOpen(step(page, id));
   await expect(step(page, id).locator('> summary')).toBeFocused();
   expect(answers.asked).toContain(`steps?step=${id}`);
@@ -263,8 +301,8 @@ test('a run of a subagent leads to its step, however many stand before it', asyn
     ...changed(long, { facts: { ...long.page.facts, runs } }),
     ways: [answer({ ...helper, more: 1 }), whole],
   });
-  await page.getByRole('tab', { name: /Checks/ }).click();
-  await page.locator('.sp-facts .sp-cmd button').first().click();
+  await bringOut(page);
+  await openCheck(page);
   await isOpen(step(page, helper.id));
   await isOpen(step(page, far.id));
   await expect(step(page, far.id).locator('> summary')).toBeFocused();
@@ -272,7 +310,7 @@ test('a run of a subagent leads to its step, however many stand before it', asyn
 
 test('older requests come on a press and stand before the others', async ({ page, daemon }) => {
   await openPage(page, daemon, requests);
-  await page.getByRole('tab', { name: /Turns/ }).click();
+  await page.locator('#earlier > details > summary').click();
   await page.locator('#earlier .sp-older > summary').first().click();
   await press(page, say.older(2)).first().click();
   const names = page.locator('#earlier .sp-older .sp-older > summary');
@@ -285,7 +323,7 @@ test('a step says in words that it failed, was refused or did not apply', async 
   daemon,
 }) => {
   await openPage(page, daemon, long);
-  await page.getByRole('tab', { name: /Activity/ }).click();
+  await openSteps(page);
   for (const entry of long.ways[0]?.entries ?? []) {
     if (entry.is !== 'step' || entry.how === 'done') continue;
     const how = say.how(entry, false);
@@ -305,7 +343,7 @@ test('a line that joins steps takes the keyboard along', async ({ page, daemon }
     { ...way, entries: Array.from({ length: n }, (_, at) => look(at + 1)) },
   ];
   const { answers, show } = await openPage(page, daemon, { ...passed, ways: waysTo(2) });
-  await page.getByRole('tab', { name: /Activity/ }).click();
+  await openSteps(page);
   await step(page, 'look-2').locator('> summary').focus();
   answers.ways = waysTo(3);
   await show(changed(passed, { version: 'three' }));
@@ -316,7 +354,7 @@ test('a line that joins steps takes the keyboard along', async ({ page, daemon }
 
 test('the raw record of a step opens over the page', async ({ page, daemon }) => {
   await openPage(page, daemon, passed);
-  await page.getByRole('tab', { name: /Activity/ }).click();
+  await openSteps(page);
   const [first] = passed.ways[0]?.entries.filter((one) => one.is === 'step') ?? [];
   const row = step(page, first?.id ?? '');
   // It may stand among steps that only looked.
@@ -324,7 +362,7 @@ test('the raw record of a step opens over the page', async ({ page, daemon }) =>
     for (let fold: Element | null = one; fold; fold = fold.parentElement)
       if (fold instanceof HTMLDetailsElement) fold.open = true;
   });
-  await row.getByRole('button', { name: LABELS.raw }).click();
+  await row.getByRole('button', { name: NAMES.rawRecord }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
 });
 
@@ -357,6 +395,9 @@ test('words that run from right to left keep their direction below too', async (
     ...(way?.entries ?? []),
   ];
   await openPage(page, daemon, { ...passed, ways: [{ turn: way?.turn ?? '', entries, more: 0 }] });
-  await page.getByRole('tab', { name: /Activity/ }).click();
-  await expect(main(page).locator('.sp-said p', { hasText: 'אני' })).toHaveAttribute('dir', 'rtl');
+  await openSteps(page);
+  await expect(record(page).locator('.sp-said p', { hasText: 'אני' })).toHaveAttribute(
+    'dir',
+    'rtl',
+  );
 });

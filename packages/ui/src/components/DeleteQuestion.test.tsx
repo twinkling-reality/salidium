@@ -33,7 +33,7 @@ async function asked() {
     <DeleteQuestion open sessionId={SESSION} onClose={onClose} onDeleted={onDeleted} />,
   );
   const press = (name: string) => act(async () => page.findButtonByText(name)?.dispatchClick());
-  await press('Delete session');
+  await press('Delete Session');
   return {
     page,
     press,
@@ -48,7 +48,7 @@ describe('the question before a session is deleted', () => {
     const { page, press, onClose, onDeleted, answer } = await asked();
     expect(page.html()).toContain('Deleting…');
     await act(async () => closeLast());
-    await press('Keep session');
+    await press('Keep Session');
     expect(onClose).not.toHaveBeenCalled();
     await answer(() =>
       Response.json({
@@ -69,7 +69,7 @@ describe('the question before a session is deleted', () => {
     const { page, press, onClose, answer } = await asked();
     await answer(() => new Response(null, { status: 500 }));
     expect(page.html()).toContain('The session was not deleted. Salidium reported an error (500).');
-    await press('Keep session');
+    await press('Keep Session');
     expect(onClose).toHaveBeenCalledTimes(1);
     await page.unmount();
   });
@@ -87,7 +87,7 @@ describe('the question before a session is deleted', () => {
     await answer(how);
     expect(page.html()).toContain(UNKNOWN);
     expect(page.html()).not.toContain('was not deleted');
-    expect(page.findButtonByText('Keep session')).toBeDefined();
+    expect(page.findButtonByText('Keep Session')).toBeDefined();
     expect(onDeleted).not.toHaveBeenCalled();
     await page.unmount();
   });

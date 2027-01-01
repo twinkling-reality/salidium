@@ -9,6 +9,7 @@ import {
   unreadableSummary,
 } from '../../packages/core/dist/testing/examplePages.js';
 import type { Found, SessionSummary, StreamMessage } from '../../packages/protocol/dist/index.js';
+import { NAMES } from '../../packages/ui/src/components/names.ts';
 import {
   answerWith,
   type BrowserDaemon,
@@ -174,15 +175,12 @@ test('the list fits at every width with everything open, in every light', async 
 }) => {
   test.slow();
   await openList(page, daemon, [...summaries, unreadableSummary], { total: 5_000, waiting: 12 });
-  for (const byProject of [false, true]) {
-    await press(page, byProject ? LABELS.byProject : LABELS.waitsFirst).click();
-    while ((await page.locator('.sp-list details:not([open]) > summary').count()) > 0)
-      await page.locator('.sp-list details:not([open]) > summary').first().click();
-    await fits(page);
-  }
+  while ((await page.locator('.sp-list details:not([open]) > summary').count()) > 0)
+    await page.locator('.sp-list details:not([open]) > summary').first().click();
+  await fits(page);
 });
 
-test('a long project name stays inside its column, and the frame of the keyboard keeps off the words', async ({
+test('a long project name stays inside the list, and the frame of the keyboard keeps off the words', async ({
   page,
   daemon,
 }) => {
@@ -193,11 +191,12 @@ test('a long project name stays inside its column, and the frame of the keyboard
     daemon,
     names.map((name, at) => session(name, at, { cwd: `/repo/${name}`, repoRoot: `/repo/${name}` })),
   );
-  const [plain, wide] = names.map((name) => rowOf(page, name).locator('.sp-row-col-proj'));
-  for (const one of [plain, wide]) {
-    if (!one) throw new Error('no row');
-    const fits = await one.evaluate((box) => box.scrollWidth <= box.clientWidth);
-    expect(fits).toBe(true);
+  const list = await page.locator('.sp-list').boundingBox();
+  const end = (list?.x ?? 0) + (list?.width ?? 0);
+  for (const name of names) {
+    const title = group(page, name).locator('.sp-group-title');
+    const box = await title.boundingBox();
+    expect((box?.x ?? 0) + (box?.width ?? 0), name).toBeLessThanOrEqual(end);
   }
   await page.keyboard.press('j');
   const [row, title] = [
@@ -215,12 +214,15 @@ test('the first start stands under the bar of the list and fits at every width, 
 }) => {
   test.slow();
   await openList(page, daemon, [], { waiting: 12 });
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(LABELS.noSessions);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(NAMES.noSessions);
   await expect(page.locator('.sp-bar')).toContainText('Salidium');
   await fits(page);
   await page.setViewportSize({ width: 390, height: 844 });
   for (const one of await page.locator('.sp-begin :is(a, button)').all())
     expect((await one.boundingBox())?.height).toBeGreaterThanOrEqual(36);
+  // The code of a project can be seen before any session is.
+  await page.getByRole('link', { name: NAMES.openProject, exact: true }).click();
+  await expect(page.getByTestId('explorer-page')).toBeVisible();
 });
 
 test('on a phone everything that is pressed is at least 36 high', async ({ page, daemon }) => {
@@ -291,9 +293,11 @@ test('the keys go past a fold that was closed again', async ({ page, daemon }) =
 
 test('no single key does anything once they are turned off', async ({ page, daemon }) => {
   const answers = await openList(page, daemon, summaries);
-  await press(page, LABELS.more).click();
-  await page.getByRole('menuitemcheckbox', { name: LABELS.keys }).click();
-  await expect(page.locator('.sp-keys')).toHaveCount(0);
+  await press(page, NAMES.settings).click();
+  await page.locator('[data-into="keys"]').click();
+  await page.locator('.sp-panel').getByRole('button', { name: NAMES.off, exact: true }).click();
+  await press(page, NAMES.close).click();
+  await expect(page.locator('.sp-panel')).toHaveCount(0);
   await link(page, passed.page.id).focus();
   await page.keyboard.press('j');
   await page.keyboard.press('e');
@@ -341,12 +345,15 @@ test('an archived session goes at once and comes back on a press', async ({ page
 });
 
 test('the list stays where it is when a session is archived', async ({ page, daemon }) => {
-  const days = Array.from({ length: 30 }, (_, at) => session(`s${at}`, at * 60 * 8));
+  const days = Array.from({ length: 30 }, (_, at) => {
+    const folder = `/repo/project-${at % 10}`;
+    return session(`s${at}`, at * 60, { cwd: folder, repoRoot: folder });
+  });
   await openList(page, daemon, days);
   const list = page.locator('.sp-list');
   for (const [id, next, down] of [
-    ['s0', 's1', 0],
-    ['s4', 's5', 200],
+    ['s0', 's10', 0],
+    ['s4', 's14', 200],
   ] as const) {
     await link(page, id).focus();
     await list.evaluate((one, top) => one.scrollTo(0, top), down);
@@ -407,14 +414,8 @@ test('the search shows where its word stands, and Esc brings everything back', a
   await expect(rowOf(page, 'older')).toContainText('Round the tide table');
   await expect(rowOf(page, 'older').locator('.sp-hit')).toHaveText(/^…word .* cent .* word…$/);
 
-  // By project the same two stand under the names of their projects.
-  await press(page, LABELS.byProject).click();
-  await expect(page.locator('.sp-group h2 .sp-group-title')).toHaveText([
-    failed.page.project,
-    'harbor',
-  ]);
-  await press(page, LABELS.waitsFirst).click();
-  await field(page).focus();
+  // What needs somebody stands first, and the other one under the name of its project.
+  await expect(page.locator('.sp-group h2 .sp-group-title')).toHaveText([NAMES.needsYou, 'harbor']);
   await page.keyboard.press('Escape');
   await expect(rows(page)).toHaveCount(all);
   await expect(status).toHaveText(say.many(summaries.length, 'session'));
@@ -525,17 +526,19 @@ test('going back leads to the place where one was', async ({ page, daemon }) => 
   expect(Math.abs((await topOf(row)) - before)).toBeLessThanOrEqual(1);
   // It is the place in the list that comes back, and not only the row, also for one who is quick.
   await list.evaluate((one) => {
-    one.scrollTo(0, 300);
+    one.scrollTo(0, 100);
     one.querySelector<HTMLElement>('[data-session="s2"] > a')?.click();
   });
   await expect(page.locator('.sp-session')).toBeVisible();
   await expect(list).toHaveCount(0);
   await page.goBack();
   await expect(link(list, 's2')).toBeFocused();
-  await expect(list).toHaveJSProperty('scrollTop', 300);
+  await expect(list).toHaveJSProperty('scrollTop', 100);
 });
 
 test('no row moves under the pointer or under the keyboard', async ({ page, daemon }) => {
+  // Lower than the list in every state, because a list that fits its window cannot hold anything.
+  await page.setViewportSize({ width: 1440, height: 420 });
   const works = (id: string, minutes: number, more: Partial<SessionSummary> = {}) =>
     session(id, minutes, { row: { ...atWork.row, first: `Request of ${id}.` }, ...more });
   const needs = (id: string) =>
@@ -551,11 +554,11 @@ test('no row moves under the pointer or under the keyboard', async ({ page, daem
   for (const id of ['n1', 'n2', 'n3']) await answers.tell({ type: 'session', summary: needs(id) });
   await answers.tell({ type: 'session', summary: needs('w5') });
   await expect(rowOf(page, 'n3')).toBeAttached();
-  await expect(under).toContainText('Waiting for approval');
+  await expect(under).toContainText('Asks for permission');
   expect(Math.abs((await topOf(under)) - before)).toBeLessThanOrEqual(1);
-  await expect(rowOf(group(page, say.group('atWork')), 'w5')).toBeAttached();
+  await expect(rowOf(group(page, passed.page.project), 'w5')).toBeAttached();
   await page.mouse.move(0, 0);
-  await expect(rowOf(group(page, 'Needs you'), 'w5')).toBeAttached();
+  await expect(rowOf(group(page, NAMES.needsYou), 'w5')).toBeAttached();
 
   // The same for the keyboard, which also keeps its row when ten others stand before it.
   await link(page, 'w8').focus();
@@ -580,7 +583,7 @@ test('the keyboard goes with its row while the person is in another window', asy
   const isDone = async (id: string, minutes: number) => {
     await answers.tell({ type: 'session', summary: session(id, minutes) });
     await expect(rowOf(page, id)).toContainText(`Request of ${id}.`);
-    await expect(rowOf(group(page, say.group('atWork')), id)).toHaveCount(0);
+    await expect(rowOf(page, id).getByRole('img', { name: NAMES.working })).toHaveCount(0);
   };
   // This is all that a page hears when another window gets the keyboard.
   const leave = (id: string) =>
@@ -618,10 +621,8 @@ test('a paired device reads the list and archives nothing', async ({ page, daemo
     await route.fulfill({ json: { ...(await answer.json()), authRealm: 'companion-readonly' } });
   });
   const answers = await openList(page, daemon, summaries);
-  const keys = page.locator('.sp-keys');
-  await expect(keys).not.toContainText(LABELS.keyAway);
   // That it only reads does not take the room of the search, also not on a phone.
-  await expect(page.getByText(LABELS.readOnly)).toBeVisible();
+  await expect(page.getByText(NAMES.readOnly)).toBeVisible();
   const search = await page.locator('.sp-find input').boundingBox();
   expect(search?.width).toBeGreaterThan(180);
   await link(page, passed.page.id).focus();
@@ -695,7 +696,7 @@ test.describe('beside a session', () => {
     });
     expect(moved).toBeLessThanOrEqual(before);
     await page.evaluate(async () => {
-      const late = new FontFace('Late', 'url(/fonts/ibm-plex-mono-400-latin.woff2)');
+      const late = new FontFace('Late', 'url(/fonts/geist-latin.woff2)');
       document.fonts.add(late);
       await late.load();
     });
@@ -712,7 +713,7 @@ test.describe('beside a session', () => {
     const current = page.locator('.sp-beside [aria-current="true"]');
     await expect(current).toBeInViewport({ ratio: 1 });
     for (const summary of summaries) await answers.tell({ type: 'session', summary });
-    await expect(page.locator('.sp-beside')).toContainText('Needs you');
+    await expect(page.locator('.sp-beside')).toContainText(NAMES.needsYou);
     await expect(current).toBeInViewport({ ratio: 1 });
 
     // Whoever scrolled looks for something else, and the list stays there.
@@ -726,7 +727,7 @@ test.describe('beside a session', () => {
       type: 'session',
       summary: { ...exampleSummary(changedAfter), row: passed.row },
     });
-    const behind = group(page, 'Needs you');
+    const behind = group(page, NAMES.needsYou);
     await expect(rowOf(behind, changedAfter.page.id)).toHaveCount(0);
     expect(await list.evaluate((one) => one.scrollTop)).toBeGreaterThan(down / 2);
   });
@@ -790,7 +791,7 @@ test.describe('beside a session', () => {
   });
 
   for (const by of ['Enter', 'a press'])
-    test(`its search leads to the list with what was found, with ${by}`, async ({
+    test(`its search shows what it finds in its place, and ${by} opens it`, async ({
       page,
       daemon,
     }) => {
@@ -802,27 +803,20 @@ test.describe('beside a session', () => {
         part: 0,
         waiting: 0,
       };
+      const beside = page.locator('.sp-beside');
+      const typed = beside.getByRole('searchbox');
       await page.keyboard.press('/');
-      const search = page.locator('.sp-beside').getByRole('search');
-      const typed = search.getByRole('searchbox');
-      const go = search.getByRole('button', { name: LABELS.find });
       await expect(typed).toBeFocused();
-      await expect(go).toHaveCount(0);
-      const before = await topOf(rows(page).first());
       await page.keyboard.type('cent');
-      // While a word stands there a press says what searches, and no row moves for it.
-      await expect(go).toBeVisible();
-      await expect(go).toContainText('Enter');
-      expect(await topOf(rows(page).first())).toBe(before);
-      expect(answers.searched).toEqual([]);
-      await typed.blur();
-      await expect(go).toBeHidden();
-      await typed.focus();
+      await expect(rows(beside)).toHaveCount(1);
+      await expect(rowOf(beside, failed.page.id).locator('mark')).toHaveText('cent');
+      // The session that is open stays open meanwhile.
+      const place = (id: string) => `#/s/${encodeURIComponent(id)}`;
+      expect(new URL(page.url()).hash).toBe(place(passed.page.id));
       if (by === 'Enter') await page.keyboard.press('Enter');
-      else await go.click();
-      await expect(page.locator('.sp-list')).toBeVisible();
-      await expect(field(page)).toHaveValue('cent');
-      await expect(rows(page)).toHaveCount(1);
+      else await link(beside, failed.page.id).click();
+      await expect.poll(() => new URL(page.url()).hash).toBe(place(failed.page.id));
+      await expect(typed).toHaveValue('cent');
       // The word goes to the daemon only. The address, which the browser remembers, does not hold it.
       expect(page.url()).not.toContain('cent');
     });

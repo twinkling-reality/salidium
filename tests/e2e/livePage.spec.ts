@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
-import { LABELS, wordsIn } from '../../packages/core/dist/facts/index.js';
+import { wordsIn } from '../../packages/core/dist/facts/index.js';
 import type { PageTurn, SessionPage } from '../../packages/protocol/dist/index.js';
+import { NAMES } from '../../packages/ui/src/components/names.ts';
 import { type BrowserDaemon, expect, openAddress, pageAddress, test } from './fixtures.ts';
 import { pairDevice } from './pairedDevice.ts';
 
@@ -15,8 +16,15 @@ const say = wordsIn(undefined, Date.now());
 const press = (page: Page | Locator, name: string) =>
   page.getByRole('button', { name, exact: true });
 const main = (page: Page) => page.locator('main');
-/** The lines of a file that a press on its name opens in the answer. The changed files below have theirs. */
-const linesInAnswer = (page: Page) => main(page).locator('.sp-review-answer .sp-lines');
+/** What Salidium recorded, beside the words. On a narrow window it is one line over them. */
+const record = (page: Page) => page.locator('.sp-record');
+/** The lines of a file, which a press on its name opens in the record. */
+const linesOf = (page: Page) => record(page).locator('.sp-lines');
+/** Opens the details of the session and presses what stands there. */
+const choose = async (page: Page, name: string) => {
+  await press(page, NAMES.details).click();
+  await press(page.getByRole('dialog', { name: NAMES.details, exact: true }), name).click();
+};
 
 /**
  * What the daemon answers for the page at this moment. A reader without a page gets the last one at
@@ -52,7 +60,7 @@ test('a session at work is followed on its open page, to the very last entry', a
   await expect(main(page)).toContainText(words);
   const atWork = say.works(await answerOf(daemon, id)) ?? '';
   expect(atWork).not.toBe('');
-  await expect(main(page)).toContainText(atWork);
+  await expect(page.locator('.sp-details dl')).toContainText(atWork);
 
   daemon.record(id, (agent) => [
     ...agent.edit('round', '/repo/example/src/round.ts', 1, 1, ROUNDED),
@@ -60,7 +68,7 @@ test('a session at work is followed on its open page, to the very last entry', a
   ]);
   const [run] = (await answerOf(daemon, id)).facts.runs;
   if (!run) throw new Error('the daemon saw no run');
-  for (const { text } of say.results(run)) await expect(main(page)).toContainText(text);
+  for (const { text } of say.results(run)) await expect(record(page)).toContainText(text);
 
   // The end comes right behind other entries, while the daemon makes no new page yet.
   for (const text of ['The tests pass.', 'I look once more.'])
@@ -69,9 +77,8 @@ test('a session at work is followed on its open page, to the very last entry', a
   await expect(main(page)).toContainText('Every price is rounded to whole cents now.');
   const ended = await answerOf(daemon, id);
   expect(say.works(ended)).toBeUndefined();
-  await page.getByRole('tab', { name: /Checks/ }).click();
-  await expect(main(page)).toContainText(say.recorded(ended));
-  await expect(main(page)).not.toContainText(atWork);
+  await expect(record(page)).toContainText(say.recorded(ended));
+  await expect(page.locator('.sp-details dl')).not.toContainText(atWork);
 });
 
 test('what is read and what is open stays while the agent goes on', async ({ page, daemon }) => {
@@ -83,7 +90,7 @@ test('what is read and what is open stays while the agent goes on', async ({ pag
   ]);
   await openAddress(page, pageAddress(daemon, id));
   await press(main(page), 'src/round.ts').click();
-  const lines = linesInAnswer(page);
+  const lines = linesOf(page);
   await expect(lines).toHaveCount(1);
   const read = main(page).getByText('Passage 20 says what was done.');
   await read.evaluate((passage) => passage.scrollIntoView({ block: 'center' }));
@@ -136,7 +143,8 @@ test.describe('what the person opened last keeps its place', () => {
         agent.command('tests', 'npm test', 'Tests  12 passed (12)', { exitCode: 0 }),
       );
       await openAddress(page, pageAddress(daemon, id));
-      await page.getByRole('tab', { name: /Files/ }).click();
+      await expect(main(page)).toContainText('Round every price.');
+      if (width === 390) await record(page).locator('.sp-finding').click();
       /** Opens it in the middle of the window, and gives its place. */
       const open = async (line: Locator) => {
         await line.evaluate((one) => one.scrollIntoView({ block: 'center' }));
@@ -144,7 +152,7 @@ test.describe('what the person opened last keeps its place', () => {
         await expect(line.locator('xpath=..')).toHaveAttribute('open', '');
         return () => line.evaluate((one) => one.getBoundingClientRect().top);
       };
-      const files = main(page).locator('#changed');
+      const files = record(page).locator('#changed');
 
       const file = await open(files.locator('summary').filter({ hasText: 'part3.ts' }));
       const before = await file();
@@ -153,13 +161,14 @@ test.describe('what the person opened last keeps its place', () => {
       await expect(files).toContainText('part7.ts');
       expect(Math.abs((await file()) - before)).toBeLessThan(2);
 
-      await page.getByRole('tab', { name: /Activity/ }).click();
+      await page.getByRole('button', { name: NAMES.details, exact: true }).click();
+      await page.getByRole('button', { name: NAMES.allSteps, exact: true }).click();
       const step = await open(
-        main(page).locator('.sp-step > summary').filter({ hasText: 'npm test' }),
+        page.locator('#way .sp-step > summary').filter({ hasText: 'npm test' }),
       );
       const there = await step();
       change(8, 9);
-      await expect(main(page).getByRole('tab', { name: /Files/ })).toContainText('9');
+      await expect(page.locator('#way .sp-step').filter({ hasText: 'part9.ts' })).toBeAttached();
       expect(Math.abs((await step()) - there)).toBeLessThan(2);
     });
 });
@@ -180,25 +189,29 @@ test('a opens everything in one go, also the steps that come only then, and clos
   work('And the invoices.');
   await openAddress(page, pageAddress(daemon, id));
   await expect(main(page)).toContainText('And the invoices.');
-  await page.getByRole('tab', { name: /Activity/ }).click();
-  const steps = main(page).locator('#way .sp-step');
+  await choose(page, NAMES.allSteps);
+  const steps = page.locator('#way .sp-step');
+  // All steps themselves are left to the menu and to Esc.
+  const folds = page.locator('#way .sp-way details');
+  const closed = folds.and(page.locator(':not([open])'));
   const count = (await answerOf(daemon, id)).way.steps;
   expect(count).toBeGreaterThan(1);
   await page.keyboard.press('a');
   await expect(steps).toHaveCount(count);
-  await expect(main(page).locator('details:not([open])')).toHaveCount(0);
+  await expect(closed).toHaveCount(0);
   await page.keyboard.press('a');
-  await expect(main(page).locator('details[open]')).toHaveCount(0);
+  await expect(folds.and(page.locator('[open]'))).toHaveCount(0);
+  await expect(page.locator('#way .sp-way')).toHaveAttribute('open');
 
   // One that the person closes stays closed, whatever comes.
   await page.keyboard.press('a');
-  await expect(main(page).locator('details:not([open])')).toHaveCount(0);
+  await expect(closed).toHaveCount(0);
   await steps.first().locator('summary').click();
   daemon.record(id, (agent) =>
     agent.command('late', 'npm run lint', '0 problems', { exitCode: 0 }),
   );
   await expect(steps).toHaveCount(count + 1);
-  await expect(main(page).locator('#way .sp-step:not([open])')).toHaveCount(2);
+  await expect(page.locator('#way .sp-step:not([open])')).toHaveCount(2);
 });
 
 test('the four things that count are told aloud, and nothing of what the agent does', async ({
@@ -250,6 +263,8 @@ test.describe('a new request is told where the person is', () => {
   for (const width of [1440, 1000, 390])
     test(`at ${width}, over the page and without moving it`, async ({ page, daemon }) => {
       await page.setViewportSize({ width, height: 800 });
+      // A file opens with motion, which would still move the words when their place is measured.
+      await page.emulateMedia({ reducedMotion: 'reduce' });
       for (const down of [0, 500]) {
         const id = `claude-code:live-fresh-${width}-${down}`;
         daemon.record(id, (agent) => [
@@ -260,7 +275,7 @@ test.describe('a new request is told where the person is', () => {
         await openAddress(page, pageAddress(daemon, id));
         // With something open the page stays, also at its top.
         await press(main(page), 'src/round.ts').click();
-        await expect(linesInAnswer(page)).toHaveCount(1);
+        await expect(linesOf(page)).toHaveCount(1);
         await main(page).evaluate((pane, y) => pane.scrollTo({ top: y }), down);
         const place = () =>
           main(page)
@@ -289,17 +304,20 @@ test('a second window hears what the first one archives, takes back and deletes'
     await openAddress(window, pageAddress(daemon, id));
     await expect(main(window)).toContainText(answer);
   }
-  await press(page, LABELS.putAway).click();
+  await choose(page, NAMES.archive);
   await expect(page.locator('.sp-notice')).not.toBeEmpty();
-  await expect(press(second, LABELS.takeBack)).toBeVisible();
-  await press(second, LABELS.takeBack).click();
-  await expect(press(second, LABELS.putAway)).toBeVisible();
+  await press(second, NAMES.details).click();
+  await expect(press(second, NAMES.restore)).toBeVisible();
+  await press(second, NAMES.restore).click();
+  await press(second, NAMES.details).click();
+  await expect(press(second, NAMES.archive)).toBeVisible();
 
   await openAddress(page, pageAddress(daemon, id));
-  await expect(press(page, LABELS.putAway)).toBeVisible();
-  await press(page, LABELS.more).click();
-  await page.getByRole('menuitem', { name: LABELS.delete }).click();
-  await page.getByRole('alertdialog').getByRole('button').first().click();
+  await expect(main(page)).toContainText(answer);
+  await press(page, NAMES.details).click();
+  await expect(press(page, NAMES.archive)).toBeVisible();
+  await press(page, NAMES.delete).click();
+  await press(page.getByRole('alertdialog'), 'Delete Session').click();
   await expect(main(second)).toContainText(say.deleted());
 });
 
@@ -326,18 +344,18 @@ test('a paired device reads the page while it grows, and nothing that it asks is
     const address = pageAddress({ ...daemon, ...device }, id).replace('token=', 'companion=');
     await openAddress(page, address);
     await press(main(page), 'src/round.ts').click();
-    await expect(linesInAnswer(page)).toHaveCount(1);
+    await expect(linesOf(page)).toHaveCount(1);
     daemon.record(id, (agent) => agent.turnEnded('Every price is rounded to whole cents now.'));
     await expect(main(page)).toContainText('Every price is rounded to whole cents now.');
 
-    for (const name of [LABELS.putAway, LABELS.ask, LABELS.copyQuestion])
+    await press(page, NAMES.details).click();
+    for (const name of [NAMES.archive, NAMES.delete, NAMES.askAnother, NAMES.copyQuestion])
       await expect(press(page, name)).toHaveCount(0);
-    await press(page, LABELS.more).click();
-    await expect(page.getByRole('menuitem', { name: LABELS.delete })).toHaveCount(0);
-    await page.getByRole('menuitem', { name: LABELS.raw }).click();
-    await expect(page.getByRole('dialog')).toBeVisible();
+    await press(page.getByRole('dialog', { name: NAMES.details }), NAMES.rawRecord).click();
+    const source = page.getByRole('dialog', { name: NAMES.rawRecord });
+    await expect(source).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(source).toHaveCount(0);
     await page.keyboard.press('a');
     expect(refused).toEqual([]);
   } finally {

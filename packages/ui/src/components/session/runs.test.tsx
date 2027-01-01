@@ -1,9 +1,8 @@
 import { type ExamplePage, examplePages } from '@salidium/core/testing/examplePages';
 import type { After, Facts, Run } from '@salidium/protocol';
-import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { closePages, openPages } from '../../testing/openPages.tsx';
-import { say } from './parts.tsx';
+import { placeOf } from './parts.tsx';
 
 // What is true of several runs stands on the page once.
 
@@ -15,26 +14,30 @@ const run = (command: string, after: number, more: Partial<Run> = {}): Run => ({
   ...{ command, check: command, rerun: { command }, at: first.at, end: 'passed', part: true },
   ...{ after, ...more },
 });
+/** So many minutes after the first run of the example. */
+const after = (minutes: number) => new Date(Date.parse(first.at) + minutes * 60_000).toISOString();
 const nothing: After = { changed: [], perhaps: [], wrote: [], others: [], pauses: 0 };
 
-/** The recorded facts as text, without what stands behind a press, and the names of the presses. */
+type Found = NonNullable<ReturnType<Awaited<ReturnType<typeof openPages>>['findByAttr']>>;
+
+/** The record as text, line by line, without what stands behind a press. */
 async function shows(facts: Partial<Facts>) {
   const shown = await openPages(`#/s/${encodeURIComponent(page.id)}`, [
     { ...example, page: { ...page, facts: { ...page.facts, others: [], ...facts } } },
   ]);
-  await act(async () => shown.findByAttr('data-tab', 'checks')?.dispatchClick());
-  const html = shown
-    .html()
-    .replace(/<wbr\/?>/g, '')
-    .replace(/<details.*?<\/details>/gs, '|');
+  const lines: string[] = [];
+  const read = (node: Found, isClosed = false) => {
+    for (const one of node.childNodes) {
+      if (one.nodeType === 3) lines.push(one.nodeValue?.replaceAll('\u00a0', ' ') ?? '');
+      if (one.nodeType !== 1 || (isClosed && one.tagName !== 'SUMMARY')) continue;
+      read(one, one.tagName === 'DETAILS' && !one.hasAttribute('open'));
+    }
+  };
+  const record = shown.findByAttr('id', placeOf.changed);
+  if (!record) throw new Error('no record');
+  read(record);
   await shown.unmount();
-  const from = html.indexOf(say.lastRun({ ...page.facts, ...facts }) ?? '');
-  const text = html
-    .slice(from)
-    .replace(/<[^>]*>+/g, '|')
-    .replace(/\|+/g, '|')
-    .replaceAll('\u00a0', ' ');
-  return text.split('|').filter((line) => line.trim());
+  return lines.filter((line) => line.trim());
 }
 
 afterEach(closePages);
@@ -43,12 +46,12 @@ describe('what came after several groups of runs', () => {
   const wrote = [{ what: 'bin/parcel.js', times: 1, step: 'c4' }];
   const cart = { path: 'src/cart.ts', at: first.at, kind: 'code' as const };
 
-  it('stands once below the last of them, with one press for all commands', async () => {
+  it('stands once behind the last of them', async () => {
     const lines = await shows({
       runs: [
         run('npx vitest run src/b.test.ts', 0),
-        run('npx vitest run src/a.test.ts', 1),
-        run('npm test', 0, { end: 'unknown', why: 'empty', part: undefined }),
+        run('npx vitest run src/a.test.ts', 1, { at: after(-9) }),
+        run('npm test', 0, { at: after(1), end: 'unknown', why: 'empty', part: undefined }),
       ],
       after: [
         { ...nothing, wrote },
@@ -56,26 +59,24 @@ describe('what came after several groups of runs', () => {
       ],
     });
     const at = [
-      'src/b.test.ts',
-      'src/a.test.ts',
-      'Changed after this run',
+      '1 file changed after the tests in a.test.ts passed.',
+      'Tests passed in a.test.ts',
       'cart.ts',
-      'npm test',
-      'These 2 passed runs may have covered only a part of the tests.',
-      'Executed after these 3 runs and may have modified files.',
-      'bin/parcel.js',
-      'Copy the 3 commands to run them again',
+      'Tests passed in b.test.ts',
+      'Tests, no result recorded',
+      '1 command may have changed files',
     ].map((line) => lines.indexOf(line));
     expect(at).not.toContain(-1);
     expect(at).toEqual([...at].sort((a, b) => a - b));
-    for (const once of ['bin/parcel.js', 'cart.ts'])
+    for (const once of ['1 command may have changed files', 'cart.ts'])
       expect(lines.filter((line) => line === once)).toHaveLength(1);
-    expect(lines.filter((line) => /^Copy the .*command/.test(line))).toHaveLength(1);
+    // What runs a check again stands in its own line, which is closed here.
+    expect(lines.filter((line) => /Copy/.test(line))).toEqual([]);
   });
 });
 
 describe('a number that was changed in a test', () => {
-  it('stands directly after the runs', async () => {
+  it('stands directly below the finding', async () => {
     const lines = await shows({
       runs: [run('npm test', 0)],
       after: [nothing],
@@ -85,27 +86,51 @@ describe('a number that was changed in a test', () => {
       cut: 1,
     });
     const at = [
-      'npm test',
+      'Tests passed, but may have run only in part.',
       'A number in a test file was changed',
+      'Tests passed',
       'npm start',
-      'src/a.ts',
-      '1 long command is recorded only in part.',
+      'a.ts',
+      'by another session',
     ].map((line) => lines.indexOf(line));
     expect(at).not.toContain(-1);
     expect(at).toEqual([...at].sort((a, b) => a - b));
+    // What else is known only in part stands with the facts of the whole session.
+    expect(lines.filter((line) => /note/.test(line))).toEqual([]);
   });
 });
 
 describe('runs that passed', () => {
-  it('fold behind a press with what limits all of them, and say it once', async () => {
+  it('fold behind a press, and each says of which file its tests were', async () => {
     const lines = await shows({
       runs: Array.from({ length: 14 }, (_, n) => run(`npx vitest run src/part${n}.test.ts`, 0)),
       after: [nothing],
     });
-    expect(lines.filter((line) => /^src\/part\d+\.test\.ts$/.test(line))).toHaveLength(3);
-    expect(lines.filter((line) => line.includes('a part of the tests'))).toEqual([
-      'These 14 runs may have covered only a part of the tests.',
-    ]);
+    expect(lines.filter((line) => /^Tests passed in part\d+\.test\.ts$/.test(line))).toHaveLength(
+      3,
+    );
+    expect(lines).toContain('and 11 more checks');
+    expect(lines[0]).toBe('All checks passed, but the tests may have run only in part.');
+  });
+
+  it('say once what limits all of them', async () => {
+    const lines = await shows({
+      runs: Array.from({ length: 14 }, (_, n) => run(`npm test -- -t part${n}`, 0)),
+      after: [nothing],
+    });
+    expect(lines.filter((line) => line === 'Tests passed')).toHaveLength(3);
+    const said = lines.filter((line) => line.includes('a part of the tests'));
+    expect(said).toEqual(['These 14 runs may have covered only a part of the tests.']);
+    expect(lines.indexOf(said[0] ?? '')).toBe(lines.indexOf('and 11 more checks') + 1);
+  });
+
+  it('keep what limits only one of them at that one', async () => {
+    const lines = await shows({
+      runs: [run('npm test', 0, { part: undefined }), run('npm test -- -t cart', 0)],
+      after: [nothing],
+    });
+    const at = lines.lastIndexOf('Tests passed');
+    expect(lines[at + 1]).toBe('This run may have covered only a part of the tests.');
   });
 });
 
@@ -118,8 +143,8 @@ describe('numbers of a run whose end is not in the record', () => {
 
   it('stand as its result where they show that all of its tests passed', async () => {
     const lines = await linesOf('tests-only');
-    expect(lines).toContain('27 passed');
-    expect(lines).not.toContain('no result recorded');
-    expect(await linesOf('part-hidden')).toContain('no result recorded');
+    expect(lines).toContain('27 tests passed');
+    expect(lines).not.toContain('Tests, no result recorded');
+    expect(await linesOf('part-hidden')).toContain('Tests, no result recorded');
   });
 });

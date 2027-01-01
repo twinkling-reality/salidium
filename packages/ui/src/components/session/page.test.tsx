@@ -1,4 +1,4 @@
-import { blocks, copiedCommands, LABELS, near, plain } from '@salidium/core/facts';
+import { blocks, LABELS, near, plain } from '@salidium/core/facts';
 import { type ExamplePage, examplePages } from '@salidium/core/testing/examplePages';
 import {
   type ChangedFile,
@@ -6,7 +6,6 @@ import {
   OPERATIONS_CONTRACT_VERSION,
   type Run,
   type SessionPage,
-  type ShortRun,
   type Words,
 } from '@salidium/protocol';
 import { act, useRef, useState } from 'react';
@@ -14,13 +13,14 @@ import { renderToStaticMarkup, renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/client.ts';
 import type { PageClient } from '../../api/pageClient.ts';
+import { hasFailed } from '../../lib/checkKind.ts';
 import { CLI } from '../../lib/cli.ts';
-import { usePageMemory } from '../../lib/pageMemory.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { mountWithMiniDom } from '../../testing/miniDom.ts';
 import { closePages, openPages } from '../../testing/openPages.tsx';
+import { NAMES } from '../names.ts';
 import { Aloud, eventBetween } from './Aloud.tsx';
-import { Parts, read, startOf } from './Answer.tsx';
+import { Parts, read } from './Answer.tsx';
 import { FileLines } from './FileLines.tsx';
 import { Noticed, NoticeLine } from './NoticeLine.tsx';
 import { AroundPages, CopyPress, placeOf, Soft, say, useSought } from './parts.tsx';
@@ -38,21 +38,19 @@ const textOf = (html: string) =>
 /** Only letters and numbers: marks, breaks and signs of a list are set differently on the page. */
 const bare = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, '');
 
-/** The page of an example across its workspace tabs (overview, files, checks), combined. */
+/** The page of an example: the words and the record beside them, also what stands in a fold. */
 async function print(example: ExamplePage) {
   const page = await openPages(address(example.page), [example]);
-  const parts = [page.html()];
-  for (const tabId of ['files', 'checks'] as const) {
-    const tab = page.findByAttr('data-tab', tabId);
-    if (tab) {
-      await act(async () => tab.dispatchClick());
-      parts.push(page.html());
-    }
-  }
+  const html = page.html();
   await page.unmount();
-  const html = parts.join('\n');
   return { html, text: textOf(html) };
 }
+
+/** The page without the list beside it, whose ages go on. */
+const withoutList = (html: string) => html.replace(/<nav class="[^"]*sp-beside.*?<\/nav>/s, '');
+
+/** Lets an answer that has come reach the page. */
+const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 5)));
 
 /**
  * The daemon answers so from now on. The promise is kept when it is asked, so a test waits for that
@@ -94,7 +92,8 @@ describe.each(all)('the page of the example %s', (_, example) => {
       ...(run.among || (run.counts && run.end !== 'unknown')
         ? []
         : [say.result({ ...run, counts: undefined })]),
-      say.output(run),
+      // That it is the output of this run is seen. That it is more or less than that is said.
+      ...(run.printed?.more || run.printed?.tail || run.printed?.rest ? [say.output(run)] : []),
     ]);
     for (const sentence of [
       turn && say.asked(page, turn),
@@ -123,17 +122,32 @@ describe.each(all)('the page of the example %s', (_, example) => {
       textOf(hit[1] ?? ''),
     );
     // When one of several checks failed and nobody knows which, no check is shown as failed.
-    const failed = (runs: readonly ShortRun[]) =>
-      runs
-        .filter((run) => !run.among)
-        .flatMap((run) => say.results(run))
-        .flatMap((one) => (one.bad ? one.text : []));
-    const last = failed(page.facts.runs);
-    const earlier = failed(page.turns.slice(0, -1).flatMap(({ did }) => did.runs));
-    expect(red).toEqual(expect.arrayContaining(last));
-    expect([...last, ...earlier]).toEqual(expect.arrayContaining(red));
+    const failed = page.facts.runs.filter(hasFailed);
+    const earlier = page.turns.slice(0, -1).flatMap(({ did }) => did.runs.filter(hasFailed));
+    for (const text of red) expect(text).toMatch(/failed/);
+    if (!earlier.length) expect(red.length > 0).toBe(failed.length > 0);
+    // The finding says it, and the line of each check that failed.
+    if (failed.length) expect(red.length).toBeGreaterThan(failed.length);
   });
 });
+
+/** An answer with so many titles. */
+const titled = (count: number): ExamplePage => ({
+  ...examplePages.talk,
+  page: {
+    ...examplePages.talk.page,
+    turns: examplePages.talk.page.turns.map((turn) => ({
+      ...turn,
+      answer: {
+        at: turn.answer?.at ?? '',
+        text: Array.from({ length: count }, (_, at) => `## Part ${at + 1}\n\nWords.`).join('\n\n'),
+      },
+    })),
+  },
+});
+
+/** What stands over the question whether a session is deleted. */
+const NAMES_OF_QUESTION = 'Delete Session?';
 
 describe('those who hear the page', () => {
   /** The titles and the named boxes, one after the other. */
@@ -153,14 +167,13 @@ describe('those who hear the page', () => {
     );
 
   it('hear of each press where it leads, and no arrow', async () => {
-    const { toStep, toWay, toFile, toFiles, toPart, toEarlier } = LABELS;
+    const { toStep, toFile, toPart } = LABELS;
     const heard = new Set<string>();
-    for (const [name, example] of all) {
+    for (const [name, example] of [...all, ['titles', titled(25)] as const]) {
       const { html } = await print(example);
       const said = html.replace(/<(i|span) aria-hidden="true">.*?<\/\1>/g, '');
       expect(said, name).not.toContain('↓');
-      const { steps } = example.page.way;
-      if (steps) expect(textOf(said), name).toContain(`${say.many(steps, 'step')}, ${toWay}`);
+      if (example.page.way.steps) expect(textOf(said), name).toContain(NAMES.allSteps);
       for (const [press, inside = ''] of said.matchAll(
         /<button[^>]*"sp-go".*?>(.*?)<\/button>/gs,
       )) {
@@ -171,18 +184,16 @@ describe('those who hear the page', () => {
         heard.add(unseen ?? press);
       }
     }
-    expect([...heard].sort()).toEqual([toStep, toWay, toFile, toFiles, toPart, toEarlier].sort());
+    expect([...heard].sort()).toEqual([toStep, toFile, toPart].sort());
   });
 
-  it('hear what each of two presses does that look the same', async () => {
+  it('hear what a press takes away', async () => {
     const example = all
       .map(([, one]) => one)
       .find(({ page }) => (say.words(page)?.list.length ?? 0) > 0);
     if (!example) throw new Error('no example explains a word');
-    usePageMemory.setState({ helpClosed: false });
     const { text } = await print(example);
-    for (const what of [LABELS.ofHelp, LABELS.ofWords])
-      expect(text).toContain(`${LABELS.close}, ${what}`);
+    expect(text).toContain(`${NAMES.hideTerms}, ${LABELS.ofWords}`);
   });
 
   it('never hear the words of the agent as a part of the record', async () => {
@@ -190,17 +201,14 @@ describe('those who hear the page', () => {
     for (const [name, example] of all) {
       if (!example.page.turns.at(-1)?.answer) continue;
       const page = await openPages(address(example.page), [example]);
-      const checksTab = page.findByAttr('data-tab', 'checks');
-      if (checksTab) await act(async () => checksTab.dispatchClick());
-      const checksHtml = page.html();
-      const order = heard(checksHtml);
+      const order = heard(page.html());
       const facts = order.findIndex(([, words]) => words === say.recorded(example.page));
       const [box, title, next] = order.slice(facts);
       expect([box, title], name).toEqual([
         ['box', say.recorded(example.page)],
         ['h2', say.recorded(example.page)],
       ]);
-      // The record lives on the Checks tab, separate from the agent's answer headings.
+      // The record stands beside the words, apart from the titles in the answer of the agent.
       expect(next?.[0], name).not.toBe('h3');
       checked += 1;
       await page.unmount();
@@ -350,35 +358,22 @@ describe('the last answer', () => {
 
 describe('the titles over an answer', () => {
   const { page } = examplePages.talk;
-  const titled = (count: number): ExamplePage => ({
-    ...examplePages.talk,
-    page: {
-      ...page,
-      turns: page.turns.map((turn) => ({
-        ...turn,
-        answer: {
-          at: turn.answer?.at ?? '',
-          text: Array.from({ length: count }, (_, at) => `## Part ${at + 1}\n\nWords.`).join(
-            '\n\n',
-          ),
-        },
-      })),
-    },
-  });
   const titlesOf = (html: string) =>
     textOf(
       (/<p class="sp-titles".*?<\/p>/s.exec(html)?.[0] ?? '').replace(
         /<span class="[^"]*sp-unseen">.*?<\/span>/g,
         '',
       ),
-    ).trim();
+    )
+      .replace(/\s+/g, ' ')
+      .trim();
 
   it('are six at most, and the rest comes on a press', async () => {
     const shown = await openPages(address(page), [titled(25)]);
     const more = say.andMore(19, 'title') ?? '';
-    expect(titlesOf(shown.html())).toBe(`Part 1· Part 2· Part 3· Part 4· Part 5· Part 6· ${more}`);
+    expect(titlesOf(shown.html())).toBe(`Part 1 Part 2 Part 3 Part 4 Part 5 Part 6 ${more}`);
     await act(async () => shown.findButtonByText(more)?.dispatchClick());
-    expect(titlesOf(shown.html())).toMatch(/^Part 1· .* Part 25$/);
+    expect(titlesOf(shown.html())).toMatch(/^Part 1 .* Part 25$/);
     expect(titlesOf(shown.html())).not.toContain(more);
     await shown.unmount();
     expect(titlesOf((await print(titled(6))).html)).toMatch(/Part 6$/);
@@ -433,7 +428,7 @@ describe('the same record', () => {
       const shown = await openPages(address(page), [examplePages.failed], {
         now: Date.parse(day),
       });
-      const html = shown.html();
+      const html = withoutList(shown.html());
       await shown.unmount();
       return html;
     };
@@ -446,14 +441,9 @@ describe('a paired device', () => {
     const { page } = examplePages.paired;
     useAppStore.setState({ authRealm: 'companion-readonly' });
     const shown = await openPages(address(page), [examplePages.paired]);
-    expect(shown.html()).toContain(LABELS.readOnly);
-    for (const press of [LABELS.putAway, LABELS.ask, LABELS.copyQuestion])
+    expect(shown.html()).toContain(NAMES.readOnly);
+    for (const press of [NAMES.archive, NAMES.delete, NAMES.askAnother, NAMES.copyQuestion])
       expect(shown.findButtonByText(press), press).toBeUndefined();
-    expect(textOf(shown.html())).toContain(LABELS.keyMove);
-    expect(textOf(shown.html())).not.toContain(LABELS.keyAway);
-    const [recorded = '', ...others] = say.help(false);
-    expect(textOf(shown.html())).toContain(recorded);
-    for (const other of others) expect(textOf(shown.html())).not.toContain(other);
     await shown.unmount();
   });
 });
@@ -464,27 +454,49 @@ describe('the time of a run', () => {
     const [run] = page.facts.runs;
     expect(page.turns.at(-1)?.asked).toBeUndefined();
     if (!run) throw new Error('the example has no run');
-    expect((await print(examplePages.named)).text).toContain(say.moment(run.at));
+    const { text } = await print(examplePages.named);
+    const [day = '', clock = ''] = say.moment(run.at).split(', ');
+    // The day stands under the title, and the record names it only where there are several.
+    for (const words of [day, clock]) expect(text).toContain(words);
   });
 });
 
 describe('many checks', () => {
-  /** What stands there before anything is pressed. */
-  const atFirst = (html: string) => textOf(html.replace(/<details.*?<\/details>/gs, ''));
+  /** What stands in the record before anything is pressed. */
+  const atFirst = async (example: ExamplePage) => {
+    const shown = await openPages(address(example.page), [example]);
+    const lines: string[] = [];
+    const read = (node: NonNullable<ReturnType<typeof shown.findByAttr>>, isClosed = false) => {
+      for (const one of node.childNodes) {
+        if (one.nodeType === 3) lines.push(one.nodeValue ?? '');
+        if (one.nodeType !== 1 || (isClosed && one.tagName !== 'SUMMARY')) continue;
+        read(one, one.tagName === 'DETAILS' && !one.hasAttribute('open'));
+      }
+    };
+    const record = shown.findByAttr('id', placeOf.changed);
+    if (record) read(record);
+    await shown.unmount();
+    return lines.map((line) => line.replaceAll('\u00a0', ' '));
+  };
   const { page } = examplePages.failed;
   const [bad, good] = page.facts.runs;
   if (!bad || !good) throw new Error('the example has too few runs');
-  const others = Array.from({ length: 6 }, (_, n) => ({ ...good, command: `npm run check-${n}` }));
+  const others = Array.from({ length: 6 }, (_, n) => ({
+    ...good,
+    ...{ check: `check ${n}`, command: `npm run check-${n}` },
+  }));
 
   it('stand as three that passed and a press for the others, and none is lost', async () => {
-    const { html, text } = await print({
+    const example = {
       ...examplePages.failed,
       page: { ...page, facts: { ...page.facts, runs: [bad, ...others] } },
-    });
-    expect(text).toContain(say.andMore(3, 'check'));
-    for (const [n, { command }] of others.entries()) {
+    };
+    const { text } = await print(example);
+    const lines = await atFirst(example);
+    expect(lines).toContain(say.andMore(3, 'check'));
+    for (const [n, { command, check }] of others.entries()) {
       expect(text).toContain(command);
-      expect(atFirst(html).includes(command)).toBe(n < 3);
+      expect(lines.includes(`${check} passed`)).toBe(n < 3);
     }
   });
 
@@ -494,11 +506,11 @@ describe('many checks', () => {
     // Each has something else after it, so none stands in the group of another.
     const alone = [bad, bad, bad, bad, bad].map((run, n) => ({
       ...run,
-      command: `npm run bad-${n}`,
+      check: `bad ${n}`,
       after: n,
     }));
-    const lost = { ...good, command: 'npm run lost', end: 'unknown', why: 'empty' } as const;
-    const { html } = await print({
+    const lost = { ...good, check: 'lost', end: 'unknown', why: 'empty' } as const;
+    const lines = await atFirst({
       ...examplePages.failed,
       page: {
         ...page,
@@ -509,7 +521,8 @@ describe('many checks', () => {
         },
       },
     });
-    for (const { command } of [...alone, lost]) expect(atFirst(html)).toContain(command);
+    for (const { check } of alone) expect(lines).toContain(`${check} failed`);
+    expect(lines).toContain('lost, no result recorded');
   });
 });
 
@@ -595,7 +608,7 @@ describe('a command that cannot be run again', () => {
       page: { ...page, facts: { ...page.facts, runs } },
     };
     const shown = await openPages(address(page), [example]);
-    const press = shown.findButtonByText(copiedCommands(say, page.facts)?.label ?? '');
+    const press = shown.findButtonByText(NAMES.copyCommand);
     await shown.unmount();
     return press !== undefined;
   };
@@ -620,18 +633,13 @@ describe('recorded text that wants to deceive', () => {
         page: { ...page, name: `A ${turned}name`, turns, facts: { ...page.facts, runs } },
       },
     ]);
-    const overviewHtml = shown.html().replace(/<aside class="sp-beside.*?<\/aside>/s, '');
-    const checksTab = shown.findByAttr('data-tab', 'checks');
-    if (checksTab) await act(async () => checksTab.dispatchClick());
-    const checksHtml = shown.html().replace(/<aside class="sp-beside.*?<\/aside>/s, '');
+    const html = withoutList(shown.html());
     await shown.unmount();
-    expect(overviewHtml).not.toContain(turned);
-    expect(overviewHtml).toContain('[U+202E]txt.exe');
-    expect(overviewHtml).not.toMatch(/<img|href="javascript/);
+    expect(html).not.toContain(turned);
+    expect(html).toContain('[U+202E]txt.exe');
     // A second command in the next line is not taken for a part of the first one.
-    expect(checksHtml).not.toContain(turned);
-    expect(textOf(checksHtml)).toContain('make [U+202E]test ⏎ rm -rf /');
-    expect(checksHtml).not.toMatch(/<img|href="javascript/);
+    expect(textOf(html)).toContain('make [U+202E]test ⏎ rm -rf /');
+    expect(html).not.toMatch(/<img|href="javascript/);
   });
 
   it('shows where a link leads when its words name another address, and else only the words', async () => {
@@ -712,10 +720,8 @@ describe('what the page leaves out', () => {
       [13, 'file'],
       [14, 'message'],
       [15, 'message'],
-      [16, 'check'],
+      [16 + 18 + 19, 'check'],
       [17, 'file'],
-      [18, 'check'],
-      [19, 'check'],
       [20, 'file'],
       [21, 'number'],
       [22, 'pause'],
@@ -743,8 +749,6 @@ describe('the name of a changed file that did not come with the page', () => {
       { other: (asked) => (asked.endsWith('/page/more') ? answer() : undefined) },
     );
     const went: (string | null)[] = [];
-    const filesTab = shown.findByAttr('data-tab', 'files');
-    if (filesTab) await act(async () => filesTab.dispatchClick());
     const section = shown.findByAttr('id', placeOf.changed);
     if (!section) throw new Error('missing changed files section');
     vi.stubGlobal('HTMLDetailsElement', section.constructor);
@@ -754,8 +758,6 @@ describe('the name of a changed file that did not come with the page', () => {
       },
     });
     expect(shown.findByAttr('id', placeOf.file(path)) === undefined).toBe(true);
-    const checksTab = shown.findByAttr('data-tab', 'checks');
-    if (checksTab) await act(async () => checksTab.dispatchClick());
     const name = path.slice(path.lastIndexOf('/') + 1);
     const button = shown.findButtonByText(`${name}, ${LABELS.toFile}`);
     if (!button) throw new Error(`no press says ${name}`);
@@ -862,15 +864,13 @@ describe('a press that the daemon does not follow', () => {
       ],
       { other: (path) => (path.endsWith('/put-away') ? answer() : undefined) },
     );
-    const name = away ? LABELS.takeBack : LABELS.putAway;
+    const name = away ? NAMES.restore : NAMES.archive;
     await act(async () => shown.findButtonByText(name)?.dispatchClick());
+    await settle();
     const text = textOf(shown.html());
-    const checksTab = shown.findByAttr('data-tab', 'checks');
-    if (checksTab) await act(async () => checksTab.dispatchClick());
-    const checksText = textOf(shown.html());
     await shown.unmount();
     // The session stays open.
-    expect(checksText).toContain(say.recorded(page));
+    expect(text).toContain(say.recorded(page));
     return text;
   };
   const answers = (status: number) => () => new Response(null, { status });
@@ -885,7 +885,7 @@ describe('a press that the daemon does not follow', () => {
     expect(await pressed(page.last, answers(503))).toContain(say.notDone('restore', 'error'));
   });
 
-  it('says it for what More copies, too', async () => {
+  it('says it for what the details copy, too', async () => {
     const [turn] = page.turns.slice(-1);
     if (!turn?.asked) throw new Error('the example has no request');
     const cut = { ...turn, asked: { ...turn.asked, left: 1_200 } };
@@ -894,8 +894,8 @@ describe('a press that the daemon does not follow', () => {
       [{ ...examplePages.passed, page: { ...page, turns: [cut] } }],
       { other: (path) => (path.endsWith('/page/turn') ? answers(500)() : undefined) },
     );
-    await act(async () => shown.findButtonByText(LABELS.more)?.dispatchClick());
-    await act(async () => shown.findButtonByText(LABELS.copyForAgent)?.dispatchClick());
+    await act(async () => shown.findButtonByText(NAMES.copyHandover)?.dispatchClick());
+    await settle();
     expect(textOf(shown.html())).toContain(say.notDone('part', 'error'));
     await shown.unmount();
   });
@@ -933,7 +933,7 @@ describe('the lines of a file', () => {
         <Shown />
       </AroundPages>,
     );
-    await act(async () => shown.findButtonByText(LABELS.allLines)?.dispatchClick());
+    await act(async () => shown.findButtonByText(NAMES.allLines)?.dispatchClick());
     expect(textOf(shown.html())).toContain('two');
     await act(async () => change({ ...first }));
     expect(textOf(shown.html())).toContain('two');
@@ -953,8 +953,7 @@ describe('an open page that could not be renewed', () => {
       useAppStore.setState({ listConnection: 'open' });
       await asked;
     });
-    const checksTab = shown.findByAttr('data-tab', 'checks');
-    if (checksTab) await act(async () => checksTab.dispatchClick());
+    await settle();
     expect(textOf(shown.html())).toContain(say.notDone('page', 'error'));
     expect(textOf(shown.html())).toContain(say.recorded(page));
     // Without a connection there is one word about it, and not two.
@@ -975,8 +974,7 @@ describe('an open page that could not be renewed', () => {
         useAppStore.setState({ authRealm, listConnection: 'reconnecting' });
         await asked;
       });
-      const checksTab = shown.findByAttr('data-tab', 'checks');
-      if (checksTab) await act(async () => checksTab.dispatchClick());
+      await settle();
       expect(textOf(shown.html())).toContain(`${say.offline()} ${how}`);
       expect(textOf(shown.html())).toContain(say.recorded(page));
       await shown.unmount();
@@ -1000,8 +998,6 @@ describe('a session that is deleted while its page is open', () => {
     const examples: ExamplePage[] = [examplePages.passed];
     const { page } = examplePages.passed;
     const shown = await openPages(address(page), examples);
-    const checksTab = shown.findByAttr('data-tab', 'checks');
-    if (checksTab) await act(async () => checksTab.dispatchClick());
     expect(textOf(shown.html())).toContain(say.recorded(page));
     examples.pop();
     for (const listConnection of ['open', 'reconnecting', 'open'] as const) {
@@ -1010,9 +1006,10 @@ describe('a session that is deleted while its page is open', () => {
         useAppStore.setState({ listConnection });
         await asked;
       });
+      await settle();
       expect(textOf(shown.html()), listConnection).toContain(say.deleted());
     }
-    expect(shown.findButtonByText(LABELS.putAway)).toBeUndefined();
+    expect(shown.findButtonByText(NAMES.archive)).toBeUndefined();
     await shown.unmount();
   });
 
@@ -1020,17 +1017,17 @@ describe('a session that is deleted while its page is open', () => {
     const examples: ExamplePage[] = [examplePages.passed];
     const shown = await openPages(address(examplePages.passed.page), examples);
     const press = (name: string) => act(async () => shown.findButtonByText(name)?.dispatchClick());
-    await press(LABELS.more);
-    await press(LABELS.delete);
-    expect(shown.html()).toContain('Delete this session?');
+    await press(NAMES.delete);
+    expect(shown.html()).toContain(NAMES_OF_QUESTION);
     examples.pop();
     const asked = whenAsked(fetch);
     await act(async () => {
       useAppStore.setState({ listConnection: 'reconnecting' });
       await asked;
     });
+    await settle();
     expect(textOf(shown.html())).toContain(say.deleted());
-    expect(shown.html()).not.toContain('Delete this session?');
+    expect(shown.html()).not.toContain(NAMES_OF_QUESTION);
     await shown.unmount();
   });
 
@@ -1061,6 +1058,7 @@ describe('a session that is deleted while its page is open', () => {
         useAppStore.setState({ sessions, listConnection });
         await asked;
       });
+      await settle();
     };
     const before = next();
     if (!before) throw new Error('no session stands behind it');
@@ -1070,46 +1068,6 @@ describe('a session that is deleted while its page is open', () => {
     await remove(decodeURIComponent(before));
     expect(next()).toBeDefined();
     expect(next()).not.toBe(before);
-    await shown.unmount();
-  });
-});
-
-describe('the menu', () => {
-  it('says what a press does now, and whether the keys are on', async () => {
-    const shown = await openPages(address(examplePages.talk.page), [examplePages.talk]);
-    /** What stands behind More, and what of it is on. */
-    const behindMore = async (set: Partial<ReturnType<typeof useAppStore.getState>>) => {
-      await act(async () => useAppStore.setState(set));
-      await act(async () => shown.findButtonByText(LABELS.more)?.dispatchClick());
-      const [menu = ''] = /<div class="sp-menu.*?<\/div>/s.exec(shown.html()) ?? [];
-      await act(async () => shown.findButtonByText(LABELS.more)?.dispatchClick());
-      return { menu: textOf(menu), on: /aria-checked="(\w+)"/.exec(menu)?.[1] };
-    };
-    const light = await behindMore({ theme: 'light', sidebarOpen: true, singleKeyShortcuts: true });
-    expect(light.menu).toContain(LABELS.dark);
-    expect(light.menu).toContain(LABELS.hideList);
-    expect(light.on).toBe('true');
-    const dark = await behindMore({ theme: 'dark', sidebarOpen: false, singleKeyShortcuts: false });
-    expect(dark.menu).toContain(LABELS.light);
-    expect(dark.menu).toContain(LABELS.showList);
-    expect(dark.on).toBe('false');
-    useAppStore.setState({ theme: 'system', sidebarOpen: true, singleKeyShortcuts: true });
-    await shown.unmount();
-  });
-
-  it('follows the computer again when it is set to what the computer shows', async () => {
-    const shown = await openPages(address(examplePages.talk.page), [examplePages.talk]);
-    // Where the choice is written for the styles.
-    Object.assign(document.documentElement, { dataset: {} });
-    const choose = async (side: string) => {
-      await act(async () => shown.findButtonByText(LABELS.more)?.dispatchClick());
-      await act(async () => shown.findButtonByText(side)?.dispatchClick());
-      return useAppStore.getState().theme;
-    };
-    // The computer shows light.
-    expect(useAppStore.getState().theme).toBe('system');
-    expect(await choose(LABELS.dark)).toBe('dark');
-    expect(await choose(LABELS.light)).toBe('system');
     await shown.unmount();
   });
 });
@@ -1141,15 +1099,13 @@ describe('a session that the list does not hold', () => {
     window.location.hash = address(page);
     const press = (name: string) => act(async () => shown.findButtonByText(name)?.dispatchClick());
 
-    await press(LABELS.more);
-    await press(LABELS.raw);
+    await press(NAMES.rawRecord);
     await vi.waitFor(() => expect(openRaw).toHaveBeenCalledWith(page.id, 'newest'));
 
-    await press(LABELS.more);
-    await press(LABELS.delete);
-    expect(shown.html()).toContain('Delete this session?');
+    await press(NAMES.delete);
+    expect(shown.html()).toContain(NAMES_OF_QUESTION);
     expect(window.location.hash).toBe(address(page));
-    await press('Delete session');
+    await press('Delete Session');
     await vi.waitFor(() => expect(window.location.hash).not.toBe(address(page)));
     useAppStore.setState({ openRaw: before });
     await shown.unmount();
@@ -1197,15 +1153,20 @@ describe('a page in a form that this window does not know', () => {
     const other = { ...examplePages.passed, page: { ...page, format: 2 as 1 } };
     const shown = await openPages(address(page), [other]);
     expect(textOf(shown.html())).toContain(say.outdated());
-    expect(shown.findButtonByText(LABELS.reload)).toBeDefined();
+    expect(shown.findButtonByText(NAMES.reload)).toBeDefined();
     await shown.unmount();
   });
 });
 
 describe('the question to another agent', () => {
+  /** A press at the place of the question. The details have one that only leads there. */
+  const inPlace = (shown: Awaited<ReturnType<typeof openPages>>, name: string) =>
+    shown
+      .findByAttr('id', placeOf.ask)
+      ?.findAll((node) => node.tagName === 'BUTTON' && node.textContent === name)[0];
   const press = async (example: ExamplePage, name: string) => {
     const page = await openPages(address(example.page), [example]);
-    const found = page.findButtonByText(name) !== undefined;
+    const found = inPlace(page, name) !== undefined;
     await page.unmount();
     return found;
   };
@@ -1220,13 +1181,34 @@ describe('the question to another agent', () => {
 
   it('is a press where an agent can be started, a copy where none can, and else is not there', async () => {
     const { passed, noCheck, atWork, askFailed, looking, heard } = examplePages;
-    expect(await press(passed, LABELS.ask)).toBe(true);
-    expect(await press(askFailed, LABELS.ask)).toBe(true);
-    expect(await press(noCheck, LABELS.copyQuestion)).toBe(true);
+    expect(await press(passed, NAMES.askAnother)).toBe(true);
+    expect(await press(askFailed, NAMES.askAnother)).toBe(true);
+    expect(await press(noCheck, NAMES.copyQuestion)).toBe(true);
     expect(await press(looking, LABELS.stop)).toBe(true);
-    expect(await press(heard, LABELS.copyAnswer)).toBe(true);
+    expect(await press(heard, NAMES.copyAnswer)).toBe(true);
     for (const example of [atWork, looking, heard])
-      expect(await press(example, LABELS.ask)).toBe(false);
+      expect(await press(example, NAMES.askAnother)).toBe(false);
+  });
+
+  it('is out of sight until the details bring it, and stays there once it was asked', async () => {
+    const { passed, noCheck, atWork, askFailed, looking, heard } = examplePages;
+    for (const [example, isThere, leads] of [
+      [passed, false, true],
+      [noCheck, false, true],
+      [askFailed, true, true],
+      [looking, true, false],
+      [heard, true, false],
+      [atWork, false, false],
+    ] as const) {
+      const shown = await openPages(address(example.page), [example]);
+      const place = shown.findByAttr('id', placeOf.ask);
+      expect(place?.hasAttribute('hidden'), example.page.id).toBe(!isThere);
+      const inDetails = shown
+        .findByAttr('class', 'sp-pop')
+        ?.findAll((node) => node.tagName === 'BUTTON' && node.textContent === NAMES.askAnother);
+      expect(inDetails?.length, example.page.id).toBe(leads ? 1 : 0);
+      await shown.unmount();
+    }
   });
 
   it('gives each reason why no other agent can be started', async () => {
@@ -1249,7 +1231,7 @@ describe('the question to another agent', () => {
       const one = { ...page, ask: { can: 'copy' as const, because, file: '/log.jsonl' } };
       const { text } = await print({ ...examplePages.noCheck, page: one });
       expect(text, because).toContain(say.offer(one));
-      expect(text, because).toContain(LABELS.copyQuestion);
+      expect(text, because).toContain(NAMES.copyQuestion);
       told.add(say.offer(one) ?? '');
     }
     // A paired device has no sentence of its own.
@@ -1264,7 +1246,7 @@ describe('the question to another agent', () => {
       const one = { ...page, ask: { can: 'start' as const, state: 'failed' as const, failed } };
       const { text } = await print({ ...examplePages.askFailed, page: one });
       expect(text, failed).toContain(say.failure(one));
-      expect(text, failed).toContain(LABELS.ask);
+      expect(text, failed).toContain(NAMES.askAnother);
       told.add(say.failure(one) ?? '');
     }
     expect(told.size).toBe(reasons.length);
@@ -1283,13 +1265,13 @@ describe('the question to another agent', () => {
     expect(said.size).toBe(3);
     const busy = { ...page, ask: { can: 'start' as const, because: 'busy' as const } };
     expect((await print({ ...examplePages.passed, page: busy })).text).toContain(say.busy(busy));
-    expect(await press({ ...examplePages.passed, page: busy }, LABELS.ask)).toBe(false);
+    expect(await press({ ...examplePages.passed, page: busy }, NAMES.askAnother)).toBe(false);
   });
 
   it('says when it did not get through, and the same for its stop', async () => {
     const { passed, looking } = examplePages;
     for (const [example, name, what] of [
-      [passed, LABELS.ask, 'ask'],
+      [passed, NAMES.askAnother, 'ask'],
       [looking, LABELS.stop, 'stop'],
     ] as const)
       for (const [status, why] of [
@@ -1300,10 +1282,11 @@ describe('the question to another agent', () => {
           other: (path) =>
             path.endsWith('/another-agent') ? new Response(null, { status }) : undefined,
         });
-        await act(async () => shown.findButtonByText(name)?.dispatchClick());
+        await act(async () => inPlace(shown, name)?.dispatchClick());
+        await settle();
         expect(textOf(shown.html())).toContain(say.notDone(what, why));
         // It can be pressed again.
-        expect(shown.findButtonByText(name), name).toBeDefined();
+        expect(inPlace(shown, name), name).toBeDefined();
         await shown.unmount();
       }
   });
@@ -1358,22 +1341,6 @@ describe('a long name', () => {
     expect(printed('run node --test on src/mail.ts')).toBe(
       'run node <span class="sp-whole">--test</span> on <span class="sp-whole">src/mail.ts</span>',
     );
-  });
-});
-
-describe('the beginning of an answer', () => {
-  const start = (text: string, page = examplePages.talk.page) => {
-    const answer = read({ text }, page);
-    return [startOf(answer), answer.parts.length];
-  };
-
-  it('holds one more part only while it is a few words', () => {
-    expect(start('Done.\n\nThe mail shows the right day now.')).toEqual([2, 2]);
-    expect(start(`${'word '.repeat(50)}\n\nThe rest.`)).toEqual([1, 2]);
-  });
-
-  it('ends before a title', () => {
-    expect(start('Done.\n\n## Why\n\nThe mail was wrong.')[0]).toBe(1);
   });
 });
 
@@ -1528,15 +1495,15 @@ describe('an agent that went on after its answer', () => {
   if (!turn?.end || !spoke) throw new Error('the examples have no end and no last words');
   const answer = { at: page.from ?? '', text: 'Everything is in place now.' };
 
-  it('shows how that ended over the answer, and its last words below', async () => {
+  it('shows its last words below the answer, and then how that ended', async () => {
     const both = { ...turn, answer, spoke };
     const { text } = await print({ ...examplePages.error, page: { ...page, turns: [both] } });
     const places = [
-      say.ended(page, both),
       say.answered(both),
       answer.text,
       say.spoke(both),
       spoke.text,
+      say.ended(page, both),
     ].map((words) => text.indexOf(words ?? 'missing'));
     expect(places).not.toContain(-1);
     expect(places).toEqual(places.toSorted((a, b) => a - b));
@@ -1544,7 +1511,7 @@ describe('an agent that went on after its answer', () => {
   });
 });
 
-describe('copy by hand fallback in More', () => {
+describe('copy by hand in the details', () => {
   const stubSelect = (node: unknown) => {
     const proto = Object.getPrototypeOf(node) as {
       select?: () => void;
@@ -1570,14 +1537,14 @@ describe('copy by hand fallback in More', () => {
   it('offers a Close button that dismisses it', async () => {
     const { page } = examplePages.passed;
     const shown = await openPages(address(page), [examplePages.passed]);
-    const more = shown.findButtonByText(LABELS.more);
+    const more = shown.findByAttr('aria-label', NAMES.details);
     const restore = stubSelect(more);
     try {
       const press = (name: string) =>
         act(async () => shown.findButtonByText(name)?.dispatchClick());
 
-      await press(LABELS.more);
-      await press(LABELS.copyRecord);
+      await act(async () => more?.dispatchClick());
+      await press(NAMES.copySummary);
       expect(shown.html()).toContain('sp-byhand');
       const close = shown.findButtonByText('Close');
       expect(close).toBeDefined();
@@ -1589,10 +1556,10 @@ describe('copy by hand fallback in More', () => {
     }
   });
 
-  it('closes on a pointerdown outside More', async () => {
+  it('closes on a pointerdown outside of them', async () => {
     const { page } = examplePages.passed;
     const shown = await openPages(address(page), [examplePages.passed]);
-    const more = shown.findButtonByText(LABELS.more);
+    const more = shown.findByAttr('aria-label', NAMES.details);
     const restore = stubSelect(more);
     const listeners = new Map<string, Set<(event: unknown) => void>>();
     const origAdd = document.addEventListener;
@@ -1610,8 +1577,8 @@ describe('copy by hand fallback in More', () => {
     try {
       const press = (name: string) =>
         act(async () => shown.findButtonByText(name)?.dispatchClick());
-      await press(LABELS.more);
-      await press(LABELS.copyRecord);
+      await act(async () => more?.dispatchClick());
+      await press(NAMES.copySummary);
       expect(shown.html()).toContain('sp-byhand');
       const main = shown.findByAttr('class', 'sp-main sp-session session-content');
       await act(async () => {
@@ -1653,7 +1620,7 @@ describe('the notice toast', () => {
   });
 });
 
-describe('More raw record when events are empty', () => {
+describe('the raw record when no entry is there', () => {
   it('shows a notice instead of silently doing nothing', async () => {
     const { page } = examplePages.passed;
     const answers: Record<string, unknown> = {
@@ -1667,8 +1634,7 @@ describe('More raw record when events are empty', () => {
     const before = useAppStore.getState().openRaw;
     await act(async () => useAppStore.setState({ openRaw, sessions: {}, sessionOrder: [] }));
     try {
-      await act(async () => shown.findButtonByText(LABELS.more)?.dispatchClick());
-      await act(async () => shown.findButtonByText(LABELS.raw)?.dispatchClick());
+      await act(async () => shown.findButtonByText(NAMES.rawRecord)?.dispatchClick());
       await vi.waitFor(() =>
         expect(shown.html()).toContain('No raw record is available for this session.'),
       );
@@ -1705,23 +1671,25 @@ describe('copy button accessible names and live announcements', () => {
     }
   });
 
-  it('announces Copied in a separate aria-live region without renaming More', async () => {
+  it('announces Copied in a separate aria-live region without renaming the press', async () => {
     const { page } = examplePages.passed;
     const shown = await openPages(address(page), [examplePages.passed]);
     const writeText = vi.fn(async () => {});
     Object.assign(navigator, { clipboard: { writeText } });
     try {
-      const more = shown.findButtonByText(LABELS.more);
-      expect(more?.findAll((n) => n.getAttribute('aria-live') === 'polite')).toHaveLength(0);
-      await act(async () => more?.dispatchClick());
-      await act(async () => shown.findButtonByText(LABELS.copyRecord)?.dispatchClick());
+      const press = shown.findButtonByText(NAMES.copySummary);
+      expect(press?.findAll((n) => n.getAttribute('aria-live') === 'polite')).toHaveLength(0);
+      await act(async () => press?.dispatchClick());
       await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-      const live = shown.findByAttr('aria-live', 'polite');
+      await settle();
+      const live = shown
+        .findByAttr('class', 'sp-details')
+        ?.findAll((n) => n.getAttribute('aria-live') === 'polite')[0];
       expect(live?.textContent).toBe(LABELS.copied);
-      expect(more?.textContent).toContain(LABELS.more);
-      expect(
-        more?.findAll((n) => n.getAttribute('aria-hidden') === 'true').map((n) => n.textContent),
-      ).toContain(LABELS.copied);
+      // Who sees it reads that it is done. Who hears it hears its name.
+      const seen = press?.findAll((n) => n.getAttribute('aria-hidden') === 'true');
+      expect(seen?.map((n) => n.textContent)).toEqual([LABELS.copied]);
+      expect(press?.textContent.replace(LABELS.copied, '')).toBe(NAMES.copySummary);
     } finally {
       await shown.unmount();
     }

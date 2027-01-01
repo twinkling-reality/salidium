@@ -54,7 +54,7 @@ test('the tour and the film still find their way through the page', async ({
   test.setTimeout(120_000);
   const from = (name: string) =>
     import(new URL(`../../scripts/capture-${name}.mjs`, import.meta.url).href);
-  const { closeHints, withDemo } = await from('context');
+  const { withDemo } = await from('context');
   const { SCENES, START } = (await from('scenes')) as { SCENES: Scene[]; START: Scene };
   await withDemo(async (demo: { page: () => string }, open: Open) => {
     const viewport = { width: 1280, height: 860 };
@@ -62,7 +62,6 @@ test('the tour and the film still find their way through the page', async ({
     for (const { press, there } of [...SCENES, START]) {
       await press?.(page).click();
       await there(page).first().waitFor();
-      if (!press) await closeHints(page);
     }
   });
 });

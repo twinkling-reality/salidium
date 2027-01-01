@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ApiClient, ApiError, SILENT } from '../api/client.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { mountWithMiniDom } from '../testing/miniDom.ts';
-import { RetentionSettings } from './RetentionSettings.tsx';
+import { AlertLimits, ReadAgents, RetentionSettings } from './RetentionSettings.tsx';
 import { closeLast, useEscape } from './session/parts.tsx';
 
 const untouched = useAppStore.getState();
@@ -40,7 +40,15 @@ const settings = (
 
 function Shown() {
   const config = useAppStore((state) => state.operations?.config);
-  return config && <RetentionSettings config={config} />;
+  return (
+    config && (
+      <>
+        <RetentionSettings config={config} />
+        <ReadAgents config={config} />
+        <AlertLimits config={config} />
+      </>
+    )
+  );
 }
 
 describe('the limits in Settings', () => {
@@ -65,10 +73,19 @@ describe('the limits in Settings', () => {
     } as unknown as ApiClient;
     useAppStore.setState({ api, operations: { config: now } as never });
     const page = await mountWithMiniDom(<Shown />);
-    const press = (name: string) => act(async () => page.findButtonByText(name)?.dispatchClick());
-    await press('CodexOn ✓');
-    await press('OpenCode (beta)On ✓');
-    await press('Desktop notificationsOff');
+    /** Off and On of one row, by its name. */
+    const side = (name: string, label: 'Off' | 'On') => {
+      const row = page.findByAttr('aria-label', name);
+      return row?.findAll((el) => el.tagName === 'BUTTON' && el.textContent === label)[0];
+    };
+    const press = (name: string, label: 'Off' | 'On') =>
+      act(async () => side(name, label)?.dispatchClick());
+    const isOn = (name: string) =>
+      [side(name, 'Off'), side(name, 'On')].map((one) => one?.getAttribute('aria-pressed'));
+    expect(isOn('Codex')).toEqual(['false', 'true']);
+    await press('Codex', 'Off');
+    await press('OpenCode (Beta)', 'Off');
+    await press('Notifications', 'On');
     expect(stored).toHaveLength(1);
     while (waiting.length > 0) await act(async () => waiting.shift()?.());
     expect(stored).toEqual([
@@ -76,9 +93,9 @@ describe('the limits in Settings', () => {
       { providers: { enabled: ['claude-code'] } },
       { alerts: { nativeNotifications: true } },
     ]);
-    expect(page.findButtonByText('CodexOff')).toBeDefined();
-    expect(page.findButtonByText('OpenCode (beta)Off')).toBeDefined();
-    expect(page.findButtonByText('Desktop notificationsOn ✓')).toBeDefined();
+    expect(isOn('Codex')).toEqual(['true', 'false']);
+    expect(isOn('OpenCode (Beta)')).toEqual(['true', 'false']);
+    expect(isOn('Notifications')).toEqual(['false', 'true']);
     await page.unmount();
   });
 });
@@ -104,18 +121,18 @@ describe('a shorter time for the history', () => {
       new ApiError('session count changed', 409, counted(4) as never),
       3,
     );
-    await press('Delete 3 sessions');
-    expect(page.findButtonByText('Delete 4 sessions') !== undefined).toBe(true);
+    await press('Delete 3 Sessions');
+    expect(page.findButtonByText('Delete 4 Sessions') !== undefined).toBe(true);
     await page.unmount();
   });
 
   it('counts again when no answer to the deletion came', async () => {
     const { page, press } = await asked(new ApiError(SILENT, 0), 3, 2, 0);
-    await press('Delete 3 sessions');
-    expect(page.findButtonByText('Delete 2 sessions') !== undefined).toBe(true);
-    await press('Delete 2 sessions');
+    await press('Delete 3 Sessions');
+    expect(page.findButtonByText('Delete 2 Sessions') !== undefined).toBe(true);
+    await press('Delete 2 Sessions');
     expect(page.html()).toContain('There is nothing to delete right now.');
-    expect(page.findButtonByText('Keep 30 days') !== undefined).toBe(true);
+    expect(page.findButtonByText('Keep 30 Days') !== undefined).toBe(true);
     // The next look at the settings says that it holds already, so nothing can be cancelled any more.
     const config = settings([], false, 1, 30);
     await act(async () => useAppStore.setState({ operations: { config } as never }));
