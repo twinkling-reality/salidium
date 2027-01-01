@@ -7,6 +7,7 @@ import { Line } from '../sessions/Row.tsx';
 import { Parts, read } from './Answer.tsx';
 import { FileLines } from './FileLines.tsx';
 import {
+  Ending,
   Fold,
   Gap,
   Go,
@@ -51,7 +52,7 @@ const Results = ({ of }: { of: readonly Mark[][] }) =>
   of.map((one, at) => (
     // biome-ignore lint/suspicious/noArrayIndexKey: a result has no name but its place.
     <Fragment key={at}>
-      {at > 0 && ' · '}
+      {at > 0 && ', '}
       <Line of={one} />
     </Fragment>
   ));
@@ -62,6 +63,13 @@ export function titleOf({ title, name, command, path }: WayStep, page: SessionPa
   if (!command) return cut(near(path ?? '', page), 70);
   return cut(near(commandName(command) ?? LABELS.script, page), 70);
 }
+
+/**
+ * The time that a step shows. An edit can wait for a yes before it is made, and the record of the
+ * files has the time at which it was made.
+ */
+export const timeOf = ({ command, files, at, end }: WayStep): string =>
+  (!command && files > 0 && end) || at;
 
 /** A long output has its beginning and its end, and between them stands how much is missing. */
 function Output({ of: { text, gap, left } }: { of: NonNullable<WayStep['printed']> }) {
@@ -98,18 +106,21 @@ export function Step({
       ? page.files.list.find((file) => file.path === path)
       : undefined;
   const withheld = printed && say.withheld(printed);
+  /** The title names the one file that it changed. */
+  const isNamed = !command && recorded.files === 1;
   return (
     <Fold
       id={placeOf.step(step.id)}
       className="sp-step"
       summary={
         <>
-          <Time at={step.at}>{say.clock(step.at)}</Time>
+          <Time at={timeOf(step)}>{say.clock(timeOf(step))}</Time>
           <span className="sp-what">
             <Soft text={titleOf(step, page)} />
           </span>
           <span className="sp-is">
-            <Results of={marksOf(recorded, working)} />
+            <Results of={marksOf(isNamed ? { ...recorded, files: 0 } : recorded, working)} />
+            {isNamed && <Ending>{say.many(1, 'file')}</Ending>}
           </span>
         </>
       }
@@ -272,7 +283,7 @@ export function Quiet({
           <Time at={first.at}>{say.clock(first.at)}</Time>
           <span className="sp-what" ref={line}>
             {say.many(steps.length, 'step')}:{' '}
-            <Soft text={steps.map((step) => titleOf(step, page)).join(' · ')} />
+            <Soft text={steps.map((step) => titleOf(step, page)).join(', ')} />
           </span>
         </>
       }

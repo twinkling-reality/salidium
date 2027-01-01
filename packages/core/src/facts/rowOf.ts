@@ -204,6 +204,7 @@ function rowWith(page: SessionPage, cutOff: Cut): SessionRow {
     v: ROW_VERSION,
     ...(name ? { name: cutOff(name) } : {}),
     ...(first ? { first: cutOff(first) } : {}),
+    ...(page.branch ? { branch: page.branch } : {}),
     ...(requests > 1 && last?.asked ? { latest: line(opening(last.asked.text)) } : {}),
     requests,
     state: isBlank ? 'blank' : state,

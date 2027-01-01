@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { activeExplanationCadence, EXPLANATION_MODE_COPY } from './explanationMode.ts';
+import { activeExplanationCadence } from './explanationMode.ts';
 
 describe('visible explanation mode', () => {
-  it('names the stored choice and applies the environment kill switch', () => {
-    expect(EXPLANATION_MODE_COPY.turn.label).toBe('Each reply');
+  it('takes the stored choice and applies the environment kill switch', () => {
     expect(activeExplanationCadence({ cadence: 'session', envOff: false })).toBe('session');
     expect(activeExplanationCadence({ cadence: 'turn', envOff: true })).toBe('off');
   });

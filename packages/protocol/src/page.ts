@@ -10,7 +10,7 @@ import type { CanonicalEvent, Hunk } from './events.ts';
  */
 export const PAGE_FORMAT = 1;
 /** Rows that were made by another version count as missing and are made again. */
-export const ROW_VERSION = 8;
+export const ROW_VERSION = 9;
 
 type ExplanationEvent = Extract<CanonicalEvent, { kind: 'salidium.explanation' }>;
 
@@ -576,7 +576,10 @@ export interface SessionPage {
   /** Changes with anything in this answer. The page sends it back as `have`. */
   version: string;
   id: string;
-  /** The name given to it, when that says more than its first request. */
+  /**
+   * The name given to it, when that says more than its first request. Where neither is recorded, how
+   * the last answer begins.
+   */
   name?: string;
   /** How its first request begins. */
   first?: string;
@@ -618,7 +621,7 @@ export interface SessionPage {
    * The command at which the agent is while it works. A check stands in `facts.started`. `called`: as
    * in `WayStep`.
    */
-  now?: { command: string; since: string; called?: true };
+  now?: { command: string; title?: string; since: string; called?: true };
   /** All requests. `turns` holds the newest of them, the last one at the end. */
   requests: number;
   turns: PageTurn[];
@@ -733,6 +736,8 @@ export interface SessionRow {
   v: number;
   name?: string;
   first?: string;
+  /** The branch on which it worked last. */
+  branch?: string;
   /** How its last request begins, when it has more than one. */
   latest?: string;
   requests: number;

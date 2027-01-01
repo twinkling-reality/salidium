@@ -1,66 +1,62 @@
 /*
- * Drawer panels: Settings, Project Map (Where it sits), Raw Record, and Delete confirmation.
- * Unified on the same theme.css and scale.css tokens as the workbench.
+ * What lies over a page: the settings, the map of a project, a raw record, and the question before
+ * something is deleted. All of them are one sheet in the middle. Its top edge stays in its place, so
+ * the title and the way out do not move, however much stands below them.
  */
-
-.sp-panel {
+.sp-dim {
   position: fixed;
-  top: var(--topbar-space, var(--topbar-h));
-  right: 0;
-  bottom: 0;
-  z-index: var(--z-sheet);
-  display: flex;
-  flex-direction: column;
-  width: clamp(360px, 50vw - 260px, 480px);
-  height: auto;
-  border-left: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
-  box-shadow: var(--shadow-float);
-  font-size: 13.5px;
-  line-height: 20px;
-  animation: sp-panel-in 160ms var(--ease);
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  align-items: start;
+  justify-items: center;
+  /* The list of the settings stands in the middle. */
+  padding: max(24px, 50vh - 301px) 16px 24px;
+  /* The page behind it steps back. */
+  background: light-dark(rgb(0 0 0 / 14%), rgb(0 0 0 / 40%));
+  animation: sp-dims var(--mid) var(--ease-out);
 }
 
-.sp-panel:focus {
+.sp-panel {
+  display: flex;
+  flex-direction: column;
+  width: 480px;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--r-sheet);
+  background: var(--over);
+  box-shadow: var(--rim), var(--float);
   outline: 0;
+  overflow: hidden;
+  animation: sp-rise var(--mid) var(--ease-out);
+}
+
+.sp-panel.is-wide {
+  width: 760px;
+}
+
+.sp-panel.is-question {
+  width: 420px;
+}
+
+@keyframes sp-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes sp-dims {
+  from {
+    opacity: 0;
+  }
 }
 
 :is(.sp-panel, .sp-dim).is-leaving {
   opacity: 0;
   animation: none;
-  transition:
-    opacity 160ms var(--ease),
-    transform 160ms var(--ease);
-}
-
-.sp-panel.is-leaving {
-  transform: translateX(12px);
-}
-
-@keyframes sp-panel-in {
-  from {
-    opacity: 0;
-    transform: translateX(12px);
-  }
-}
-
-.sp-dim {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-drawer);
-  background: rgba(9, 11, 15, 0.44);
-}
-
-.sp-dim .sp-panel {
-  width: 480px;
-}
-
-.sp-panel.is-question {
-  bottom: auto;
-  max-height: calc(100% - var(--topbar-space, var(--topbar-h)));
-  border: 1px solid var(--border);
-  border-radius: 0 0 0 var(--radius-md);
+  transition: opacity var(--fast);
 }
 
 .sp-panel-head {
@@ -68,256 +64,275 @@
   flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 16px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
+  gap: 0 4px;
+  min-height: 52px;
+  padding: 0 12px 0 24px;
+}
+
+.sp-panel-head:has(> .sp-back) {
+  padding-left: 14px;
 }
 
 .sp-panel-head h2 {
   flex: 1;
-  font-size: 15px;
   font-weight: 600;
-  letter-spacing: -0.012em;
-  line-height: 22px;
 }
 
-.sp-panel-head .sp-press {
-  color: var(--text-secondary);
-  font-size: 13px;
+.sp-panel-head > .sp-view {
+  margin-right: 8px;
 }
 
-.sp-panel-head .sp-press:hover {
-  color: var(--text);
+/* An arrow points down. Here it leads on, or back. */
+.sp-panel .sp-back .ico,
+.sp-panel .sp-back-to .ico {
+  transform: rotate(90deg);
 }
 
-.sp-panel-head :is(.sp-view, .sp-note) {
-  flex: 1 0 100%;
+.sp-panel .sp-into .ico,
+.sp-panel .sp-on-to .ico {
+  transform: rotate(-90deg);
 }
 
 .sp-panel-body {
   flex: 1;
   min-height: 0;
-  padding: 0 20px 32px;
+  padding: 0 24px 22px;
   overflow: hidden auto;
-}
-
-.is-question > .sp-panel-body {
-  padding-block: 16px 20px;
-}
-
-.sp-panel-body > section {
-  padding: 16px 0 18px;
-}
-
-.sp-panel-body > section + section {
-  border-top: 1px solid var(--border);
+  scroll-padding-block: 12px 22px;
 }
 
 .sp-panel h3 {
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 20px;
+  padding: 22px 0 7px;
+  color: var(--ink-3);
+  font-size: var(--text-s);
+  line-height: 19px;
 }
 
-.sp-panel h4 {
-  margin-top: 14px;
-  font-size: 13px;
-  font-weight: 500;
+/* A row: the name of a thing, and at the right end what it is and what can be done about it */
+.sp-set {
+  position: relative;
+  display: grid;
+  grid-template: minmax(47px, auto) / minmax(min-content, 1fr) auto;
+  align-items: center;
+  column-gap: 16px;
+  border-top: 1px solid var(--seam);
 }
 
-.sp-panel small {
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 400;
+.sp-set-name {
+  white-space: nowrap;
 }
 
-.sp-panel :is(p, dl, ul, ol, .sp-view, .sp-switch, .sp-pick, .sp-fold, .sp-cmd + .sp-press) {
-  margin-top: 8px;
+/* It is said in whole words, such as what an alert is about. */
+.sp-set-name:has(> :not(.sp-path)) {
+  padding: 13px 0;
+  line-height: 19px;
+  white-space: normal;
 }
 
-.sp-panel :is(h4 + *, .sp-view + .sp-note, .sp-fold > summary + *) {
-  margin-top: 4px;
+.sp-set-name > span:not(.sp-path) {
+  display: block;
+  color: var(--ink-2);
 }
 
-.sp-panel :is(p:empty, .sp-note:first-child, li p, dd p, .sp-panel-body > p:first-child) {
-  margin-top: 0;
+.sp-set-name > .sp-path {
+  overflow-wrap: anywhere;
 }
 
-.sp-panel .sp-view {
-  flex-wrap: wrap;
-  gap: 2px 16px;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  margin-inline: 0;
-  margin-bottom: 0;
-}
-
-.sp-panel-head .sp-view {
-  margin-top: 2px;
-}
-
-.sp-switch > button,
-.sp-pick,
-.sp-picks button {
+.sp-set-acts {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  gap: 16px;
+  justify-content: flex-end;
+  gap: 12px;
+  min-width: 0;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
 }
 
-.sp-switch > button > i {
-  flex: none;
-  color: var(--text-tertiary);
+.sp-set-acts > :is(span, code) {
+  text-align: end;
+  overflow-wrap: anywhere;
 }
 
-.sp-switch > button[aria-checked="true"] > i {
-  color: var(--accent-text);
-  font-weight: 600;
+.sp-set > .sp-note {
+  grid-column: 1 / -1;
+  margin-top: -4px;
+  padding-bottom: 13px;
 }
 
-:is(.sp-switch > button, .sp-picks button):hover > span {
-  text-decoration: underline 1px;
-  text-underline-offset: 3px;
+/* What is said about the rows above it, and nothing while there is nothing to say */
+.sp-set-says {
+  color: var(--ink-2);
+  line-height: 19px;
+  outline: 0;
 }
 
-.sp-pick > span {
-  flex: 1;
+.sp-set-says > * {
+  padding: 2px 0 13px;
 }
 
-.sp-pick select,
-.sp-form input {
-  height: var(--control-h);
-  padding: 0 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
+.sp-set-says > p:empty {
+  padding: 0;
 }
 
-.sp-pick select:disabled {
-  color: var(--text-tertiary);
+.sp-set-says > [role="alert"] {
+  color: var(--bad);
 }
 
-.sp-picks li + li {
-  margin-top: 6px;
+.sp-set-says pre {
+  max-height: 200px;
+  margin-top: 8px;
+  overflow: auto;
 }
 
-.sp-form {
+/* One of a few */
+.sp-panel .sp-view {
   display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 8px 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--r-ctrl);
+  background: var(--wash);
 }
 
-.sp-form label {
-  flex: 1 1 200px;
+.sp-panel .sp-view button {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--r-small);
+  color: var(--ink-2);
+  font-size: var(--text-s);
+  white-space: nowrap;
+  transition:
+    background-color var(--fast),
+    color var(--fast);
+}
+
+.sp-panel .sp-view button:is(:hover, [aria-pressed="true"]) {
+  color: var(--ink);
+}
+
+.sp-panel .sp-view button[aria-pressed="true"] {
+  background: var(--wash-2);
+}
+
+.sp-into {
+  gap: 5px;
+  max-width: 260px;
+  padding-right: 8px;
+}
+
+.sp-into .ico,
+.sp-select .ico {
+  width: 14px;
+  height: 14px;
+  color: var(--ink-3);
+}
+
+/* One of many, from the list of the system */
+.sp-select {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+
+.sp-select select {
+  display: block;
+  max-width: 240px;
+  height: 28px;
+  padding: 0 28px 0 12px;
+  border: 0;
+  border-radius: var(--r-ctrl);
+  background: var(--wash-2);
+  color: var(--ink);
+  text-overflow: ellipsis;
+  appearance: none;
+  opacity: 1;
+  transition: background-color var(--fast);
+}
+
+.sp-select select:hover:enabled {
+  background: var(--seam-2);
+}
+
+.sp-select option,
+.sp-select optgroup {
+  background: var(--over);
+  color: var(--ink);
+}
+
+.sp-select .ico {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  pointer-events: none;
 }
 
 .sp-form input {
-  display: block;
-  width: 100%;
-  margin-top: 6px;
+  width: 190px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--edge);
+  border-radius: var(--r-ctrl);
+  background: var(--wash);
+  font: 400 var(--text-s) / 1 var(--font-mono);
 }
 
-.sp-panel :is(button, fieldset):is(:disabled, [aria-disabled="true"]) {
-  color: var(--text-tertiary);
-  cursor: default;
+.sp-panel :is(button, select, fieldset):is(:disabled, [aria-disabled="true"]),
+.sp-panel fieldset:disabled button {
+  color: var(--ink-3);
 }
 
-.sp-panel .sp-btn:is(:disabled, [aria-disabled="true"]) {
-  border-color: var(--border);
+.sp-panel .sp-btn[aria-disabled="true"]:hover {
+  background: var(--wash-2);
+}
+
+.sp-panel .sp-btn.is-bad {
+  color: var(--bad-on);
+}
+
+/* A question about what stands above it */
+.sp-confirm {
+  margin: 2px -8px 14px;
+  padding: 14px 16px 16px;
+  border-radius: var(--r-inner);
+  background: var(--wash);
+  color: var(--ink-2);
+  line-height: 20px;
+  outline: 0;
+}
+
+.sp-confirm b,
+.sp-confirm code {
+  color: var(--ink);
+}
+
+.sp-confirm code {
+  overflow-wrap: anywhere;
 }
 
 .sp-acts {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 10px;
+  gap: 8px;
 }
 
-.sp-acts,
-.sp-panel :is(p, ul) + .sp-btn {
-  margin-top: 14px;
+.sp-confirm > .sp-acts,
+.is-question .sp-acts {
+  justify-content: flex-end;
+  margin-top: 16px;
 }
 
-.sp-pairs > div {
-  display: grid;
-  grid-template-columns: 128px minmax(0, 1fr);
-  gap: 0 12px;
-  padding: 3px 0;
+.sp-asks {
+  color: var(--ink-2);
+  line-height: 20px;
 }
 
-.sp-pairs dt {
-  color: var(--text-tertiary);
-  font-weight: 400;
+.sp-asks > p + p {
+  margin-top: 8px;
 }
 
-.sp-pairs > :not(.is-block) > dd > :not(:last-child) {
-  margin-right: 8px;
-}
-
-.sp-pairs > .is-block {
-  position: relative;
-  grid-template-columns: minmax(0, 1fr);
-  padding: 8px 0 4px;
-}
-
-.is-block > dd > .sp-press {
-  position: absolute;
-  top: 8px;
-  right: 0;
-}
-
-.sp-own {
-  white-space: pre-wrap;
-}
-
-.sp-panel .sp-pairs pre {
-  max-height: 60vh;
-  overflow: auto;
-}
-
-.sp-each > li {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px 16px;
-  padding: 8px 0;
-  flex-wrap: wrap;
-}
-
-.sp-each > li + li {
-  border-top: 1px solid var(--border);
-}
-
-.sp-each > li > span {
-  flex: 1 1 160px;
-  min-width: 0;
-}
-
-.sp-each > li > span > span:not(.sp-path) {
-  display: block;
-  color: var(--text-secondary);
-}
-
-.sp-each .sp-acts {
-  flex: none;
-  margin: 0;
-}
-
-.sp-confirm {
-  margin-top: 12px;
-  padding: 12px 14px 14px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--bg-subtle);
-}
-
-.sp-confirm > :first-child {
-  margin-top: 0;
+.sp-asks b {
+  color: var(--ink);
 }
 
 .sp-phase {
@@ -326,191 +341,375 @@
 }
 
 .sp-confirm progress {
+  display: block;
   width: 100%;
-  height: 4px;
-  margin-top: 10px;
-  accent-color: var(--accent);
-}
-
-.sp-doing {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--bg);
-}
-
-.sp-panel .sp-doing > * {
-  margin: 0;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--border);
-}
-
-.sp-shares {
-  display: flex;
-  height: 8px;
-  margin-top: 10px;
-  overflow: hidden;
-  border-radius: 3px;
-}
-
-.sp-panel [data-part] {
-  background: var(--accent);
-}
-
-.sp-panel [data-part="checkpoints"] {
-  background: var(--text-secondary);
-}
-
-.sp-panel [data-part="provenance"] {
-  background: var(--border-strong);
-}
-
-.sp-panel [data-part="structure"] {
-  background: var(--bg-muted);
-}
-
-.sp-panel [data-part="reusable"] {
-  background: repeating-linear-gradient(-45deg, var(--border-strong) 0 1px, transparent 1px 4px);
-}
-
-.sp-parts > li {
-  display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 0 10px;
-  padding: 3px 0;
-}
-
-.sp-parts > li > i {
-  width: 8px;
-  height: 8px;
+  height: 3px;
+  margin-top: 12px;
   border-radius: 2px;
+  background: var(--seam);
+  appearance: none;
+  overflow: hidden;
 }
 
-.sp-parts > li > .sp-note {
-  grid-column: 2 / 4;
+.sp-confirm progress::-webkit-progress-bar {
+  background: var(--seam);
+}
+
+.sp-confirm progress::-webkit-progress-value {
+  background: var(--ink-2);
+}
+
+.sp-confirm progress::-moz-progress-bar {
+  background: var(--ink-2);
+}
+
+/* A part of the whole: as much of the line below its row as it takes of the space */
+.sp-shares {
+  position: absolute;
+  right: 0;
+  bottom: -1.5px;
+  left: 0;
+  z-index: 1;
+  height: 2px;
+}
+
+.sp-shares > i {
+  display: block;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--ink-2);
+}
+
+/* Numbers in columns */
+.sp-use {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.sp-use :is(th, td) {
+  height: 40px;
+  padding: 0 0 0 24px;
+  border-top: 1px solid var(--seam);
+  font-weight: 400;
+  text-align: end;
+}
+
+.sp-use th[scope="row"] {
+  padding: 0;
+  text-align: start;
+}
+
+.sp-use td {
+  color: var(--ink-2);
+}
+
+.sp-use thead :is(th, td) {
+  height: 30px;
+  border: 0;
+  color: var(--ink-3);
+  font-size: var(--text-s);
+}
+
+.sp-keys > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 40px;
+  border-top: 1px solid var(--seam);
+}
+
+.sp-keys dt {
+  font-weight: 400;
+}
+
+.sp-keys dd {
+  display: flex;
+  gap: 6px;
+}
+
+.sp-panel .is-off {
+  color: var(--ink-3);
+}
+
+/* A raw record: what was read out of it by name, and all of it as it stands */
+.sp-panel h3.sp-entry {
+  padding: 4px 0 2px;
+  color: var(--ink);
+  font-size: var(--text-lead);
+  letter-spacing: -0.012em;
+  line-height: 24px;
+}
+
+.sp-panel .sp-note + .sp-acts {
+  margin: 14px 0 18px;
+}
+
+.sp-pairs > div {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: 0 16px;
+  padding: 5px 0;
+  line-height: 20px;
+}
+
+.sp-pairs dt {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+.sp-pairs dd {
+  overflow-wrap: anywhere;
+}
+
+.sp-pairs > :not(.is-block) > dd > :not(:last-child) {
+  margin-right: 8px;
+}
+
+.sp-pairs > :not(.is-block) .sp-press {
+  height: 20px;
+}
+
+.sp-pairs > .is-block {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 6px;
+  padding: 10px 0;
+}
+
+.sp-pairs > .is-block > dt {
+  line-height: 24px;
+}
+
+.sp-pairs > .is-block > dd > .sp-press {
+  position: absolute;
+  top: 10px;
+  right: 0;
+}
+
+.sp-own {
+  color: var(--ink-2);
+  white-space: pre-wrap;
+}
+
+.sp-panel .sp-piece {
+  border-radius: var(--r-inner);
+  background: var(--wash);
+}
+
+.sp-panel .sp-piece pre {
+  max-height: 60vh;
+  padding: 12px 14px;
+  color: var(--ink-2);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.sp-panel .sp-others {
+  margin-top: 12px;
+}
+
+.sp-panel .sp-others[open] > summary {
+  margin-bottom: 10px;
+}
+
+/* A command for a terminal */
+.sp-panel .sp-cmd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 8px 8px 14px;
+}
+
+.sp-panel .sp-cmd code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sp-panel .sp-cmd .sp-press {
+  background: var(--wash-2);
+}
+
+/* The project map: a repository, its modules and the changed files in them */
+.sp-panel .is-place {
+  padding: 6px 0 2px;
+  color: var(--ink);
+  font-size: var(--text-m);
+}
+
+.sp-panel .is-place + p:not(.sp-note) {
+  margin-top: 10px;
+}
+
+/* On a line of its own it begins like a sentence. */
+.sp-panel .sp-file > summary > .sp-note::first-letter {
+  text-transform: uppercase;
 }
 
 .sp-module {
-  margin-top: 14px;
+  margin-top: 18px;
 }
 
-.sp-links > li {
-  padding: 3px 0;
+.sp-panel .sp-module .sp-fold > summary {
+  margin: 0 -10px;
+  padding: 7px 10px;
+  border-radius: var(--r-ctrl);
+  line-height: 19px;
+  overflow-wrap: anywhere;
+  transition: background-color var(--fast);
 }
 
-.sp-links > li > .sp-note,
-.sp-links .sp-path {
+.sp-panel .sp-module .sp-file > summary:hover {
+  background: var(--wash);
+}
+
+.sp-panel .sp-module .sp-file[open] > summary {
+  background: var(--wash-2);
+}
+
+.sp-panel .sp-file > summary > .sp-note {
   display: block;
 }
 
-.sp-links .sp-path {
-  font-size: 12.5px;
-  line-height: 19px;
+.sp-panel .sp-file > :not(summary) {
+  margin-left: 14px;
+}
+
+.sp-panel .sp-label {
+  margin: 22px 0 4px;
+}
+
+.sp-panel .sp-cmd + .sp-label {
+  margin: 14px 0 6px;
+}
+
+.sp-panel .sp-cmd + .sp-press {
+  margin-top: 10px;
+}
+
+.sp-links > li {
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+
+.sp-links > li > .sp-note {
+  display: block;
 }
 
 .sp-points {
-  padding-left: 18px;
+  margin: 8px 0 14px;
+  padding-left: 16px;
+  color: var(--ink-2);
   list-style: disc;
+}
+
+.sp-points > li + li {
+  margin-top: 4px;
+}
+
+.sp-panel section > p + .sp-btn,
+.sp-points + .sp-btn {
+  margin-top: 4px;
+}
+
+.sp-notes {
+  margin-top: 22px;
+  padding-top: 13px;
+  border-top: 1px solid var(--seam);
 }
 
 .sp-notes:empty {
   display: none;
 }
 
-.sp-panel .sp-record .sp-fold {
-  margin-top: 0;
-}
-
-.sp-panel .sp-record .sp-fold > summary {
-  display: block;
-}
-
-.sp-panel .sp-record .sp-fold > summary > * {
-  display: block;
-}
-
-.sp-panel .sp-record .sp-label {
-  margin: 8px 0 0;
-}
-
-.sp-sample {
-  display: inline-block;
-  width: 20px;
-  height: 10px;
-  margin-right: 6px;
-  border-radius: 3px;
-  border: 1px solid var(--border-strong);
-  forced-color-adjust: none;
-}
-
-.sp-shown,
-.sp-shown > .mono {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 16px;
-}
-
+/* A narrow window has no room beside it. */
 @media (max-width: 899px) {
-  .sp-panel,
-  .sp-dim .sp-panel {
-    inset: 0;
-    z-index: var(--z-drawer);
-    width: auto;
-    max-height: none;
-    padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0px)
+  .sp-dim {
+    padding: 0;
+  }
+
+  .sp-panel:not(.is-question) {
+    width: 100%;
+    height: 100%;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
       env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    border-radius: 0;
     box-shadow: none;
-    border-left: 0;
   }
 
-  .sp-panel-head {
-    min-height: 45px;
-    padding: 4px 16px;
-  }
-
-  .sp-panel-body {
-    padding: 0 20px 40px;
-  }
-
-  .sp-panel :is(.sp-switch > button, .sp-pick, .sp-picks button, .sp-panel-head button) {
-    min-height: 36px;
-  }
-
-  .sp-panel-head button {
-    display: inline-flex;
+  .sp-dim:has(> .is-question) {
     align-items: center;
-    justify-content: center;
-    min-width: 36px;
+    padding: 16px;
   }
 
-  .sp-acts .sp-btn {
-    flex: 0 1 auto;
-    height: auto;
-    min-height: 40px;
-    white-space: normal;
+  /* Here the Mac window has its three buttons. */
+  :root[data-window] .sp-panel:not(.is-question) > .sp-panel-head {
+    padding-left: 86px;
   }
 
-  .sp-pick select,
+  .sp-panel .sp-view button,
+  .sp-select select,
   .sp-form input {
-    height: 40px;
-    font-size: 16px;
+    height: 36px;
+  }
+
+  .sp-select .ico {
+    top: 11px;
+  }
+
+  .sp-set {
+    grid-template-rows: minmax(55px, auto);
+  }
+
+  .sp-pairs > div {
+    grid-template-columns: 104px minmax(0, 1fr);
+  }
+
+  .sp-pairs > .is-block {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
-@media (forced-colors: active) {
-  .sp-panel {
-    border-left: 1px solid;
+/* The three words of the last choice, or a long name of a model, get a line of their own. */
+@media (max-width: 420px) {
+  .sp-panel-head > .sp-view {
+    order: 1;
+    width: 100%;
+    margin: 0 12px 10px 0;
   }
 
-  .sp-panel [aria-disabled="true"] {
-    border-color: GrayText;
+  .sp-panel-head > .sp-view button {
+    flex: 1;
+    text-align: center;
+  }
+
+  .sp-set-acts {
+    flex-wrap: wrap;
+    padding: 8px 0;
+  }
+}
+
+/* Where the colors are the person's own, only a line shows an edge. */
+@media (forced-colors: active) {
+  .sp-panel,
+  .sp-confirm,
+  .sp-panel .sp-view,
+  .sp-select select {
+    border: 1px solid;
+  }
+
+  .sp-panel .sp-view button[aria-pressed="true"] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+
+  .sp-panel [aria-disabled="true"],
+  .sp-panel :disabled {
     color: GrayText;
   }
 
-  .sp-panel.is-question,
-  .sp-confirm {
-    border: 1px solid;
+  .sp-shares > i {
+    background: CanvasText;
   }
 }

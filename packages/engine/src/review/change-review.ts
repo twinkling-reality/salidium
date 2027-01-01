@@ -31,6 +31,7 @@ import {
 } from '../repo/working-tree.ts';
 import { scanFile } from '../symbols/scan.ts';
 import { cutShort, type Decl, SymbolIndex } from '../symbols/symbols.ts';
+import { counted } from '../util/counted.ts';
 export interface NormalizedTouchedFile {
   relPath: string;
   sourceLabel?: string;
@@ -1559,8 +1560,8 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
         subsystem: cf.subsystem,
         reason: `${
           fileEps.length > 0
-            ? 'Modified boundary handler/contract file has no detected test coverage'
-            : 'Modified file exports public symbols with no detected test coverage'
+            ? 'This changed file answers requests from outside, and no test was found that covers it'
+            : 'Other files use this changed file, and no test was found that covers it'
         }${unsure}`,
         loc: cf.loc,
         exposedContracts: [...new Set(fileEps.map((e) => `${e.kind}:${e.key}`))].slice(0, 8),
@@ -1571,12 +1572,11 @@ export function analyzeChangeReview(input: ChangeReviewInput): ChangeReviewRepor
       boundaryTestGaps.push({
         path: cf.path,
         subsystem: cf.subsystem,
-        reason:
-          'Protocol boundary contract changed without corresponding test updates in this change set',
+        reason: 'What this file offers to the outside changed, and no test changed with it',
         loc: cf.loc,
         exposedContracts: [...new Set(fileEps.map((e) => `${e.kind}:${e.key}`))].slice(0, 8),
         exposedSymbols: exportedSyms.map((s) => s.name).slice(0, 8),
-        suggestedTestScope: `Update boundary tests for ${cf.path}`,
+        suggestedTestScope: `Update the tests of ${cf.path}`,
       });
     }
   }
@@ -1905,28 +1905,29 @@ export function exportConstraints(
   for (const cd of report.contractDiffs) {
     const ev = [cd.afterLoc, cd.beforeLoc].filter((l): l is Loc => Boolean(l));
     if (cd.change === 'removed') {
+      const others = cd.impactedCrossRepoTargets.length;
       const targetNote =
-        cd.impactedCrossRepoTargets.length > 0
-          ? ` (${cd.impactedCrossRepoTargets.length} cross-repo target(s) depend on it)`
+        others > 0
+          ? ` ${counted(others, 'place')} in other projects ${others === 1 ? 'uses' : 'use'} it.`
           : '';
       push(
         'must',
         'contract',
-        `Verify removal of ${cd.kind} ${cd.role} contract "${cd.key}"${targetNote} does not break callers.`,
+        `"${cd.key}" (${cd.kind}, ${cd.role}) was removed.${targetNote} Make sure that nothing still needs it.`,
         ev,
       );
     } else if (cd.change === 'added') {
       push(
         'should',
         'contract',
-        `Verify newly added ${cd.kind} ${cd.role} contract "${cd.key}" has matching consumer/provider validation and tests.`,
+        `"${cd.key}" (${cd.kind}, ${cd.role}) is new. Make sure that its other side exists and that both are tested.`,
         ev,
       );
     } else {
       push(
         'should',
         'contract',
-        `Verify relocated ${cd.kind} ${cd.role} contract "${cd.key}" preserves wire compatibility.`,
+        `"${cd.key}" (${cd.kind}, ${cd.role}) was moved. Make sure that it still takes and sends the same data.`,
         ev,
       );
     }
@@ -1935,11 +1936,11 @@ export function exportConstraints(
   for (const sd of report.soundnessDeltas) {
     if (sd.kind === 'improved') continue;
     const reasonText =
-      sd.addedReasons.length > 0 ? ` (reasons: ${sd.addedReasons.join(', ')})` : '';
+      sd.addedReasons.length > 0 ? ` New reasons: ${sd.addedReasons.join(', ')}.` : '';
     push(
       sd.kind === 'regression' ? 'must' : 'should',
       'soundness',
-      `Eliminate compiler soundness regression on "${sd.name}" in ${sd.path}: open sites ${sd.beforeOpen} -> ${sd.afterOpen}${reasonText}.`,
+      `Keep the uses of "${sd.name}" in ${sd.path} traceable. Places that may use it and could not be traced: ${sd.beforeOpen} before, ${sd.afterOpen} now.${reasonText}`,
       [sd.loc],
     );
   }
@@ -1951,18 +1952,20 @@ export function exportConstraints(
       push(
         'must',
         'architecture',
-        `Break newly introduced subsystem dependency cycle: ${cycle.join(' -> ')} -> ${cycle[0]}.`,
+        `These parts now need each other in a circle: ${cycle.join(' -> ')} -> ${cycle[0]}. Take one of these links out.`,
         [anchorFile.loc],
       );
     }
   }
 
   for (const impact of report.highFanInImpacts) {
-    const completeness = impact.complete ? 'compiler-complete' : `partial/open=${impact.openSites}`;
+    const completeness = impact.complete
+      ? 'All uses are known.'
+      : `There can be more, ${counted(impact.openSites, 'place')} could not be traced.`;
     push(
       impact.distinctCallerSubsystems >= 2 ? 'must' : 'should',
       'fan-in',
-      `Preserve signature and behavioral invariants of "${impact.qualified}" (${impact.fanIn} callers across ${impact.distinctCallerFiles} files; ${completeness}).`,
+      `Keep what "${impact.qualified}" takes, returns and does. It is used in ${counted(impact.fanIn, 'place')} in ${counted(impact.distinctCallerFiles, 'file')}. ${completeness}`,
       [impact.loc, ...impact.sampleCallers.slice(0, 3)],
     );
   }
@@ -1971,7 +1974,7 @@ export function exportConstraints(
     push(
       df.severity === 'high' ? 'must' : 'should',
       'security',
-      `Sanitize or validate ${df.sourceKind} boundary input before ${df.sinkKind} sink: ${df.detail}`,
+      `Check what comes in (${df.sourceKind}) before it is used (${df.sinkKind}): ${df.detail}`,
       [df.sourceLoc, df.sinkLoc],
     );
   }
@@ -1983,14 +1986,14 @@ export function exportConstraints(
   }
 
   const lines: string[] = [
-    `# Verified Change Constraints (${report.sourceId})`,
-    `Baseline: \`${report.baseCommit.slice(0, 12)}\` -> After: \`${report.afterCommit.slice(0, 12)}\` (risk: ${report.summary.riskLevel}, score: ${report.summary.blastRadiusScore}/100)`,
+    `# Rules for these changes (${report.sourceId})`,
+    `From \`${report.baseCommit.slice(0, 12)}\` to \`${report.afterCommit.slice(0, 12)}\`. Risk: ${report.summary.riskLevel}, ${report.summary.blastRadiusScore} of 100.`,
     '',
   ];
   for (const edit of report.notRead)
     lines.push(`- Not covered: ${cleanText(notReadText(edit), roots)}`);
   if (constraints.length === 0 && report.notRead.length === 0) {
-    lines.push('- No blocking structural constraints flagged for this change set.');
+    lines.push('- These changes need no rules.');
   } else {
     for (const c of constraints) {
       const anchors = c.evidence.map((l) => `\`${l.path}:${l.startLine}-${l.endLine}\``).join(', ');

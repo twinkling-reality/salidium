@@ -1,4 +1,5 @@
 import type { ChangedFile, SessionPage, Words } from '@salidium/protocol';
+import { taskIn } from './asked.ts';
 
 /**
  * Reads the marks an agent writes its answer with, so that the page can set headings, lists, tables
@@ -279,13 +280,14 @@ export const LONG_REQUEST = 160;
 export function beginning(text: string): string | undefined {
   if (countWords(text) <= LONG_REQUEST) return undefined;
   let start = '';
-  for (const one of sentences(text)) if (countWords(start) <= 60) start = `${start} ${one}`.trim();
+  for (const one of sentences(taskIn(text)))
+    if (countWords(start) <= 60) start = `${start} ${one}`.trim();
   return start;
 }
 
-/** Cut words end in three dots. */
+/** Cut words end in three dots. A long path is cut in itself, or nothing would be left of it. */
 export const cut = (text: string, most: number): string =>
-  text.length > most + 4 ? `${text.slice(0, most).replace(/[\s,;(]+\S*$/, '')}…` : text;
+  text.length > most + 4 ? `${text.slice(0, most).replace(/[\s,;(]+\S{0,40}$/, '')}…` : text;
 
 /** On the page only a file outside of the project has the whole of its path. */
 export const isAbsolute = (path: string): boolean => /^(?:[\\/]|[A-Za-z]:)/.test(path);

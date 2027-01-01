@@ -1,8 +1,9 @@
-import { near, type Piece, pieces } from '@salidium/core/facts';
+import { LABELS, near, type Piece, passesSaid, pieces } from '@salidium/core/facts';
 import type { ChangedFile, SessionPage } from '@salidium/protocol';
-import { createContext, Fragment, type ReactNode, useContext, useRef, useState } from 'react';
-import { FileLines } from './FileLines.tsx';
-import { Go, Path, placeOf, Recorded, Soft, say, useEscape } from './parts.tsx';
+import { createContext, type ReactNode, useContext } from 'react';
+import { runOfSaid } from '../../lib/checkKind.ts';
+import { isFold, turn, useOpened } from './moves.ts';
+import { Ending, lead, placeOf, Soft } from './parts.tsx';
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const folderOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1);
@@ -46,83 +47,89 @@ export function quotesOf(page: SessionPage, bare = false): Quotes {
   return { page, names, find, links: !bare };
 }
 
-/** Whether a text names one of the changed files. */
-export const namesOne = (quotes: Quotes, text: string): boolean =>
-  near(text, quotes.page).search(quotes.find) >= 0;
-
 const filesAt = ({ names }: Quotes, name: string) =>
   names.get(name) ?? names.get(name.replace(/\*[\w.*]*$/, ''));
 
 const QuotesContext = createContext<Quotes | undefined>(undefined);
 export const Quoting = QuotesContext.Provider;
 
-interface Opened {
-  name?: string;
-  press(name: string, on: HTMLElement): void;
+/** Whether a name is that of a changed file, or of a folder with some of them. */
+export function useNamed(name: string): boolean {
+  const quotes = useContext(QuotesContext);
+  return quotes !== undefined && filesAt(quotes, name) !== undefined;
 }
-const OpenedContext = createContext<Opened | undefined>(undefined);
 
 /**
- * A passage of quoted words. The lines of a changed file that it names open right under it. A name for
- * several files opens their names, and each leads to its lines.
+ * The name of a changed file inside of words. A press opens its lines in the record beside the words
+ * and another one closes them. The name of a folder leads to its files, with each press to the next.
+ * `data-of`: what lights up with it, there and here.
  */
-export function Passage({ children }: { children: ReactNode }) {
+export function Name({ name }: { name: string }) {
   const quotes = useContext(QuotesContext);
-  const [name, setName] = useState<string>();
-  const pressed = useRef<HTMLElement>(null);
-  const files = quotes && name !== undefined ? filesAt(quotes, name) : undefined;
-  useEscape(files !== undefined, () => {
-    setName(undefined);
-    pressed.current?.focus({ preventScroll: true });
-  });
-  const press = (next: string, on: HTMLElement) => {
-    pressed.current = on;
-    setName(name === next ? undefined : next);
-  };
+  const places = (quotes && filesAt(quotes, name))?.map(({ path }) => placeOf.file(path)) ?? [];
+  const at = useOpened((s) => places.findIndex((place) => s.places.has(place)));
+  const next = places[(at + 1) % places.length];
+  if (!next) return <Soft text={name} />;
+  const isOne = places.length === 1;
   return (
-    <OpenedContext value={{ name, press }}>
-      {children}
-      {quotes && files && (
-        <Recorded className="sp-piece" of={files.length === 1 ? files[0]?.path : name}>
-          {files.map((file) => (
-            <Fragment key={file.path}>
-              <p className="sp-piece-head">
-                {files.length === 1 ? (
-                  <Path path={file.path} />
-                ) : (
-                  <Go to={placeOf.file(file.path)}>
-                    <Path path={file.path} />
-                  </Go>
-                )}{' '}
-                <span className="sp-count">{say.lines(file)}</span>
-              </p>
-              {files.length === 1 && <FileLines session={quotes.page.id} file={file} />}
-            </Fragment>
-          ))}
-        </Recorded>
-      )}
-    </OpenedContext>
+    <ToLine place={next} of={places.join(' ')} isOpen={isOne ? at === 0 : undefined}>
+      <Soft text={name} />
+      {!isOne && <Ending>{LABELS.toFile}</Ending>}
+    </ToLine>
   );
 }
 
-/** The name of a changed file inside quoted words. */
-function Name({ name }: { name: string }) {
-  const opened = useContext(OpenedContext);
-  if (!opened) return <Soft text={name} />;
+/** Words that open a line of the record, and close it when it is open. */
+function ToLine({
+  place,
+  of,
+  isOpen,
+  className = '',
+  children,
+}: {
+  place: string;
+  of: string;
+  /** Undefined: they lead to several lines, one after the other. */
+  isOpen?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
   return (
     <button
       type="button"
-      className="sp-name"
-      aria-expanded={opened.name === name}
-      onClick={(event) => opened.press(name, event.currentTarget)}
+      className={`sp-name ${className}`.trim()}
+      aria-expanded={isOpen}
+      data-of={of}
+      onClick={({ currentTarget: pressed, detail }) => {
+        const open = isOpen ? document.getElementById(place) : null;
+        if (isFold(open)) turn(open, false, pressed);
+        // A press of the keyboard has no place. It goes along, and Esc brings it back.
+        else lead(place, { pressed, stay: detail > 0 });
+      }}
     >
-      <Soft text={name} />
+      {children}
     </button>
   );
 }
 
+/** What an answer says of a check. A press opens the run that was recorded, whatever its result is. */
+function Passed({ place, text }: { place: string; text: string }) {
+  const isOpen = useOpened((s) => s.places.has(place));
+  return (
+    <ToLine place={place} of={place} isOpen={isOpen} className="is-words">
+      <Soft text={text} />
+    </ToLine>
+  );
+}
+
+interface Inside {
+  quotes: Quotes;
+  /** What the agent says of its checks leads to them. */
+  isAnswer?: boolean;
+}
+
 /** Words with the folder of the project left out, line breaks as written, and names that open. */
-function Plain({ text, quotes }: { text: string; quotes: Quotes }) {
+function Plain({ text, quotes, isAnswer }: Inside & { text: string }) {
   const out: ReactNode[] = [];
   const add = (part: string) =>
     part.split(/\n|<br ?\/?>/).forEach((line, at) => {
@@ -130,11 +137,26 @@ function Plain({ text, quotes }: { text: string; quotes: Quotes }) {
       if (line) out.push(<Soft key={out.length} text={line} />);
     });
   const short = near(text, quotes.page);
+  const found = Array.from(short.matchAll(quotes.find), ({ 0: name, index }) => ({
+    from: index,
+    to: index + name.length,
+    draw: () => <Name key={out.length} name={name} />,
+  }));
+  for (const said of isAnswer && quotes.links ? passesSaid(short) : []) {
+    const run = runOfSaid(said, quotes.page.facts.runs);
+    const words = short.slice(said.from, said.to);
+    if (run && !found.some((one) => one.from < said.to && said.from < one.to))
+      found.push({
+        from: said.from,
+        to: said.to,
+        draw: () => <Passed key={out.length} place={placeOf.run(run)} text={words} />,
+      });
+  }
   let from = 0;
-  for (const match of short.matchAll(quotes.find)) {
-    add(short.slice(from, match.index));
-    out.push(<Name key={out.length} name={match[0]} />);
-    from = match.index + match[0].length;
+  for (const one of found.toSorted((a, b) => a.from - b.from)) {
+    add(short.slice(from, one.from));
+    out.push(one.draw());
+    from = one.to;
   }
   add(short.slice(from));
   return out;
@@ -142,19 +164,20 @@ function Plain({ text, quotes }: { text: string; quotes: Quotes }) {
 
 const ELEMENTS = { bold: 'b', slanted: 'em', struck: 's' } as const;
 
-function Pieces({ list, quotes }: { list: readonly Piece[]; quotes: Quotes }) {
+function Pieces({ list, quotes, isAnswer }: Inside & { list: readonly Piece[] }) {
   return list.map((piece, at) => {
     // biome-ignore-start lint/suspicious/noArrayIndexKey: the pieces of one text have no name but their place.
     if ('inside' in piece) {
       const Element = ELEMENTS[piece.kind];
       return (
         <Element key={at}>
-          <Pieces list={piece.inside} quotes={quotes} />
+          <Pieces list={piece.inside} quotes={quotes} isAnswer={isAnswer} />
         </Element>
       );
     }
     if (piece.kind === 'link') return <Link key={at} piece={piece} quotes={quotes} />;
-    if (piece.kind === 'text') return <Plain key={at} text={piece.text} quotes={quotes} />;
+    if (piece.kind === 'text')
+      return <Plain key={at} text={piece.text} quotes={quotes} isAnswer={isAnswer} />;
     const name = near(piece.text, quotes.page);
     if (filesAt(quotes, name)) return <Name key={at} name={name} />;
     return (
@@ -196,10 +219,10 @@ function Link({ piece, quotes }: { piece: Extract<Piece, { kind: 'link' }>; quot
 }
 
 /** Quoted words, word for word, with code, bold words and links set as such. */
-export function Quoted({ text }: { text: string }) {
+export function Quoted({ text, isAnswer }: { text: string } & Pick<Inside, 'isAnswer'>) {
   const quotes = useContext(QuotesContext);
   if (!quotes) throw new Error('quoted words stand outside of a page');
-  return <Pieces list={pieces(text)} quotes={quotes} />;
+  return <Pieces list={pieces(text)} quotes={quotes} isAnswer={isAnswer} />;
 }
 
 /**

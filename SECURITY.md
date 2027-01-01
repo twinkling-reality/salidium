@@ -24,7 +24,7 @@ branch. After stable releases begin, this section will list the supported releas
 Salidium is a local application. Its daemon listens on `127.0.0.1`, authenticates requests, and
 stores state under the current operating-system account. It is not a sandbox against another
 process already running as that same account. The optional written explanations may invoke the user's
-installed provider CLI and therefore may contact that provider. So does **Ask another agent**, which
+installed provider CLI and therefore may contact that provider. So does **Ask Another Agent**, which
 starts only when the person presses it. `salidium explanations off` disables both.
 
 Nothing else is open to the network until you pair a device with `salidium companion pair`, which

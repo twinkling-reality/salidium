@@ -29,7 +29,7 @@ redaction. None of these requirements justify another resident process or a netw
    compatible environment overrides. The response reports the source of every effective value.
    Existing explainer settings and SQLite retention metadata migrate once into this authority.
 3. Only useful policy is configurable: history and retention windows, enabled providers, explainer
-   choices, health history, alert thresholds and cooldown, and operations-detail preference. Relay
+   choices, health history, and alert thresholds and cooldown. Relay
    breakers, lifecycle reserves, payload limits, trust bypasses, SQLite layout, and compression
    thresholds remain code-reviewed invariants.
 4. Health samples contain only aggregate queue, store, gap, daemon, collection, and maintenance

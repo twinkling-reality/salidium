@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
-import { LABELS } from '../../packages/core/dist/facts/index.js';
+import { expect, type Page, test } from '@playwright/test';
 import { type DaemonHandle, SqliteStore, startDaemon } from '../../packages/daemon/dist/index.js';
+import { NAMES } from '../../packages/ui/src/components/names.ts';
 import { openAddress } from './fixtures.ts';
 
 function initGitRepo(dir: string, files: Record<string, string>): void {
@@ -22,6 +22,28 @@ function initGitRepo(dir: string, files: Record<string, string>): void {
   execFileSync('git', ['-C', dir, 'add', '.'], { stdio: 'ignore' });
   execFileSync('git', ['-C', dir, 'commit', '-m', 'init'], { stdio: 'ignore' });
 }
+
+/** The name of the project is a press, and behind it stand all others and the form for one more. */
+const openProjects = async (page: Page) => {
+  await page.getByTestId('explorer-repo-select').click();
+  const projects = page.getByTestId('explorer-repo-popover');
+  await expect(projects).toBeVisible();
+  return projects;
+};
+const openForm = async (page: Page) => {
+  const projects = await openProjects(page);
+  await projects.getByTestId('explorer-toggle-register').click();
+  return projects;
+};
+const closeProjects = async (page: Page) => {
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('explorer-repo-popover')).toBeHidden();
+};
+/** What stands on the glass beside the map: what is known of the thing that is chosen. */
+const record = (page: Page) => page.locator('.ex-record');
+/** Opens the lines that have something inside, one after the other. */
+const openLine = (page: Page, testId: string) =>
+  page.getByTestId(testId).first().locator('> summary').click();
 
 test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () => {
   let tmpDir = '';
@@ -213,7 +235,7 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
     if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  test('verifies centered hero, dot-grid spatial canvas, inline detail tray, Customize modes, theme toggle, Changes sub-views, XSS safety, and 0 axe-core violations', async ({
+  test('verifies the head, the map, the record beside it, its modes, both lights, every view, XSS safety, and 0 axe-core violations', async ({
     page,
   }) => {
     test.setTimeout(60_000);
@@ -225,115 +247,105 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
     await expect(page.getByTestId('explorer-understand-panel')).toBeVisible();
     await expect(page.locator('.ex-hero-title')).toHaveText('Active Alpha');
 
-    // 0. Living plain-English Context Cue with inline colored ActionSquircle chips & hover tooltip
-    const contextCue = page.getByTestId('explorer-context-cue');
-    await expect(contextCue).toBeVisible();
-    const reviewChangesSquircle = page.getByTestId('cue-review-changes');
-    await expect(reviewChangesSquircle).toBeVisible();
-    await reviewChangesSquircle.hover();
-    await expect(page.getByRole('tooltip')).toBeVisible();
-
-    // Activate in-place Changes map lens directly on the persistent map (stays in overview)
-    await reviewChangesSquircle.click();
-    await expect(page.getByTestId('layered-architecture-map')).toBeVisible();
-    await expect(page.getByTestId('cue-return-map')).toBeVisible();
-    // Activate Health map lens via keyboard shortcut `3`, then return to clean map via `1`
-    await page.keyboard.press('3');
-    await expect(page.getByTestId('cue-return-map')).toBeVisible();
-    await page.keyboard.press('1');
-    await expect(page.getByTestId('cue-review-changes')).toBeVisible();
-
-    // 1. Open Dot-Grid Spatial Canvas: structured container nodes, zoom rail, keyboard nav, docked right Inspector + 1-click Live Code
+    // 0. The map says by itself where something is not committed, and what
     await expect(page.getByTestId('layered-architecture-map')).toBeVisible();
     await expect(page.getByTestId('layered-architecture-svg')).toBeVisible();
+    const edited = page.locator('.ex-arch-head.is-touched').first();
+    await expect(edited).toContainText('store.ts');
+    await expect(record(page)).toContainText('1 file not committed');
+    // `3` leads to Health, and `1` back to the map
+    await page.keyboard.press('3');
+    await expect(page.getByTestId('review-sub-health')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('explorer-diagnostics-panel')).toBeVisible();
+    await page.keyboard.press('1');
+    await expect(page.getByTestId('explorer-tab-overview')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.getByTestId('layered-architecture-map')).toBeVisible();
+
+    // 1. Focus and Enter on a part: the record beside the map says what is in it, with its code
     const firstNode = page.locator('[data-testid^="svg-node-"]').first();
     await expect(firstNode).toBeVisible();
-
-    // Zoom in and reset via zoom rail
-    const zoomReset = page.getByTestId('canvas-zoom-reset');
-    const initialZoomText = (await zoomReset.textContent())?.trim();
-    await page.getByTestId('canvas-zoom-in').click();
-    await expect(zoomReset).not.toHaveText(initialZoomText ?? '');
-    await zoomReset.click();
-    await expect(zoomReset).toHaveText(initialZoomText ?? '100%');
-
-    // Keyboard focus + Enter opens the flush-docked right Module Inspector + auto-loads verified live code
-    await firstNode.focus();
+    await edited.focus();
     await page.keyboard.press('Enter');
-    await expect(page.getByTestId('explorer-node-inspector')).toBeVisible();
+    const inspector = page.getByTestId('explorer-node-inspector');
+    await expect(inspector).toBeVisible();
     await expect(page.getByTestId('inspector-engineering-identity')).toBeVisible();
-    await expect(page.getByTestId('soundness-badge').first()).toBeVisible();
-    await expect(page.getByTestId('inspector-live-code')).toBeVisible();
-    await expect(page.getByTestId('inspector-live-code').locator('pre')).toBeVisible();
+    await inspector.getByText('store.ts').first().click();
+    const code = page.getByTestId('explorer-pack-code');
+    await expect(code).toBeVisible();
+    await expect(code).toContainText('readOrder');
+    // The line that is not committed yet is marked.
+    await expect(code.locator('.is-new').first()).toContainText('getOrderRoute');
 
-    // Open Depth 3 full Context Pack drawer + Pack More deduplication, then close back to Inspector
-    await page.getByTestId('inspector-open-pack-btn').click();
-    await expect(page.getByTestId('explorer-pack-drawer')).toBeVisible();
-    await expect(page.getByTestId('explorer-pack-code')).toBeVisible();
-    await page.getByTestId('explorer-pack-more').click();
-    await expect(page.getByTestId('explorer-pack-stats')).toBeVisible();
-    await page.getByRole('button', { name: 'Close code slice' }).click();
-    await expect(page.getByTestId('explorer-pack-drawer')).toBeHidden();
-    await expect(page.getByTestId('explorer-node-inspector')).toBeVisible();
-
-    // Trace symbol from docked Inspector -> spotlights trace nodes & shows inline stepper
+    // Where a call leads: the way stands in the record, and the map lights up
     await page.getByTestId('trace-symbol-btn').first().click();
     await expect(page.getByTestId('explorer-trace-result')).toBeVisible();
     await page.getByTestId('trace-close-btn').click();
     await expect(page.getByTestId('explorer-trace-result')).toBeHidden();
+    await expect(inspector).toBeVisible();
 
-    // 2. Customize popover (.arrives): Reading mode, Step-by-step walkthrough, Language framing, Metrics
+    // 2. Details: as a map, as a list or as a walkthrough, and the numbers for whoever wants them
     const customizeBtn = page.getByTestId('explorer-personalize-btn');
     await customizeBtn.click();
     const customizePop = page.getByTestId('explorer-personalize-popover');
     await expect(customizePop).toBeVisible();
-
-    // Switch Language to Compare to... (Django) and toggle technical metrics
-    await page.getByTestId('customize-lang-tech').click();
-    await page.getByTestId('customize-tech-django').click();
+    await expect(page.getByTestId('soundness-badge')).toHaveCount(0);
     await page.getByTestId('customize-metrics-toggle').check();
-
-    // Switch How to view -> Reading mode
-    await page.getByTestId('customize-mode-reading').click();
-    await expect(page.getByTestId('explorer-brief-view')).toBeVisible();
-
-    // Switch How to view -> Step-by-step walkthrough
-    await page.getByTestId('customize-mode-guided').click();
-    await expect(page.getByTestId('map-tour-dock')).toBeVisible();
+    await expect(page.getByTestId('soundness-badge')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(customizePop).toBeHidden();
-    await page.getByTestId('tour-open-slice-btn').click();
-    await expect(page.getByTestId('explorer-pack-drawer')).toBeVisible();
+    // Esc closes the nearest first: the code is closed already, so now the part.
+    await page.keyboard.press('Escape');
+    await expect(inspector).toBeHidden();
+
+    await customizeBtn.click();
+    await page.getByTestId('customize-mode-reading').click();
+    await expect(page.getByTestId('explorer-brief-view')).toBeVisible();
+    await page.getByTestId('customize-mode-guided').click();
+    const tour = page.getByTestId('map-tour-dock');
+    await expect(tour).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(customizePop).toBeHidden();
+    await tour.locator('summary, button').first().click();
+    await expect(code).toBeVisible();
     await page.getByTestId('tour-exit-btn').click();
-    await expect(page.getByTestId('map-tour-dock')).toBeHidden();
+    await expect(tour).toBeHidden();
+    await expect(page.getByTestId('layered-architecture-map')).toBeVisible();
 
-    // Switch Language back to Code via `l` keyboard shortcut and verify ThemeToggle cycles cleanly
-    await page.keyboard.press('l');
-    const themeBtn = page.getByRole('button', { name: /Theme:/ });
-    await themeBtn.click();
+    // Light and dark are chosen in Settings, which open over the Explorer too
+    await page.getByRole('button', { name: NAMES.settings, exact: true }).click();
+    await page.getByTestId('appearance-mode-light').click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-    await themeBtn.click();
+    await page.getByTestId('appearance-mode-dark').click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-    await themeBtn.click();
+    await page.getByTestId('appearance-mode-system').click();
     await expect(page.locator('html')).not.toHaveAttribute('data-theme', 'dark');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.sp-panel')).toBeHidden();
 
-    // 3. Persistent-Map Studio Drawer -> Local edits: map stays live beside drawer, invariant violation, blast-radius, Export Constraints, SSE refresh
-    await page.getByTestId('explorer-tab-changes').click();
-    await expect(page.getByTestId('explorer-studio-drawer')).toBeVisible();
-    await expect(page.getByTestId('explorer-understand-panel')).toBeVisible();
+    // 3. Edits: a broken rule, what the edits can reach, the constraints, and new edits as they come
+    await page.getByTestId('review-sub-edits').click();
     await expect(page.getByTestId('explorer-review-panel')).toBeVisible();
-    await expect(page.getByTestId('review-risk-badge')).toBeVisible();
-    await expect(page.getByTestId('review-invariant-violations')).toContainText('db-no-api');
-    const expandBtn = page.getByTestId('studio-drawer-expand-btn');
-    await expandBtn.click();
-    await expect(expandBtn).toHaveAttribute('aria-pressed', 'true');
-    await expandBtn.click();
-    await expect(expandBtn).toHaveAttribute('aria-pressed', 'false');
-    const blastHop = page.getByTestId('blast-hop-btn').first();
-    if ((await blastHop.count()) > 0) {
-      await blastHop.click();
+    await expect(page.getByTestId('review-invariant-violations')).toContainText(
+      'Forbidden layer import',
+    );
+    const reached = page.getByTestId('review-impact-paths').locator('details').first();
+    if ((await reached.count()) > 0) {
+      await reached.locator('> summary').click();
+      await reached.getByTestId('blast-hop-btn').first().click();
       await expect(page.getByTestId('explorer-pack-drawer')).toBeVisible();
+      // More of the file comes on a press.
+      const lines = page.getByTestId('explorer-pack-drawer').locator('[data-at]');
+      const few = await lines.count();
+      const more = page.getByTestId('explorer-pack-more');
+      if ((await more.count()) > 0) {
+        await more.click();
+        await expect.poll(() => lines.count()).toBeGreaterThan(few);
+      }
       await page.getByRole('button', { name: 'Close code slice' }).click();
+      await expect(page.getByTestId('explorer-pack-drawer')).toBeHidden();
       await expect(page.getByTestId('explorer-review-panel')).toBeVisible();
     }
     await page.getByTestId('export-constraints-btn').click();
@@ -345,26 +357,35 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
       "import { loadOrder } from '../service/orders.ts';\nexport function getOrderRoute(id: string): string { return loadOrder(id); }\nexport function liveSseAddedEndpoint(): string { return 'ok'; }\n",
       'utf8',
     );
-    await expect(page.getByTestId('explorer-review-panel')).toContainText('src/api/routes.ts', {
+    await expect(page.getByTestId('explorer-review-panel')).toContainText('routes.ts', {
       timeout: 8_000,
     });
+    await expect(record(page)).toContainText('2 files not committed');
 
-    // 4. Repo health (Diagnostics): soundness-honest unreferenced exports + toggle withheld
+    // 4. Health: an export of which it is not proved that nothing uses it is never called unused
+    const healthAnswer = page.waitForResponse((one) => one.url().includes('/diagnostics'));
     await page.getByTestId('review-sub-health').click();
     await expect(page.getByTestId('explorer-diagnostics-panel')).toBeVisible();
-    await expect(page.getByTestId('unreferenced-exports-summary')).toContainText('Proved unused:');
-    await expect(page.getByTestId('unreferenced-exports-summary')).toContainText('Withheld:');
-    await page.getByTestId('toggle-unproved-btn').click();
+    const { provedUnusedCount, unprovedCount } = (await (await healthAnswer).json()).diagnostics
+      .unreferencedExports;
+    expect(provedUnusedCount + unprovedCount).toBeGreaterThan(0);
+    for (const [kind, title, count] of [
+      ['proved-unused', 'Unused Exports', provedUnusedCount],
+      ['unproved', 'Perhaps Unused', unprovedCount],
+    ] as const) {
+      const group = page.getByTestId(`exports-${kind}`);
+      await expect(group).toHaveCount(count > 0 ? 1 : 0);
+      if (count > 0) await expect(group.getByRole('heading', { name: title })).toBeVisible();
+    }
 
     // 5. History (Drift Studio): record 2 longitudinal snapshots and verify trends, history, session attribution
     await page.getByTestId('review-sub-history').click();
     await expect(page.getByTestId('explorer-drift-panel')).toBeVisible();
     await page.getByTestId('drift-record-btn').click();
-    await expect(page.getByTestId('drift-snapshot-count')).toHaveText('1');
-    await expect(page.getByTestId('drift-trends-grid')).toBeVisible();
+    const snapshots = page.getByTestId('drift-history-table').locator('tbody tr');
+    await expect(snapshots).toHaveCount(1);
     await page.getByTestId('drift-record-btn').click();
-    await expect(page.getByTestId('drift-snapshot-count')).toHaveText('2');
-    await expect(page.getByTestId('drift-history-table')).toBeVisible();
+    await expect(snapshots).toHaveCount(2);
     await expect(page.getByTestId('drift-session-attributions')).toBeVisible();
     await expect(page.getByTestId('drift-session-card-e2e-w6-sess')).toBeVisible();
 
@@ -379,19 +400,12 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
     await page.getByTestId('compare-run-btn').click();
     await expect(page.getByTestId('comparison-entries')).toBeVisible();
 
-    // Enable NDA lock -> compare list becomes empty / blocked
-    await page.getByTestId('compare-nda-toggle').check();
-    await expect(page.getByTestId('compare-nda-badge')).toBeVisible();
-    await expect(page.getByTestId('compare-ref-select')).toContainText(
-      'No catalog repos visible under policy',
-    );
-
     // 7. Verify ZERO XSS execution and ZERO em/en dashes in rendered UI text
     const xssFlag = await page.evaluate(
       () => (window as unknown as { __salidiumXss?: unknown }).__salidiumXss,
     );
     expect(xssFlag).toBeUndefined();
-    const explorerText = (await page.getByTestId('explorer-page').textContent()) ?? '';
+    const explorerText = (await page.locator('.sp-shell').textContent()) ?? '';
     expect(explorerText).not.toMatch(/[\u2014\u2013]/);
 
     // 8. Verify ZERO axe-core accessibility violations across Overview + all Changes sub-views in Light & Dark themes
@@ -405,7 +419,6 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
       const overviewAxe = await new AxeBuilder({ page }).analyze();
       expect(overviewAxe.violations, `Axe violations in ${theme} mode on overview`).toEqual([]);
 
-      await page.getByTestId('explorer-tab-changes').click();
       for (const subId of ['edits', 'health', 'history', 'compare'] as const) {
         await page.getByTestId(`review-sub-${subId}`).click();
         const axe = await new AxeBuilder({ page }).analyze();
@@ -415,10 +428,6 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
 
     // 9. Responsive narrow viewport check (768x900) with zero horizontal overflow & 0 axe-core violations
     await page.setViewportSize({ width: 768, height: 900 });
-    const mobileCloseBtn = page.getByRole('button', { name: /Hide the session list/i });
-    if (await mobileCloseBtn.isVisible()) {
-      await mobileCloseBtn.click();
-    }
     await page.getByTestId('explorer-tab-overview').click();
     await expect(page.getByTestId('explorer-understand-panel')).toBeVisible();
     const overviewOverflow = await page.evaluate(
@@ -428,7 +437,6 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
     const overviewNarrowAxe = await new AxeBuilder({ page }).analyze();
     expect(overviewNarrowAxe.violations, 'Narrow viewport axe violations on overview').toEqual([]);
 
-    await page.getByTestId('explorer-tab-changes').click();
     for (const subId of ['edits', 'history'] as const) {
       await page.getByTestId(`review-sub-${subId}`).click();
       const overflow = await page.evaluate(
@@ -442,7 +450,7 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
     }
   });
 
-  test('Wave 7: Jump Palette, Dataflow Trace Explorer, Affected Tests & Export Bar, Bidirectional Session <-> Canvas Cross-Nav, Bounded 30-Package Rendering & 0 axe violations', async ({
+  test('a project with 30 packages: at most 20 parts at once, search, data flows, affected tests, reports, what a session changed, and 0 axe violations', async ({
     page,
   }) => {
     test.setTimeout(90_000);
@@ -582,9 +590,8 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
     await openAddress(page, `${baseUrl}/#/explore?token=${token}`);
     await expect(page.getByTestId('explorer-page')).toBeVisible();
 
-    // Switch to Multi Pkg Scale via the top-bar repository switcher popover
-    await page.getByTestId('explorer-repo-select').click();
-    await expect(page.getByTestId('explorer-repo-popover')).toBeVisible();
+    // The name leads to the other projects
+    await openProjects(page);
     await page.getByTestId(`explorer-repo-option-${bigRepoMeta.repoId}`).click();
     await expect(page.locator('.ex-hero-title')).toHaveText('Multi Pkg Scale');
     await expect(page.getByTestId('layered-architecture-map')).toBeVisible();
@@ -593,13 +600,18 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
     const svgNodeCount = await page.locator('[data-testid^="svg-node-"]').count();
     expect(svgNodeCount).toBeGreaterThan(0);
     expect(svgNodeCount).toBeLessThanOrEqual(20);
+    // A press brings the others that the program gave.
+    const parts = page.locator('[data-testid^="svg-node-"]');
+    await page.getByTestId('toggle-tooling-nodes-btn').click();
+    await expect.poll(() => parts.count()).toBeGreaterThan(svgNodeCount);
+    await page.getByTestId('toggle-tooling-nodes-btn').click();
+    await expect(parts).toHaveCount(svgNodeCount);
 
     // 2. Instant Jump Palette via `/` shortcut -> search symbol -> open Context Pack
     await page.keyboard.press('/');
     await expect(page.getByTestId('jump-palette-modal')).toBeVisible();
     await page.getByTestId('jump-palette-input').fill('handleOrder');
     await expect(page.getByTestId('jump-palette-item').first()).toContainText('handleOrder');
-    await expect(page.getByTestId('jump-palette-latency')).toContainText('ms');
 
     // Verify 0 axe-core violations while Jump Palette is open in Light & Dark themes
     for (const theme of ['light', 'dark'] as const) {
@@ -623,45 +635,44 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
     await expect(page.getByTestId('explorer-node-inspector')).toBeVisible();
     await expect(page.getByTestId('inspector-engineering-identity')).toContainText('pkg01');
 
-    // 3. Affected Tests & Export Action Bar + Dataflow Trace Explorer inside Changes -> Local edits
-    await page.getByTestId('explorer-tab-changes').click();
-    await expect(page.getByTestId('review-affected-tests-bar')).toBeVisible();
-    await expect(page.getByTestId('affected-tests-proved-count')).toContainText('proved');
+    // 3. Edits: the tests that they can touch, the data flows through them, and the reports
+    await page.getByTestId('review-sub-edits').click();
+    const affected = page.getByTestId('review-affected-tests-bar');
+    await expect(affected).toContainText('handler.test.ts');
     await expect(page.getByTestId('dataflow-trace-explorer')).toBeVisible();
     await expect(page.getByTestId('dataflow-trace-card').first()).toBeVisible();
 
     await page.getByTestId('export-sarif-btn').click();
-    await expect(page.getByTestId('review-export-status')).toContainText('SARIF 2.1.0');
+    await expect(page.getByTestId('review-export-status')).toContainText('.sarif');
     await page.getByTestId('export-markdown-btn').click();
-    await expect(page.getByTestId('review-export-status')).toContainText('Markdown');
+    await expect(page.getByTestId('review-export-status')).toContainText('.md');
 
-    // 4. Interactive Boundary Dataflow Trace Explorer inside Repo health + Pin to Context Pack
+    // 4. Health: every step of a data flow, and all its code at once
     await page.getByTestId('review-sub-health').click();
     await expect(page.getByTestId('dataflow-trace-explorer')).toBeVisible();
+    await openLine(page, 'dataflow-trace-card');
     await expect(page.getByTestId('dataflow-trace-step').first()).toBeVisible();
     await page.getByTestId('pin-dataflow-pack-btn').first().click();
     await expect(page.getByTestId('explorer-pack-drawer')).toBeVisible();
     await page.getByRole('button', { name: 'Close code slice' }).click();
-    await expect(page.getByTestId('explorer-studio-drawer')).toBeVisible();
+    await expect(page.getByTestId('explorer-diagnostics-panel')).toBeVisible();
 
-    // 5. Bidirectional Session <-> Canvas Cross-Navigation
+    // 5. From a session to what it changed on the map, and from a part to the sessions that changed it
     await page.getByTestId('review-sub-history').click();
-    await expect(page.getByTestId('drift-session-card-e2e-w7-scale-sess')).toBeVisible();
-    await page.getByTestId('highlight-session-map-btn').first().click();
-    await expect(page.getByTestId('explorer-understand-panel')).toBeVisible();
-    await expect(page.getByTestId('canvas-session-highlight-banner')).toBeVisible();
-    const touchedNodes = await page.locator('[data-session-touched="true"]').count();
-    expect(touchedNodes).toBeGreaterThan(0);
-
-    // Reverse direction: select highlighted subsystem -> click History in inline tray -> filters History view
-    await page.locator('[data-session-touched="true"] button.ex-arch-head').first().click();
-    await expect(page.getByTestId('explorer-node-inspector')).toBeVisible();
-    await expect(page.getByTestId('filter-drift-sessions-btn')).toBeVisible();
-    await page.getByTestId('filter-drift-sessions-btn').click();
-    await expect(page.getByTestId('explorer-drift-panel')).toBeVisible();
-    await expect(page.getByTestId('drift-subsystem-filter-badge')).toBeVisible();
-    await page.getByTestId('drift-clear-subsystem-filter-btn').click();
-    await expect(page.getByTestId('drift-subsystem-filter-badge')).not.toBeVisible();
+    await page.getByTestId('drift-session-card-e2e-w7-scale-sess').click();
+    await expect(page.getByTestId('layered-architecture-map')).toBeVisible();
+    await expect(record(page)).toContainText('Harden order handler flow');
+    const touched = page.locator('[data-session-touched="true"]');
+    await expect(touched.first()).toBeVisible();
+    await touched.first().locator('button.ex-arch-head').click();
+    await expect(page.getByTestId('explorer-node-inspector')).toContainText(
+      'Harden order handler flow',
+    );
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('explorer-node-inspector')).toBeHidden();
+    await expect(record(page)).toContainText('Harden order handler flow');
+    await page.keyboard.press('Escape');
+    await expect(touched).toHaveCount(0);
 
     // 6. Verify 0 axe-core violations across Light/Dark themes and Desktop/Narrow viewports
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -672,7 +683,6 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
       const overAxe = await new AxeBuilder({ page }).analyze();
       expect(overAxe.violations, `Wave 7 axe violations (1280px ${theme} overview)`).toEqual([]);
 
-      await page.getByTestId('explorer-tab-changes').click();
       for (const subId of ['edits', 'health', 'history'] as const) {
         await page.getByTestId(`review-sub-${subId}`).click();
         const axe = await new AxeBuilder({ page }).analyze();
@@ -681,15 +691,10 @@ test.describe('Track 2 Verified Interactive Explorer (E2E + WCAG AA + XSS)', () 
     }
     await page.setViewportSize({ width: 768, height: 900 });
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
-    const mobileCloseBtn2 = page.getByRole('button', { name: /Hide the session list/i });
-    if (await mobileCloseBtn2.isVisible()) {
-      await mobileCloseBtn2.click();
-    }
     await page.getByTestId('explorer-tab-overview').click();
     const narrowOverAxe = await new AxeBuilder({ page }).analyze();
     expect(narrowOverAxe.violations, 'Wave 7 axe violations (768px light overview)').toEqual([]);
 
-    await page.getByTestId('explorer-tab-changes').click();
     for (const check of [
       { theme: 'light', subId: 'edits' },
       { theme: 'dark', subId: 'health' },
@@ -764,17 +769,21 @@ test('opened from a session it shows the repository of the session, also when an
     });
     const known: Array<{ repoId: string; displayName: string }> = (await answer.json()).repos;
     expect(known.map(({ displayName }) => displayName)).toEqual(['ledger', 'ledger']);
-    const [newest, older] = known.map(({ repoId }) => `sidebar-repo-${repoId}`);
+    const [newest, older] = known.map(({ repoId }) => `explorer-repo-option-${repoId}`);
 
-    const chosen = page.getByTestId('explorer-sidebar').locator('[aria-current="true"]');
+    const chosen = page.getByTestId('explorer-repo-popover').locator('[aria-current="true"]');
     for (const [address, repo] of [
       ['#/s/claude-code%3Ain-0', older],
       ['#/s/claude-code%3Ain-1', newest],
-      ['#/', newest],
+      ['#/explore', newest],
     ]) {
       await openAddress(page, `${url}/${address}?token=${daemon.token}`);
-      await page.getByRole('button', { name: LABELS.more, exact: true }).click();
-      await page.getByRole('menuitem', { name: LABELS.explorer, exact: true }).click();
+      // The name of the project leads there from a session. Opened by itself it shows the newest one.
+      if (address !== '#/explore')
+        await page
+          .locator('main.sp-session')
+          .getByRole('button', { name: /ledger/ })
+          .click();
       await expect(chosen).toHaveAttribute('data-testid', repo ?? 'none');
     }
   } finally {
@@ -813,26 +822,32 @@ test('a repository that is added again is opened only after a second press of th
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await openAddress(page, `${url}/#/explore?token=${daemon.token}`);
-    const side = page.getByTestId('explorer-sidebar');
-    const add = side.getByRole('button', { name: 'Add repository' });
-    await side.getByRole('button', { name: '+ Add' }).click();
-    await side.getByLabel('Repository path').fill(repo);
+    const side = page.getByTestId('explorer-repo-popover');
+    const add = side.getByTestId('explorer-register-submit');
+    await openForm(page);
+    await side.getByLabel('Folder').fill(repo);
     await add.click();
     await expect(side.getByRole('alert')).toContainText('take its NDA lock off');
 
     // Closing the form is a no: the same input is asked about again.
-    await side.getByRole('button', { name: 'Cancel' }).click();
-    await side.getByRole('button', { name: '+ Add' }).click();
+    await closeProjects(page);
+    await openForm(page);
+    await side.getByLabel('Folder').fill(repo);
     await add.click();
     await expect(side.getByRole('alert')).toContainText('press the button again');
     expect(await entry()).toMatchObject({ ndaLock: true, trustZone: 'client:ledger' });
 
     // The comparison of a locked repository keeps the lock.
-    await page.getByTestId('explorer-tab-changes').click();
+    await closeProjects(page);
     await page.getByTestId('review-sub-compare').click();
-    await expect(page.getByTestId('compare-nda-toggle')).toBeChecked();
-    await expect(page.getByTestId('compare-nda-toggle')).toBeDisabled();
+    await expect(page.getByTestId('explorer-compare-panel')).toContainText('NDA lock');
+    await expect(page.getByTestId('compare-ref-select')).toBeHidden();
+    await expect(page.getByTestId('compare-run-btn')).toBeHidden();
 
+    await openForm(page);
+    await side.getByLabel('Folder').fill(repo);
+    await add.click();
+    await expect(side.getByRole('alert')).toContainText('press the button again');
     await add.click();
     await expect(add).toBeHidden();
     // Its client was not asked about, and stays.
@@ -885,38 +900,37 @@ test('two clients are separate in both directions, and two that share a zone are
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await openAddress(page, `${url}/#/explore?token=${daemon.token}`);
-    const side = page.getByTestId('explorer-sidebar');
-    const add = side.getByRole('button', { name: 'Add repository' });
-    const zone = side.getByLabel('Trust zone');
-    const client = side.getByLabel('Name of the client');
+    const side = page.getByTestId('explorer-repo-popover');
+    const add = side.getByTestId('explorer-register-submit');
+    const zone = side.getByLabel('Trust Zone');
+    const client = side.getByLabel('Client Name');
+    await openForm(page);
     await expect(side.getByRole('note')).toContainText(/(quokka, zebra|zebra, quokka) can see/);
-
-    await side.getByRole('button', { name: '+ Add' }).click();
     await expect(zone.locator('option')).toHaveText([
-      'Zone: as it is, or personal if new',
+      'As it is, or Personal if new',
       'Personal',
-      'OSS reference',
-      'Client (isolated)',
+      'Open Source',
+      'Client',
     ]);
     await expect(client).toBeHidden();
     // The zone of the command line is shown before anything is chosen, and so is that of the Explorer.
-    await side.getByLabel('Repository path').fill(at('acme-web'));
-    await expect(zone.locator('option').first()).toHaveText('Zone now: client:acme');
-    await zone.selectOption('Client (isolated)');
+    await side.getByLabel('Folder').fill(at('acme-web'));
+    await expect(zone.locator('option').first()).toHaveText('Now: Client acme');
+    await zone.selectOption('Client');
     await expect(client).toHaveValue('acme');
     // When the two places name two clients, neither is shown as if it were in force.
     const both = await ask('repos/register', { path: at('acme-web'), client: 'other' });
-    const row = `sidebar-repo-${(await both.json()).repo.repoId}`;
+    const row = `explorer-repo-option-${(await both.json()).repo.repoId}`;
     await page.reload();
-    await expect(page.getByTestId(row)).toContainText('2 clients');
+    await openProjects(page);
     await expect(page.getByTestId(row)).toHaveAttribute(
       'title',
-      'client:acme and client:other, hidden from both',
+      'Client acme and Client other, hidden from both',
     );
-    await side.getByRole('button', { name: '+ Add' }).click();
-    await zone.selectOption('Client (isolated)');
-    await side.getByLabel('Repository path').fill(at('quokka'));
-    await expect(zone.locator('option').first()).toHaveText('Zone now: client:default');
+    await side.getByTestId('explorer-toggle-register').click();
+    await zone.selectOption('Client');
+    await side.getByLabel('Folder').fill(at('quokka'));
+    await expect(zone.locator('option').first()).toHaveText('Now: Client default');
     await expect(client).toHaveValue('quokka');
 
     await client.fill('Quokka & Co');
@@ -929,13 +943,16 @@ test('two clients are separate in both directions, and two that share a zone are
     );
     await add.click();
     await expect(add).toBeHidden();
+    await openForm(page);
     await expect(side.getByRole('note')).toBeHidden();
+    await closeProjects(page);
 
     for (const [mine, other] of [
       ['quokka', 'zebra'],
       ['zebra', 'quokka'],
     ] as const) {
-      await page.getByTestId(`sidebar-repo-${ids[mine]}`).click();
+      await openProjects(page);
+      await page.getByTestId(`explorer-repo-option-${ids[mine]}`).click();
       await expect(page.locator('.ex-hero-title')).toHaveText(mine);
 
       await page.getByTestId('explorer-jump-btn').click();
@@ -945,7 +962,6 @@ test('two clients are separate in both directions, and two that share a zone are
       await expect(page.getByTestId('jump-palette-item')).toHaveCount(0);
       await page.keyboard.press('Escape');
 
-      await page.getByTestId('explorer-tab-changes').click();
       await page.getByTestId('review-sub-compare').click();
       const choices = page.getByTestId('compare-ref-select');
       await expect(choices).toContainText('lib');
@@ -960,8 +976,9 @@ test('two clients are separate in both directions, and two that share a zone are
       expect(await refused.text()).not.toContain('bill.ts');
       await page.getByTestId('explorer-tab-overview').click();
     }
+    await openForm(page);
     const axe = await new AxeBuilder({ page })
-      .include('[data-testid="explorer-sidebar"]')
+      .include('[data-testid="explorer-repo-popover"]')
       .analyze();
     expect(axe.violations).toEqual([]);
   } finally {

@@ -38,9 +38,3 @@ export function singleKeyMayAct(event: KeyboardEvent): boolean {
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
   return !isTyping(event) && !modalIsOpen();
 }
-
-/** A tooltip that names its key, for as long as that key does something. */
-export function useKeyHint(): (label: string, key: string) => string {
-  const enabled = useAppStore((s) => s.singleKeyShortcuts);
-  return (label, key) => (enabled ? `${label} (${key})` : label);
-}

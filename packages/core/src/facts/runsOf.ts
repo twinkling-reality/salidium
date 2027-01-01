@@ -86,8 +86,13 @@ const isContrary = ({ caveats }: Verification) => caveats.includes('source-confl
 const isUnowned = ({ outcome, caveats }: Verification) =>
   outcome === 'unknown' && caveats.includes('failure-not-attributed');
 
-/** What a check is called on the page. Some name a hundred files. */
-const named = (check: string) => cut(check, 200);
+/** The settings that a command gets in front of its program, as `CI=1`. */
+const SETTINGS = /^(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"'])*\s+)+(?=\S)/;
+/** A check without them. They do not say what was checked. */
+export const withoutSettings = (check: string): string => check.replace(SETTINGS, '');
+
+/** What a check is called on the page. Some name a hundred files, or have a long list of settings. */
+const named = (check: string) => cut(check.length > 200 ? withoutSettings(check) : check, 200);
 const nameOfRun = ({ is }: Checked): string => named(is.check ?? is.command);
 
 function whyOf(is: Verification, call: Activity | undefined, told: Told, counts?: Counts): Why {

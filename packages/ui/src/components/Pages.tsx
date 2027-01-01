@@ -6,13 +6,12 @@ import { isExplorer } from './explorer/place.ts';
 import { RawRecord } from './RawRecord.tsx';
 import { SettingsPanel } from './SettingsPanel.tsx';
 import { Noticed } from './session/NoticeLine.tsx';
-import { AroundPages, type Notice } from './session/parts.tsx';
+import { AroundPages, addressOf, type Notice } from './session/parts.tsx';
 import { SessionPage } from './session/SessionPage.tsx';
 import { SessionsPage } from './sessions/SessionsPage.tsx';
 import { useFollowedSessions } from './sessions/useSessions.ts';
 
 /** The address of the page of a session, and without one that of the list. */
-const to = (session?: string) => `#/${session ? `s/${encodeURIComponent(session)}` : ''}`;
 const PAGE = /^#\/s\/([^/?&]+)/;
 /** Addresses that open a part of Settings over the list. */
 const STORAGE = /^#\/(storage|operations)(?=[/?&]|$)/;
@@ -43,7 +42,7 @@ function Sessions({ hash, now, replace }: Address & { now: number }) {
   const openIngest = useAppStore((s) => s.openIngest);
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
   const session = sessionIn(hash);
-  const address = to(session);
+  const address = addressOf(session);
   useEffect(() => {
     const part = STORAGE.exec(hash)?.[1];
     if (part && !paired) openIngest(part === 'storage' ? 'storage' : 'operations');
@@ -81,7 +80,7 @@ export function Pages({ hash, now, replace }: Address & { now: number }) {
       if (current === api) unauthorized();
     };
     const tell = (one: Notice) => setNotice({ ...one, at: window.location.hash });
-    return { client: new PageClient(api.authToken, refused), to, at, tell };
+    return { client: new PageClient(api.authToken, refused), to: addressOf, at, tell };
   }, [api]);
   const noticed = useMemo(() => ({ notice, close: () => setNotice(undefined) }), [notice]);
   if (!around) return null;

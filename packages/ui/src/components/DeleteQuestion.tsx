@@ -58,21 +58,20 @@ function Question({ sessionId, title, onClose, onDeleted }: Asked) {
   const range = preview && between(preview.oldestAt, preview.newestAt);
   return (
     <Panel
-      modal
       question="delete-session"
-      title="Delete this session?"
+      title="Delete Session?"
       onClose={() => {
         if (!isDeleting) onClose();
       }}
     >
-      {title && (
-        <p>
-          <b>{title}</b>
-        </p>
-      )}
-      <div id="delete-session">
+      <div id="delete-session" className="sp-asks">
+        {title && (
+          <p>
+            <b>{title}</b>
+          </p>
+        )}
         {preview && preview.sessions > 0 && (
-          <p className="sp-note">
+          <p>
             {preview.eventCount.toLocaleString()} {preview.eventCount === 1 ? 'entry' : 'entries'},{' '}
             {formatBytes(preview.bytes)}
             {range && `, ${range}`}.
@@ -84,13 +83,13 @@ function Question({ sessionId, title, onClose, onDeleted }: Asked) {
           on.
         </p>
       </div>
-      {error !== undefined && <p role="alert">{error}</p>}
+      <div className="sp-set-says">{error !== undefined && <p role="alert">{error}</p>}</div>
       <Presses>
-        <Press off={isDeleting} act={remove}>
-          {isDeleting ? 'Deleting…' : 'Delete session'}
-        </Press>
         <Press first off={isDeleting} act={onClose}>
-          Keep session
+          Keep Session
+        </Press>
+        <Press className="sp-btn is-bad" off={isDeleting} act={remove}>
+          {isDeleting ? 'Deleting…' : 'Delete Session'}
         </Press>
       </Presses>
     </Panel>

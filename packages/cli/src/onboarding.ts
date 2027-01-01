@@ -187,7 +187,7 @@ export async function runFirstRunOnboarding(
     io.write(ui.section('Explanations'));
     io.write(ui.copy('The list and the page of each session are made on this machine.'));
     io.write(
-      ui.copy('Local only makes no model calls. The other two also allow "Ask another agent".'),
+      ui.copy('Local only makes no model calls. The other two also allow "Ask Another Agent".'),
     );
     io.write(ui.spacer());
     let selectedIndex = 0;

@@ -3,6 +3,7 @@ import { examplePages } from '@salidium/core/testing/examplePages';
 import { act } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { closePages, openPages } from '../../testing/openPages.tsx';
+import { NAMES } from '../names.ts';
 
 /** After an update the file has another name, and the browser gets no program under the old one. */
 vi.mock('./ExplorerFrame.tsx', () => {
@@ -15,13 +16,13 @@ it('an Explorer that an update took away says how it comes back, and leaves the 
   const shown = await openPages('#/explore', [examplePages.passed]);
   await vi.waitFor(async () => {
     await act(async () => undefined);
-    expect(shown.findButtonByText(LABELS.reload)).toBeDefined();
+    expect(shown.findButtonByText(NAMES.reload)).toBeDefined();
   });
   expect(shown.html()).toContain('Salidium may have been updated since this page was opened.');
   expect(shown.findByAttr('href', '#/')?.textContent).toContain(LABELS.sessions);
   const reload = vi.fn();
   Object.assign(window.location, { reload });
-  await act(async () => shown.findButtonByText(LABELS.reload)?.dispatchClick());
+  await act(async () => shown.findButtonByText(NAMES.reload)?.dispatchClick());
   expect(reload).toHaveBeenCalledOnce();
   await shown.unmount();
 });

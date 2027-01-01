@@ -459,7 +459,7 @@ describe('deleting while the Explorer runs', () => {
     rmSync(join(copies, commit, 'files/src/mineRouter.ts'));
     const first = await pack('own/mine');
     if (first.status === 200) expect(first.text).toMatch(/mineRouter/);
-    else expect(first.body.error).toMatch(/Ask again/);
+    else expect(first.body.error).toMatch(/Try again/);
     expect((await pack('own/mine')).text).toMatch(/mineRouter/);
   });
 

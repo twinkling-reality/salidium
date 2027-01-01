@@ -1,7 +1,8 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Locator, Page } from '@playwright/test';
-import { LABELS, wordsIn } from '../../packages/core/dist/facts/index.js';
+import { wordsIn } from '../../packages/core/dist/facts/index.js';
 import type { OperationsOverview, WayHelper } from '../../packages/protocol/dist/index.js';
+import { NAMES } from '../../packages/ui/src/components/names.ts';
 import { expect, openSalidium, test } from './fixtures.ts';
 
 const say = wordsIn(undefined, Date.now());
@@ -29,23 +30,47 @@ async function expectNoA11yViolations(page: Page): Promise<void> {
   ).toEqual([]);
 }
 
-/** Opens "More" and presses what stands there. */
+/** Opens the details of the session and presses what stands there. */
 async function choose(page: Page, name: string): Promise<void> {
-  await page.getByRole('button', { name: LABELS.more, exact: true }).click();
-  await page.getByRole('menuitem', { name }).click();
+  await page.getByRole('button', { name: NAMES.details, exact: true }).click();
+  const details = page.getByRole('dialog', { name: NAMES.details, exact: true });
+  await details.getByRole('button', { name, exact: true }).click();
 }
 
-/** Appearance, Models and Storage are the parts of one panel. In a narrow window it is modal. */
-async function openSettings(page: Page, part: 'Models' | 'Storage'): Promise<Locator> {
-  await choose(page, LABELS.settings);
-  await page.getByRole('button', { name: part, exact: true }).click();
-  const isNarrow = page.viewportSize()?.width === 390;
-  return page.getByRole(isNarrow ? 'dialog' : 'complementary', { name: `Settings: ${part}` });
+type Place = 'list' | 'usage' | 'recording' | 'agents' | 'storage' | 'alerts';
+
+/** What stands behind a row of Settings has the place of their list. */
+async function goInto(page: Page, place: Place): Promise<Locator> {
+  const open = page.locator('.sp-panel');
+  if (place === 'list')
+    await open.getByRole('button', { name: NAMES.settings, exact: true }).click();
+  else await open.locator(`[data-into="${place}"]`).click();
+  const there = page.getByTestId(`settings-${place}`);
+  await expect(there).toBeVisible();
+  return there;
+}
+
+/** Settings are one panel over the page, also in a narrow window. */
+async function openSettings(page: Page, place: Place = 'list'): Promise<Locator> {
+  await page.keyboard.press('ControlOrMeta+,');
+  const list = page.getByTestId('settings-list');
+  await expect(list).toBeVisible();
+  return place === 'list' ? list : goInto(page, place);
 }
 
 /** What stands beside a name. */
 const beside = (part: Locator, name: string) =>
-  part.locator('.sp-pairs > div').filter({ has: part.page().getByText(name, { exact: true }) });
+  part.locator('.sp-set').filter({
+    has: part.page().locator('.sp-set-name').getByText(name, { exact: true }),
+  });
+
+/** All steps, to which the menu leads. */
+async function openSteps(page: Page): Promise<Locator> {
+  await choose(page, NAMES.allSteps);
+  const way = page.locator('#way');
+  await expect(way.locator('.sp-ledger').first()).toBeVisible();
+  return way;
+}
 
 test('the page builds no code from text, which its own policy forbids', async ({
   page,
@@ -68,7 +93,7 @@ test('the page builds no code from text, which its own policy forbids', async ({
 test('a session is saved as a file with its name', async ({ page, daemon }) => {
   await openSalidium(page, daemon);
   const saved = page.waitForEvent('download');
-  await choose(page, LABELS.save);
+  await choose(page, NAMES.saveSession);
   expect((await saved).suggestedFilename()).toBe('salidium-improve-checkout-safeguards.json');
 });
 
@@ -88,24 +113,23 @@ test('a lost connection is taken up again, and what comes in then leads to its r
   await expect(page.locator('.sp-lost')).toHaveCount(0);
   await expectNoA11yViolations(page);
 
-  const more = page.getByRole('button', { name: LABELS.more, exact: true });
-  await more.click();
-  const docs = page.getByRole('menuitem', { name: LABELS.documentation });
+  const gear = page.getByRole('button', { name: NAMES.settings, exact: true });
+  await gear.press('Enter');
+  const docs = page.locator('.sp-panel').getByRole('link', { name: 'Documentation' });
   await expect(docs).toHaveAttribute('href', 'https://salidium.com/docs');
   await expect(docs).toHaveAttribute('target', '_blank');
   await page.keyboard.press('Escape');
   await expect(docs).toBeHidden();
-  await expect(more).toBeFocused();
+  await expect(gear).toBeFocused();
 
-  await page.getByRole('tab', { name: /Activity/ }).click();
-  const way = page.locator('#way');
+  const way = await openSteps(page);
   daemon.appendEdit('/repo/checkout/src/shipping.ts');
   const step = way.locator('.sp-step').filter({ hasText: 'src/shipping.ts' }).last();
   await step.locator('> summary').click();
-  const trigger = step.getByRole('button', { name: LABELS.raw });
+  const trigger = step.getByRole('button', { name: NAMES.rawRecord });
   await trigger.click();
-  const source = page.getByRole('dialog');
-  await expect(source.getByRole('button', { name: 'As the agent wrote it' })).toBeVisible();
+  const source = page.getByRole('dialog', { name: NAMES.rawRecord });
+  await expect(source.getByRole('button', { name: 'Written By Agent' })).toBeVisible();
   await expect(source).toContainText('shipping.ts');
   await expectNoA11yViolations(page);
 
@@ -114,66 +138,46 @@ test('a lost connection is taken up again, and what comes in then leads to its r
   await expect(trigger).toBeFocused();
 });
 
-test('models and usage keeps both ledgers and explanation controls in one rail', async ({
+test('settings say who writes explanations, by which model, and what that took', async ({
   page,
   daemon,
 }, testInfo) => {
   test.skip(testInfo.project.name.includes('narrow'), 'desktop flow');
   await openSalidium(page, daemon);
 
-  const models = await openSettings(page, 'Models');
-  await expect(models.getByRole('heading', { name: 'Models' })).toBeVisible();
-  await expect(models).toContainText('test-model');
-  await expect(models).toContainText('No token data');
-  await expect(models.getByRole('heading', { name: 'Explanation', exact: true })).toBeVisible();
-  await expect(models.getByRole('button', { name: 'Local only' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
-  await expect(models).toContainText('No model calls');
-  await expect(models.getByRole('button', { name: 'Same as coding' })).toHaveCount(0);
-  await expect(models.locator('summary', { hasText: /a model|the model/ })).toHaveCount(0);
+  const settings = await openSettings(page);
+  const explanations = settings.getByRole('group', { name: 'Explanations' });
+  const off = explanations.getByRole('button', { name: NAMES.off, exact: true });
+  await expect(off).toHaveAttribute('aria-pressed', 'true');
+  // While none are written nobody has to choose who writes them.
+  const model = settings.getByRole('combobox', { name: 'Explanation Model' });
+  await expect(model).toBeDisabled();
 
-  await models.getByRole('button', { name: 'When done' }).click();
-  await expect(models).toContainText('claude-haiku-4-5-20251001');
-  await expect(models.getByRole('button', { name: 'Same as coding' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
-  await expect(models.getByRole('button', { name: 'When done' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
-  await models.locator('summary', { hasText: 'Choose a model' }).click();
-  const modelChoices = models.getByRole('list', { name: 'Models for the summaries' });
-  await expect(modelChoices).toBeVisible();
-  await expect(
-    modelChoices.getByRole('button', { name: /test-model Current coding model/ }),
-  ).toBeVisible();
-  await expect(
-    modelChoices.getByRole('button', {
-      name: /claude-haiku-4-5-20251001 Salidium default/,
-    }),
-  ).toHaveAttribute('aria-pressed', 'true');
-  await modelChoices.getByRole('button', { name: /test-model Current coding model/ }).click();
-  await expect(
-    modelChoices.getByRole('button', { name: /test-model Current coding model/ }),
-  ).toHaveAttribute('aria-pressed', 'true');
-  await models.getByRole('button', { name: 'Codex' }).click();
-  await expect(
-    modelChoices.getByRole('button', { name: /Automatic Codex chooses/ }),
-  ).toHaveAttribute('aria-pressed', 'true');
-  await expect(models.getByRole('textbox', { name: 'Model name' })).toHaveCount(0);
-  await models.locator('summary', { hasText: 'Other model' }).click();
-  await expect(models.getByRole('textbox', { name: 'Model name' })).toBeFocused();
-  await expect(models.getByRole('heading', { name: 'Usage' })).toBeVisible();
-  await expect(models).toContainText('all runs');
-  await expect(page.getByRole('dialog', { name: 'Explanation' })).toHaveCount(0);
-  await models.getByRole('button', { name: 'Local only' }).click();
-  await expect(models.getByRole('button', { name: 'Local only' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
+  const done = explanations.getByRole('button', { name: 'When Done', exact: true });
+  await done.click();
+  await expect(done).toHaveAttribute('aria-pressed', 'true');
+  await expect(model).toBeEnabled();
+  await expect(model).toHaveValue('auto ');
+  await expect(model.locator('option').first()).toHaveText('Same As Coding');
+  // The model of the open session is one of those that Claude offers.
+  await expect(model.locator('optgroup[label="Claude"] option')).toContainText(['', 'test-model']);
+  await model.selectOption({ label: 'test-model' });
+  await expect(model).toHaveValue('claude test-model');
+  await model.selectOption({ label: 'Codex Default' });
+  await expect(model).toHaveValue('codex ');
+  await expect(settings.getByRole('textbox', { name: 'Model Name' })).toHaveCount(0);
+  await model.selectOption({ label: 'Other Model…' });
+  await expect(settings.getByRole('textbox', { name: 'Model Name' })).toBeFocused();
+  await model.selectOption({ label: 'Same As Coding' });
+  await expect(model).toHaveValue('auto ');
+  await off.click();
+  await expect(off).toHaveAttribute('aria-pressed', 'true');
+  await expectNoA11yViolations(page);
+
+  // Nothing was counted, so no number stands there, also not zero.
+  const usage = await goInto(page, 'usage');
+  await expect(usage).toContainText('No tokens recorded yet.');
+  await expect(usage.getByRole('table')).toHaveCount(0);
   await expectNoA11yViolations(page);
 });
 
@@ -244,97 +248,78 @@ test('a local Ollama model is a distinct writer that offers only installed model
     });
   });
   await openSalidium(page, daemon);
-  const models = await openSettings(page, 'Models');
+  const list = await openSettings(page);
+  const model = list.getByRole('combobox', { name: 'Explanation Model' });
+  const local = model.locator('optgroup[label="Ollama"] option');
+  // Before it is chosen nobody asks the computer for its models.
+  await expect(local).toHaveText(['Local Model']);
   expect(modelListRequests).toBe(0);
 
-  await models.getByRole('button', { name: 'Local model', exact: true }).click();
-  await expect(models.getByRole('button', { name: 'Local model', exact: true })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
-  await expect(models).toContainText('Runs locally through Ollama (http://127.0.0.1:11434)');
-  await expect(models).toContainText('Nothing leaves this machine');
+  await model.selectOption({ label: 'Local Model' });
+  await expect(model).toHaveValue('ollama ');
   // The local route has no default, so nothing is written until the reader picks a model.
-  await expect(models).toContainText('Choose an installed Ollama model to enable local summaries.');
-  // Local only still means no model call; the two are never the same button.
-  await expect(models.getByRole('button', { name: 'Local only', exact: true })).toHaveAttribute(
-    'aria-pressed',
-    'false',
-  );
-
-  await models.locator('summary', { hasText: 'Choose a model' }).click();
-  const choices = models.getByRole('list', { name: 'Models for the summaries' });
-  await expect(choices.getByRole('button')).toHaveCount(2);
-  await expect(choices.getByRole('button', { name: /Automatic/ })).toHaveCount(0);
-  await expect(models.locator('summary', { hasText: 'Other model' })).toHaveCount(0);
-  await choices.getByRole('button', { name: /local-b:7b Installed in Ollama/ }).click();
+  await expect(list).toContainText('No explanations are written until a model is chosen.');
+  // It is no switch for explanations: they stay on.
   await expect(
-    choices.getByRole('button', { name: /local-b:7b Installed in Ollama/ }),
-  ).toHaveAttribute('aria-pressed', 'true');
-  await expect(models).toContainText('local-b:7b · Ollama');
-  await expect(models).not.toContainText('Choose an installed Ollama model');
+    list
+      .getByRole('group', { name: 'Explanations' })
+      .getByRole('button', { name: NAMES.off, exact: true }),
+  ).toHaveAttribute('aria-pressed', 'false');
+
+  await expect(local).toHaveText(['Choose A Model', 'local-a:1b', 'local-b:7b']);
+  await expect(model.locator('option', { hasText: 'Other Model' })).toHaveCount(0);
+  await model.selectOption({ label: 'local-b:7b' });
+  await expect(model).toHaveValue('ollama local-b:7b');
+  await expect(list).not.toContainText('No explanations are written until a model is chosen.');
   expect(settings).toMatchObject({ backend: 'ollama', model: 'local-b:7b' });
   await expectNoA11yViolations(page);
 });
 
-test('the narrow layout uses the same models and usage rail', async ({
-  page,
-  daemon,
-}, testInfo) => {
+test('a narrow window has the same settings', async ({ page, daemon }, testInfo) => {
   test.skip(!testInfo.project.name.includes('narrow'), 'narrow flow');
   await openSalidium(page, daemon);
 
-  const models = await openSettings(page, 'Models');
-  await expect(models).toBeVisible();
-  await expect(models.getByRole('heading', { name: 'Models' })).toBeVisible();
-  await expect(models.getByRole('heading', { name: 'Explanation', exact: true })).toBeVisible();
-  await expect(models.getByRole('heading', { name: 'Usage' })).toBeVisible();
-  await expect(page.getByRole('dialog', { name: 'Explanation' })).toHaveCount(0);
+  const settings = await openSettings(page);
+  await expect(settings.getByRole('group', { name: 'Appearance' })).toBeVisible();
+  await expect(settings.getByRole('group', { name: 'Explanations' })).toBeVisible();
+  await expect(settings.getByRole('combobox', { name: 'Explanation Model' })).toBeVisible();
+  await expectNoA11yViolations(page);
+  await goInto(page, 'usage');
   await expectNoA11yViolations(page);
 });
 
-test('ingest and storage reports local cost and controls collection', async ({ page, daemon }) => {
+test('settings report what Salidium does and takes, and control the recording', async ({
+  page,
+  daemon,
+}) => {
   await openSalidium(page, daemon);
   const narrow = page.viewportSize()?.width === 390;
-  const ingest = await openSettings(page, 'Storage');
-  await expect(ingest).toBeVisible();
-  // The keyboard stays at the press that was used.
-  await expect(ingest.getByRole('button', { name: 'Storage', exact: true })).toBeFocused();
-  const overview = ingest.getByRole('region', { name: 'Overview' });
-  await expect(overview).toContainText('Healthy');
-  await expect(beside(overview, 'Collection')).toContainText('Active');
-  await expect(beside(overview, 'Waiting to be read')).toContainText(/Nothing|file/);
-  await expect(overview).toContainText('Kept forever');
-  /*
-   * Where the store stands against the size that raises an alert.
-   *
-   * Retention defaults to keeping everything and the only signal that the store had grown was that
-   * alert firing at 5 GB, which arrives once there are already 5 GB. A fixture store is small
-   * enough that the room left rounds to the whole mark, which is the case that used to render as
-   * "5.00 GB below the 5.00 GB warning mark".
-   */
-  await expect(beside(overview, 'Size on disk').first()).toContainText('Salidium warns at 5 GB.');
-  // They stand open while files wait, and in a fold while nothing happens.
-  const rates = overview.locator('summary', { hasText: 'Activity rates' });
-  if (await rates.isVisible()) await rates.click();
-  await expect(beside(overview, 'Files that wait')).toBeVisible();
-  await expect(beside(overview, 'All are read in')).toBeVisible();
+  const list = await openSettings(page);
+  await expect(beside(list, 'Recording')).toContainText('Active');
+  await expect(beside(list, 'Alerts')).toContainText('None');
+  await expect(list.getByRole('combobox', { name: 'Keep History' })).toHaveValue('forever');
 
-  const alerts = ingest.getByRole('region', { name: 'Alerts', exact: true });
-  await expect(alerts).toContainText('No active alerts');
-  const service = ingest.getByRole('region', { name: 'Background service' });
-  await expect(service).toContainText('Closing this tab does not stop collection');
-  await expect(service).toContainText('127.0.0.1:');
-  await expect(service).toContainText('Reachable from this computer only.');
-  const gaps = ingest.getByRole('region', { name: 'Collection gaps' });
-  await expect(gaps).toContainText('No gaps recorded');
+  const recording = await goInto(page, 'recording');
+  // The keyboard goes along, and comes back to the row afterwards.
+  await expect(recording).toBeFocused();
+  await expect(beside(recording, 'Waiting Files')).toContainText(/None|\d/);
+  await expect(beside(recording, 'Address')).toContainText('127.0.0.1:');
+  await expect(beside(recording, 'Gaps')).toContainText('None');
+  await expectNoA11yViolations(page);
+  await goInto(page, 'list');
+  await expect(list.locator('[data-into="recording"]')).toBeFocused();
 
-  await ingest.locator('summary', { hasText: 'Retention & alerts' }).click();
+  const storage = await goInto(page, 'storage');
+  await expect(beside(storage, 'Size On Disk')).toContainText(/\d.*B/);
+  // The store of the test is far below the size at which Salidium warns.
+  await expect(storage).not.toContainText('at which Salidium warns');
+  await goInto(page, 'list');
+
   // A shorter time deletes sessions, so it asks first.
-  const kept = ingest.getByRole('combobox', { name: /Keep session history/ });
+  const kept = list.getByRole('combobox', { name: 'Keep History' });
   await kept.focus();
   await kept.selectOption('30');
-  const question = ingest.getByRole('alert').filter({ hasText: '30 days' });
+  const question = list.getByRole('alert').filter({ hasText: '30 days' });
   await expect(question).toContainText(/cannot be undone|nothing to delete/);
   await expect(kept).toBeFocused();
   await question.getByRole('button', { name: 'Cancel' }).click();
@@ -342,58 +327,68 @@ test('ingest and storage reports local cost and controls collection', async ({ p
   await expect(kept).toHaveValue('forever');
   await expect(kept).toBeFocused();
 
-  const queueAge = ingest.getByRole('combobox', { name: /Warn when files wait for/ });
+  const alerts = await goInto(page, 'alerts');
+  await expect(beside(alerts, 'Open Alerts')).toContainText('None');
+  const queueAge = alerts.getByRole('combobox', { name: 'Files Wait' });
   await queueAge.focus();
   await queueAge.selectOption('30');
-  await expect(queueAge).toHaveAccessibleName(/Customized/);
+  await expect(queueAge).toHaveValue('30');
   await expect(queueAge).toBeFocused();
-  const nativeNotifications = ingest.getByRole('switch', { name: 'Desktop notifications' });
-  await nativeNotifications.click();
-  await expect(nativeNotifications).toBeChecked();
-  await ingest.getByRole('button', { name: 'Reset to defaults' }).click();
+  const notifications = alerts.getByRole('group', { name: 'Notifications' });
+  const on = notifications.getByRole('button', { name: NAMES.on, exact: true });
+  await on.click();
+  await expect(on).toHaveAttribute('aria-pressed', 'true');
+  await alerts.getByRole('button', { name: 'Restore Defaults' }).click();
   await expect(queueAge).not.toHaveValue('30');
-  await expect(queueAge).not.toHaveAccessibleName(/Customized/);
-  await expect(nativeNotifications).not.toBeChecked();
+  await expect(on).toHaveAttribute('aria-pressed', 'false');
+  // Nothing of one's own is left, so there is nothing to put back.
+  await expect(alerts.getByRole('button', { name: 'Restore Defaults' })).toHaveCount(0);
+  await expectNoA11yViolations(page);
+  await goInto(page, 'list');
 
   const stored: string[] = [];
   page.on('request', (one) => {
     if (one.method() === 'PUT') stored.push(new URL(one.url()).pathname);
   });
-  await ingest.getByRole('button', { name: 'Pause collection' }).focus();
+  await list.getByRole('button', { name: 'Pause recording' }).focus();
   await page.keyboard.down('Enter');
-  await expect(ingest.getByRole('button', { name: 'Resume collection' })).toBeVisible();
+  await expect(list.getByRole('button', { name: 'Resume recording' })).toBeVisible();
   for (let held = 0; held < 3; held++) await page.keyboard.down('Enter');
   await page.keyboard.up('Enter');
-  await expect(beside(overview, 'Collection')).toContainText('Paused');
-  await ingest.getByRole('button', { name: 'Resume collection' }).click();
-  await expect(ingest.getByRole('button', { name: 'Pause collection' })).toBeVisible();
+  await expect(beside(list, 'Recording')).toContainText('Paused');
+  await list.getByRole('button', { name: 'Resume recording' }).click();
+  await expect(list.getByRole('button', { name: 'Pause recording' })).toBeVisible();
   expect(stored, 'Enter that is held pauses once').toEqual(['/api/collection', '/api/collection']);
+  await goInto(page, 'recording');
+  const gaps = recording.getByRole('region', { name: 'Gaps' });
   await expect(gaps).toContainText('You paused collection');
   await expect(gaps).toContainText(
     'What your agents did during the pause was left out, as you asked',
   );
 
-  const layout = await ingest.evaluate((element) => {
+  const layout = await recording.evaluate((element) => {
     const rect = element.getBoundingClientRect();
     return {
       width: Math.round(rect.width),
+      left: Math.round(rect.left),
       right: Math.round(innerWidth - rect.right),
       overflow: document.documentElement.scrollWidth - innerWidth,
     };
   });
-  // The sheet floats over the page's right edge: inside the window, and on a desktop leaving most
-  // of the report readable beside it.
-  expect(layout.width).toBeLessThanOrEqual(narrow ? 390 : 520);
-  expect(layout.right).toBeGreaterThanOrEqual(0);
+  // It stands in the middle of the window, and fills a narrow one.
+  expect(layout.width).toBeLessThanOrEqual(narrow ? 390 : 620);
+  expect(Math.abs(layout.left - layout.right)).toBeLessThanOrEqual(1);
+  expect(layout.left).toBeGreaterThanOrEqual(0);
   expect(layout.overflow).toBe(0);
-  await expectNoA11yViolations(page);
 
   await page.keyboard.press('Escape');
-  await expect(ingest).toBeHidden();
+  await expect(list).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.sp-panel')).toHaveCount(0);
 });
 
 /*
- * The measurement, from never having run to a bar whose parts add up to the file.
+ * The measurement, from never having run to parts that add up to the file.
  *
  * It is the one panel section that is not a reading of something already on the wire: it starts a
  * worker, polls, and then draws. All three of those had only a static harness behind them, so this
@@ -404,39 +399,35 @@ test('what is using this space measures on request and accounts for the whole fi
   daemon,
 }) => {
   await openSalidium(page, daemon);
-  const ingest = await openSettings(page, 'Storage');
-  const composition = ingest.getByRole('region', { name: 'Storage breakdown' });
+  const ingest = await openSettings(page, 'storage');
+  const composition = ingest.getByRole('region', { name: 'Storage Breakdown' });
   await expect(composition).toBeVisible();
 
-  // Never measured is a state it says out loud, rather than a store of no size.
-  await expect(composition).toContainText('Not scanned');
-  await expect(composition).toContainText('A scan of the local database shows how much space');
-  const measure = composition.getByRole('button', { name: 'Analyze storage' });
+  // Before a scan no part has a size, and none stands there as zero.
+  const measure = composition.getByRole('button', { name: 'Scan Storage' });
   await expect(measure).toBeEnabled();
+  await expect(composition).not.toContainText(/\d+(?:\.\d+)? (?:B|KB|MB|GB)/);
+  await expect(composition.locator('.sp-shares')).toHaveCount(0);
 
   await measure.click();
-  await expect(composition.getByRole('button', { name: 'Rescan storage' })).toBeEnabled({
+  await expect(composition.getByRole('button', { name: 'Scan Again' })).toBeEnabled({
     timeout: 20_000,
   });
 
   for (const part of [
-    'Recorded sessions',
-    'Saved states',
-    'Where each entry came from',
-    'Indexes and metadata',
-    'Freed space',
-  ]) {
-    await expect(composition.getByText(part, { exact: true })).toBeVisible();
-  }
-  // The parts that are not obvious from their names say what they are.
-  await expect(composition).toContainText('They are made again when they are needed.');
-  await expect(composition).toContainText('Of the SQLite database.');
+    'Recorded Sessions',
+    'Saved States',
+    'Entry Sources',
+    'Database Indexes',
+    'Freed Space',
+  ])
+    await expect(beside(composition, part)).toContainText(/\d+(?:\.\d+)? (?:B|KB|MB|GB)/);
   // Never presented as live.
-  await expect(composition).toContainText(/Scanned at .+, in .+\./);
+  await expect(beside(composition, 'Breakdown')).toContainText(/Scanned .+/);
 
   /*
-   * The bar is the claim that the parts are the whole, so it is checked as geometry rather than as
-   * text: the segments have to fill it, not merely exist.
+   * The lines are the claim that the parts are the whole, so they are checked as geometry rather than
+   * as text: together they have to fill one, not merely exist.
    */
   const filled = await composition
     .locator('.sp-shares > i')
@@ -450,7 +441,7 @@ test('what is using this space measures on request and accounts for the whole fi
   expect(filled).toBeLessThanOrEqual(100.5);
 
   // The fixture records one project, and a truncated list would have to say it was truncated.
-  await expect(composition.getByRole('heading', { name: 'Largest projects' })).toBeVisible();
+  await expect(composition.getByRole('heading', { name: 'Largest Projects' })).toBeVisible();
   await expect(composition.locator('ol > li').first()).toContainText(/session/);
 
   const layout = await ingest.evaluate(() => document.documentElement.scrollWidth - innerWidth);
@@ -517,28 +508,40 @@ test('rare operations failures remain legible and actionable', async ({
   });
 
   await openSalidium(page, daemon);
-  const ingest = await openSettings(page, 'Storage');
+  const list = await openSettings(page);
+  // That something is wrong stands in the list already.
+  await expect(beside(list, 'Alerts')).toContainText('1 Open');
 
   /*
    * Every state a reader sees here is in words, not in the enum that produced it.
    *
-   * The badge printed `health.overall` straight through, so a critical store said "critical" in
-   * lower case beside a heading that says "Needs attention"; the maintenance row printed
-   * "failure · 65%"; and an alert's only state line was "notice · recovered".
+   * The maintenance row printed "failure · 65%", and an alert's only state line was
+   * "notice · recovered".
    */
-  await expect(ingest.getByText('Critical', { exact: true })).toBeVisible();
-  await expect(ingest.getByText('Maintenance needs recovery')).toBeVisible();
-  await expect(ingest.getByText('The original store is intact.')).toBeVisible();
-  await expect(ingest.getByText('Verification stopped before replacement.')).toBeVisible();
-  await expect(ingest.getByText('Logical digest mismatch; source store preserved.')).toBeVisible();
-  const maintenance = ingest.getByRole('alert').filter({ hasText: 'Verification stopped' });
+  const recording = await goInto(page, 'recording');
+  await expect(recording.getByText('Verification stopped before replacement.')).toBeVisible();
+  await expect(
+    recording.getByText('Logical digest mismatch; source store preserved.'),
+  ).toBeVisible();
+  const maintenance = recording.getByRole('alert').filter({ hasText: 'Verification stopped' });
   await expect(maintenance.getByText('Did not finish', { exact: true })).toBeVisible();
   await expect(maintenance.getByText('65%', { exact: true })).toBeVisible();
-  await expect(ingest.getByRole('progressbar', { name: 'Maintenance progress' })).toHaveAttribute(
-    'value',
-    '0.65',
-  );
-  await expect(ingest.getByText('Action needed', { exact: true })).toBeVisible();
+  await expect(
+    recording.getByRole('progressbar', { name: 'Maintenance progress' }),
+  ).toHaveAttribute('value', '0.65');
+  await page.screenshot({
+    path: testInfo.outputPath('operations-maintenance-failure.png'),
+    fullPage: true,
+    animations: 'disabled',
+    caret: 'hide',
+  });
+  await expectNoA11yViolations(page);
+  await goInto(page, 'list');
+
+  const ingest = await goInto(page, 'alerts');
+  await expect(ingest.getByText('Maintenance needs recovery')).toBeVisible();
+  await expect(ingest.getByText('The original store is intact.')).toBeVisible();
+  await expect(ingest.getByText('Action Needed', { exact: true })).toBeVisible();
 
   /*
    * A resolved alert is shown in its own words rather than the ones that raised it.
@@ -548,7 +551,7 @@ test('rare operations failures remain legible and actionable', async ({
    * notification had the same fault from the same source: "Recovered: The durable queue is
    * growing".
    */
-  await ingest.getByText('Recently resolved').click();
+  await expect(ingest.getByRole('heading', { name: 'Recently Resolved' })).toBeVisible();
   await expect(ingest.getByText('Salidium is recording everything again')).toBeVisible();
   await expect(ingest.getByText('Collection is complete from here on.')).toBeVisible();
   await expect(ingest.getByText('Salidium missed some activity')).toHaveCount(0);
@@ -559,13 +562,6 @@ test('rare operations failures remain legible and actionable', async ({
   await ingest.getByText('Maintenance needs recovery').scrollIntoViewIfNeeded();
   await page.screenshot({
     path: testInfo.outputPath('operations-critical-alert.png'),
-    fullPage: true,
-    animations: 'disabled',
-    caret: 'hide',
-  });
-  await ingest.getByText('Verification stopped before replacement.').scrollIntoViewIfNeeded();
-  await page.screenshot({
-    path: testInfo.outputPath('operations-maintenance-failure.png'),
     fullPage: true,
     animations: 'disabled',
     caret: 'hide',
@@ -596,11 +592,9 @@ test('operations mutations expose pending and failed action states without an un
   page.on('pageerror', (error) => pageErrors.push(error.message));
 
   await openSalidium(page, daemon);
-  const ingest = await openSettings(page, 'Storage');
-  const policy = ingest.locator('details', { hasText: 'Retention & alerts' });
-  if (!(await policy.evaluate((fold: HTMLDetailsElement) => fold.open)))
-    await policy.locator('> summary').click();
-  const reset = ingest.getByRole('button', { name: 'Reset to defaults' });
+  const ingest = await openSettings(page, 'alerts');
+  await ingest.getByRole('combobox', { name: 'Files Wait' }).selectOption('30');
+  const reset = ingest.getByRole('button', { name: 'Restore Defaults' });
   await expect(reset).toBeEnabled();
   await reset.click();
 
@@ -619,8 +613,7 @@ test('what other agents did stands with what came back, or that nothing did', as
   daemon,
 }) => {
   await openSalidium(page, daemon, 'claude-code:e2e-fanout');
-  await page.getByRole('tab', { name: /Activity/ }).click();
-  const way = page.locator('#way');
+  const way = await openSteps(page);
   const helper = (asked: string) => way.locator('.sp-helper').filter({ hasText: asked });
   const silent = helper('Read the reporting endpoints');
   await expect(silent).toContainText(say.noReport({} as WayHelper) ?? '');
@@ -639,13 +632,13 @@ test('what other agents did stands with what came back, or that nothing did', as
  * may take the keyboard then. The page itself notes how it stood when it began to go: a question
  * from here comes late.
  */
-test('the panel that slides in also slides out, and cannot be reached while it does', async ({
+test('the panel that comes with motion also leaves with it, and cannot be reached while it does', async ({
   page,
   daemon,
 }, testInfo) => {
   test.skip(testInfo.project.name.includes('narrow'), 'wide flow');
   await openSalidium(page, daemon);
-  await choose(page, LABELS.settings);
+  await openSettings(page);
   const sheet = page.locator('.sp-panel');
   await expect(sheet).toBeVisible();
   const arrives = await sheet.evaluate(async (element) => {
@@ -678,10 +671,10 @@ test('a narrow screen can reach the parts of Settings and the press that closes 
 }, testInfo) => {
   test.skip(!testInfo.project.name.includes('narrow'), 'narrow flow');
   await openSalidium(page, daemon);
-  const storage = await openSettings(page, 'Storage');
-  await storage.getByRole('button', { name: 'Close' }).click();
+  const storage = await openSettings(page, 'storage');
+  await storage.getByRole('button', { name: NAMES.close, exact: true }).click();
   await expect(storage).toBeHidden();
-  await expect(page.getByRole('button', { name: LABELS.more, exact: true })).toBeFocused();
+  await expect(page.locator('main')).toBeFocused();
 });
 
 test('long names stay inside the page', async ({ page, daemon }, testInfo) => {
@@ -697,23 +690,35 @@ test('long names stay inside the page', async ({ page, daemon }, testInfo) => {
     agent.turnEnded(`Rounded in \`src/${long}\`.`),
   ]);
   await openSalidium(page, daemon, id);
-  await page.getByRole('tab', { name: /Checks/ }).click();
-  await expect(page.locator('main .sp-facts')).toContainText(long);
-  await page.getByRole('tab', { name: /Activity/ }).click();
-  for (const summary of await page.locator('.sp-below > section > details > summary').all())
-    await summary.click();
-  await expect(page.locator('#way .sp-step').filter({ hasText: long }).first()).toBeVisible();
-  for (const width of [320, 1024, 1440]) {
-    await page.setViewportSize({ width, height: 900 });
-    const over = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('.sp *'))
-        .filter((one) => {
-          const { left, right, width } = one.getBoundingClientRect();
-          return width > 0 && !one.closest('pre') && (left < -1 || right > innerWidth + 1);
-        })
-        .map((one) => `${one.className} ${one.textContent?.slice(0, 40)}`),
-    );
-    expect(over, `${width} wide`).toEqual([]);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
-  }
+  const fits = async () => {
+    await page.keyboard.press('a');
+    for (const width of [320, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const over = await page.evaluate(() =>
+        Array.from(document.querySelectorAll('.sp *'))
+          .filter((one) => {
+            const { left, right, width } = one.getBoundingClientRect();
+            return width > 0 && !one.closest('pre') && (left < -1 || right > innerWidth + 1);
+          })
+          .map((one) => `${one.className} ${one.textContent?.slice(0, 40)}`),
+      );
+      expect(over, `${width} wide`).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+      // Chromium wraps at a soft break even in a line that must not wrap.
+      const wrapped = await page.evaluate(() =>
+        Array.from(document.querySelectorAll('.sp wbr'))
+          .filter((one) => {
+            const { display, whiteSpace } = getComputedStyle(one);
+            return display !== 'none' && whiteSpace.startsWith('nowrap');
+          })
+          .map((one) => `${one.parentElement?.className} ${one.parentElement?.textContent}`),
+      );
+      expect(wrapped, `${width} wide`).toEqual([]);
+    }
+  };
+  await expect(page.locator('.sp-record')).toContainText(long);
+  await fits();
+  const way = await openSteps(page);
+  await expect(way.locator('.sp-step').filter({ hasText: long }).first()).toBeVisible();
+  await fits();
 });

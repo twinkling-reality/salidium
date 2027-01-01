@@ -1,9 +1,10 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createInitialState, type RunState, summarizeSession } from '@salidium/core';
 import type { CanonicalEvent, StoredEvent } from '@salidium/protocol';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PROMPT } from '../enrich/explainer.ts';
 import { createLogger } from '../logging/logger.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
@@ -14,6 +15,7 @@ const TOKEN = `hvs.${'Zk3Qp9Lm2Xv7Rt5Wc8Yb'.repeat(3)}`;
 const log = createLogger({ level: 'silent' } as never);
 const homes: string[] = [];
 afterEach(() => {
+  vi.useRealTimers();
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
 
@@ -37,7 +39,10 @@ function events(name: string, texts: { prompt?: string; reply?: string }[]): Can
   ] as unknown as CanonicalEvent[];
 }
 
-/** Writes events as an older version leaves them, without the current rules, and their summary. */
+/**
+ * Writes events as an older version leaves them: without the current rules, and with the time of their
+ * summary as 0.9.0 wrote it.
+ */
 function storeOld(store: SqliteStore, list: CanonicalEvent[]): void {
   const id = list[0]?.sessionId ?? '';
   store.insertEvents(list.map((event, seq) => ({ ...event, seq }) as StoredEvent));
@@ -46,6 +51,11 @@ function storeOld(store: SqliteStore, list: CanonicalEvent[]): void {
   const state = registry.snapshot(id)?.state as RunState;
   registry.close();
   store.upsertSession(summarizeSession(state, Date.now()));
+  const db = new DatabaseSync(join(homes.at(-1) ?? '', 'salidium.db'));
+  db.prepare(
+    "UPDATE sessions SET updated_at = replace(updated_at, '+00:00', 'Z') WHERE id = ?",
+  ).run(id);
+  db.close();
 }
 
 function seed(sessionId: string) {
@@ -130,6 +140,8 @@ describe('cleaning stored history never loses work', () => {
   });
 
   it('cleans what an older version recorded after the cleaning was done', async () => {
+    // All of it in the same millisecond, as it happens on a fast computer.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 7, 18) });
     const store = storeWith([events('first', [{ prompt: 'Nothing special' }])]);
     await clean(store);
     // Going back to 0.9.0 for a day, and then forward again.

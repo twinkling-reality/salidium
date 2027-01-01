@@ -7,14 +7,15 @@ import type {
 } from '@salidium/protocol';
 import { type ReactNode, useEffect, useState } from 'react';
 import { SILENT } from '../api/client.ts';
-import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
 import { CLI } from '../lib/cli.ts';
 import { connectedTools } from '../lib/connectedTools.ts';
 import { shortHome } from '../lib/format.ts';
+import { providerLabel } from '../lib/providerLabel.ts';
 import { type OperationsAction, useAppStore } from '../store/appStore.ts';
 import { Loading } from './Loading.tsx';
-import { asSentence, Command, Pair, Pairs, Press, Presses, Section } from './panelParts.tsx';
-import { RetentionSettings } from './RetentionSettings.tsx';
+import { NAMES } from './names.ts';
+import { asSentence, Into, Press, Row, Section } from './panelParts.tsx';
+import { AlertLimits, ReadAgents, RetentionSettings } from './RetentionSettings.tsx';
 import { StorageCompositionView } from './StorageComposition.tsx';
 import { CopyPress, Fold, keyed, Soft, say, Unseen, useEscape } from './session/parts.tsx';
 
@@ -22,11 +23,7 @@ type Health = OperationsHealthSnapshot;
 type Estimate = Health['estimates']['storageGrowth'];
 type Agent = DaemonInfo['providers'][number];
 
-const OVERALL: Record<Health['overall'], string> = {
-  healthy: 'Healthy',
-  attention: 'Needs attention',
-  critical: 'Critical',
-};
+const UNKNOWN = 'Not Known';
 
 const PHASES: Partial<Record<NonNullable<Health['maintenance']>['phase'], string>> = {
   failure: 'Did not finish',
@@ -46,21 +43,6 @@ const DOING: Record<OperationsAction, string> = {
   collection: 'Updating collection',
 };
 
-/** Whether the agent tells Salidium what it does. */
-const CONNECTED: Partial<Record<NonNullable<Agent['hookStatus']>, string>> = {
-  configured: 'Connected',
-  partial: 'Incomplete',
-  invalid: 'Needs repair',
-};
-
-/** Whether Codex runs what Salidium added to it. */
-const APPROVED: Partial<Record<NonNullable<Agent['hookTrust']>, string>> = {
-  trusted: 'approved',
-  managed: 'managed',
-  untrusted: 'approval required',
-  modified: 'changed since approval',
-};
-
 const minutes = (seconds: number) => {
   const count = Math.max(1, Math.round(seconds / 60));
   return `${count} ${count === 1 ? 'minute' : 'minutes'}`;
@@ -75,177 +57,142 @@ export function perDayLabel(estimate: Estimate): string {
   return `about ${formatBytes(estimate.value * 60 * 24)} per day`;
 }
 
-/** How fast something grows or shrinks. */
-function change(
-  estimate: Estimate,
-  print: (count: number) => string,
-  less: 'less' | 'fewer',
-): string {
-  if (!estimate) return 'Not measured yet';
-  const shown = print(Math.abs(estimate.value));
-  if (/^[0.]+(?: B)?$/.test(shown)) return 'No change';
-  return `${shown} ${estimate.value > 0 ? 'more' : less} per minute`;
+/** How Salidium itself does, asked again every few seconds while Settings are open. */
+export function useOverview(isAsked: boolean): number {
+  const api = useAppStore((state) => state.api);
+  const load = useAppStore((state) => state.loadCollection);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!api || !isAsked) return;
+    load();
+    const timer = setInterval(() => {
+      setNow(Date.now());
+      load();
+    }, 5_000);
+    return () => clearInterval(timer);
+  }, [api, load, isAsked]);
+  return now;
 }
 
-function Rates({ health }: { health: Health }) {
-  const { queueVelocity: files, storageGrowth: size, timeToEmpty } = health.estimates;
-  const isEmpty = health.queue.files === 0;
-  const isStill =
-    isEmpty && (!files || Math.abs(files.value) < 0.05) && (!size || Math.abs(size.value) < 1);
-  const day = perDayLabel(size);
-  const since = files
-    ? minutes(files.sampleWindowSeconds)
-    : minutes(health.history.retentionMinutes * 60);
-  const pairs = (
-    <Pairs>
-      <Pair name="Files that wait">{change(files, (count) => count.toFixed(1), 'fewer')}</Pair>
-      <Pair name="All are read in">
-        {isEmpty
-          ? 'None wait'
-          : timeToEmpty
-            ? `About ${minutes(timeToEmpty.value)}`
-            : 'Not known yet'}
-      </Pair>
-      <Pair name="Size on disk">
-        {change(size, formatBytes, 'less')}
-        {day && `, ${day}`}
-      </Pair>
-    </Pairs>
+/** Something went wrong. The reason is what the program said, so it stands below in its own words. */
+function Failure({ why, children }: { why: string; children: ReactNode }) {
+  return (
+    <div role="alert">
+      <p>
+        {children}
+        {why.length <= 200 && ` ${asSentence(why)}`}
+      </p>
+      {why.length > 200 && (
+        <Fold className="sp-others" summary="What Salidium reported">
+          <pre>{why}</pre>
+        </Fold>
+      )}
+    </div>
   );
-  if (isStill)
-    return (
-      <Fold
-        summary={
-          <>
-            Activity rates <small>idle, last {since}</small>
-          </>
-        }
-      >
-        {pairs}
-      </Fold>
-    );
+}
+
+/** What is being done just now, and what did not work. */
+function Doing() {
+  const hasState = useAppStore((state) => state.operations !== undefined);
+  const error = useAppStore((state) => state.collectionError);
+  const pending = useAppStore((state) => state.operationsPending);
+  const actionError = useAppStore((state) => state.operationsActionError);
+  return (
+    <div className="sp-set-says">
+      {error && (
+        <Failure why={error}>
+          {hasState
+            ? 'The state could not be loaded again, so this is the last one that is known.'
+            : 'Could not reach the local service.'}
+        </Failure>
+      )}
+      {actionError === SILENT ? (
+        <p role="alert">Salidium did not answer, so it is not known whether this was done.</p>
+      ) : (
+        actionError && <Failure why={actionError}>Action could not be completed.</Failure>
+      )}
+      {pending && pending !== 'policy' && <Loading label={DOING[pending]} />}
+    </div>
+  );
+}
+
+/** Whether something is recorded now, and the press that changes it. */
+function Recording({ health, now }: { health?: Health; now: number }) {
+  const set = useAppStore((state) => state.setCollection);
+  const isBusy = useAppStore((state) => state.operationsPending !== undefined);
+  const { state, pauseExpiresAt } = health?.collection ?? {};
+  const isActive = state === 'active';
+  return (
+    <Row name="Recording">
+      {state && (
+        <Press off={isBusy} act={() => void set(isActive ? 'pause' : 'resume')}>
+          {isActive ? 'Pause' : 'Resume'}
+          <Unseen>{' recording'}</Unseen>
+        </Press>
+      )}
+      <Into name="Recording" to="recording">
+        {!state
+          ? UNKNOWN
+          : isActive
+            ? 'Active'
+            : pauseExpiresAt
+              ? `Paused Until ${say.listed(pauseExpiresAt, now)}`
+              : 'Paused'}
+      </Into>
+    </Row>
+  );
+}
+
+/** What keeps an agent from telling Salidium what it does. Undefined: nothing. */
+function lackOf({ id, hookStatus, hookTrust }: Agent): string | undefined {
+  if (!hookStatus || hookStatus === 'not-configured') return 'Not Connected';
+  if (hookStatus !== 'configured') return 'Needs Repair';
+  if (id !== 'codex') return undefined;
+  if (hookTrust === 'untrusted') return 'Needs Approval';
+  if (hookTrust === 'modified') return 'Changed Since Approval';
+  return hookTrust === 'trusted' || hookTrust === 'managed' ? undefined : 'Approval Not Known';
+}
+
+const nameOf = ({ displayName, id }: Agent) => displayName ?? providerLabel(id);
+
+/** The connected agents by name, or what one of them needs. */
+function agentsOf(info: DaemonInfo | undefined): string {
+  if (!info) return UNKNOWN;
+  const lacking = info.providers.find(
+    (one) => one.hookStatus && one.hookStatus !== 'not-configured' && lackOf(one),
+  );
+  if (lacking) return lackOf(lacking) ?? '';
+  const connected = info.providers.filter((one) => lackOf(one) === undefined);
+  return connected.length > 0 ? connected.map(nameOf).join(', ') : 'None Connected';
+}
+
+/** What Salidium does on this computer: a row for each thing, and more behind it. */
+export function IngestStorageContent({ now = Date.now() }: { now?: number }) {
+  const overview = useAppStore((state) => state.operations);
+  const info = useAppStore((state) => state.collectionInfo);
+  const open = overview?.alerts.active.length;
+  const size = overview?.health.store.totalBytes;
   return (
     <>
-      <h4>
-        Activity rates <small>last {since}</small>
-      </h4>
-      {pairs}
+      <Doing />
+      <Recording health={overview?.health} now={now} />
+      <Row name="Agents">
+        <Into name="Agents" to="agents">
+          {agentsOf(info)}
+        </Into>
+      </Row>
+      <Row name="Storage">
+        <Into name="Storage" to="storage">
+          {typeof size === 'number' ? formatBytes(size) : UNKNOWN}
+        </Into>
+      </Row>
+      {overview && <RetentionSettings config={overview.config} />}
+      <Row name="Alerts">
+        <Into name="Alerts" to="alerts">
+          {open === undefined ? UNKNOWN : open > 0 ? <b className="sp-bad">{open} Open</b> : 'None'}
+        </Into>
+      </Row>
     </>
-  );
-}
-
-function Overview({ overview, now }: { overview: OperationsOverview; now: number }) {
-  const { overall, collection, queue, store, daemon } = overview.health;
-  // As it stands in the choice below, without ".00".
-  const limit = formatBytes(overview.config.values.alerts.databaseSizeBytes.value).replace(
-    /\.0+\b/,
-    '',
-  );
-  const isOver =
-    store.totalBytes !== null &&
-    store.totalBytes >= overview.config.values.alerts.databaseSizeBytes.value;
-  const kept =
-    store.retention === null
-      ? 'How long it is kept is not known.'
-      : store.retention === 'forever'
-        ? 'Kept forever.'
-        : `Kept for ${store.retention} days.`;
-  const isActive = collection.state === 'active';
-  return (
-    <Section title="Overview">
-      <p className="sp-big">{OVERALL[overall]}</p>
-      <Pairs>
-        <Pair
-          name="Collection"
-          note={
-            isActive
-              ? 'The sessions of your agents are recorded.'
-              : `Nothing new is recorded${
-                  collection.pauseExpiresAt
-                    ? ` until ${say.listed(collection.pauseExpiresAt, now)}`
-                    : ''
-                }.`
-          }
-        >
-          {isActive ? 'Active' : 'Paused'}
-        </Pair>
-        <Pair
-          name="Waiting to be read"
-          note={
-            queue.files === null
-              ? 'The waiting files could not be counted.'
-              : queue.files > 0 &&
-                queue.oldestAt &&
-                `The oldest since ${say.listed(queue.oldestAt, now)}.`
-          }
-        >
-          {queue.files === null
-            ? 'Not known'
-            : queue.files === 0
-              ? 'Nothing'
-              : `${say.many(queue.files, 'file')}${queue.bytes === null ? '' : `, ${formatBytes(queue.bytes)}`}`}
-        </Pair>
-        <Pair
-          name="Size on disk"
-          note={
-            store.totalBytes === null
-              ? kept
-              : `${kept} ${isOver ? `More than the ${limit} at which Salidium warns.` : `Salidium warns at ${limit}.`}`
-          }
-        >
-          {store.totalBytes === null ? 'Not known' : formatBytes(store.totalBytes)}
-        </Pair>
-        <Pair
-          name="Service"
-          note={
-            daemon.pid && daemon.startedAt && `Started at ${say.listed(daemon.startedAt, now)}.`
-          }
-        >
-          {daemon.pid ? 'Running' : 'Not known'}
-        </Pair>
-      </Pairs>
-      <Rates health={overview.health} />
-    </Section>
-  );
-}
-
-function Service({ health, info }: { health: Health; info: DaemonInfo | undefined }) {
-  const port = window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
-  return (
-    <Section title="Background service">
-      <Pairs>
-        <Pair name="Process ID">{health.daemon.pid ?? 'Not known'}</Pair>
-        <Pair name="Address" note="Reachable from this computer only.">
-          <code>127.0.0.1:{port}</code>
-        </Pair>
-        <Pair name="Data folder">
-          {info?.home ? (
-            <code>
-              <Soft text={shortHome(info.home)} />
-            </code>
-          ) : (
-            'Not known'
-          )}
-        </Pair>
-      </Pairs>
-      <p className="sp-note">
-        Closing this tab does not stop collection. Salidium keeps running in the background.
-      </p>
-      <Fold summary="Run at login & CLI commands">
-        <p>
-          This command installs the macOS login service, which starts Salidium again by itself and
-          adds a control to the menu bar.
-        </p>
-        <Command text={`${CLI} service install`} />
-        <p>
-          <code>{CLI} open</code> opens this page again, and <code>{CLI} status --watch</code> shows
-          the state in a terminal.
-        </p>
-        <CopyPress text={buildSetupAgentPrompt('service-install')}>
-          Copy as a request for an agent
-        </CopyPress>
-      </Fold>
-    </Section>
   );
 }
 
@@ -263,7 +210,7 @@ function Maintenance({ at }: { at: NonNullable<Health['maintenance']> }) {
         {at.progress !== null && <span>{Math.round(at.progress * 100)}%</span>}
       </p>
       <p>{at.message}</p>
-      {at.failure && <p className="sp-note">{at.failure}</p>}
+      {at.failure && <p>{at.failure}</p>}
       {at.progress !== null && (
         <progress aria-label="Maintenance progress" value={at.progress} max={1} />
       )}
@@ -271,93 +218,144 @@ function Maintenance({ at }: { at: NonNullable<Health['maintenance']> }) {
   );
 }
 
-/** An agent, whether it is connected, and the presses that change this. */
-export function AgentRow({ agent }: { agent: Agent }) {
+/** What waits to be read, where Salidium runs, and what it could not record. */
+export function RecordingPage({ now }: { now: number }) {
+  const health = useAppStore((state) => state.operations?.health);
+  const home = useAppStore((state) => state.collectionInfo?.home);
+  const read = useAppStore((state) => state.drainQueue);
+  const isBusy = useAppStore((state) => state.operationsPending !== undefined);
+  if (!health) return <Doing />;
+  const { collection, daemon, estimates, maintenance, queue } = health;
+  const port = window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
+  const hasWaiting = queue.files !== null && queue.files > 0;
+  return (
+    <>
+      <Doing />
+      {maintenance && <Maintenance at={maintenance} />}
+      <Row name="Waiting Files">
+        <span>
+          {queue.files === null
+            ? UNKNOWN
+            : queue.files === 0
+              ? 'None'
+              : [queue.files.toLocaleString(), queue.bytes !== null && formatBytes(queue.bytes)]
+                  .filter(Boolean)
+                  .join(', ')}
+        </span>
+        {hasWaiting && collection.state === 'active' && (
+          <Press off={isBusy} act={() => void read().catch(() => {})}>
+            Read Now
+          </Press>
+        )}
+      </Row>
+      {hasWaiting && queue.oldestAt && (
+        <Row name="Oldest File">
+          <span>{say.listed(queue.oldestAt, now)}</span>
+        </Row>
+      )}
+      {hasWaiting && estimates.timeToEmpty && (
+        <Row name="Read In">
+          <span>About {minutes(estimates.timeToEmpty.value)}</span>
+        </Row>
+      )}
+      {daemon.startedAt && (
+        <Row name="Running Since">
+          <span>{say.listed(daemon.startedAt, now)}</span>
+        </Row>
+      )}
+      <Row name="Address">
+        <code>127.0.0.1:{port}</code>
+      </Row>
+      {home && (
+        <Row name="Data Folder">
+          <code>
+            <Soft text={shortHome(home)} />
+          </code>
+        </Row>
+      )}
+      <Row name="Start At Login">
+        <CopyPress text={`${CLI} service install`}>{NAMES.copyCommand}</CopyPress>
+      </Row>
+      <LedgerSection health={health} now={now} />
+    </>
+  );
+}
+
+const canConnect = ({ id }: Agent) => id === 'claude-code' || id === 'codex';
+
+/** An agent, whether it is connected, and the presses that change this. `first`: it was never used. */
+export function AgentRow({ agent, first = false }: { agent: Agent; first?: boolean }) {
   const connect = useAppStore((state) => state.connectHooks);
   const disconnect = useAppStore((state) => state.disconnectHooks);
   const isBusy = useAppStore((state) => state.operationsPending !== undefined);
   const [isAsked, setIsAsked] = useState(false);
   useEscape(isAsked, () => setIsAsked(false));
   const status = agent.hookStatus ?? 'not-configured';
-  const name = agent.displayName ?? agent.id;
-  const isKnown = agent.id === 'claude-code' || agent.id === 'codex';
-  const approval =
-    agent.id === 'codex' && status !== 'not-configured'
-      ? (APPROVED[agent.hookTrust ?? 'unknown'] ?? 'approval not known')
-      : undefined;
+  const name = nameOf(agent);
+  const isOffered = canConnect(agent) && status !== 'configured';
   return (
-    <li>
-      <span>
-        <b>{name}</b>
-        <small>
-          {CONNECTED[status] ?? 'Not connected'}
-          {approval && `, ${approval}`}
-        </small>
-      </span>
-      <Presses>
-        {isKnown && status !== 'configured' && (
-          <Press off={isBusy} act={() => void connect(agent.id)}>
-            {status === 'not-configured' ? 'Connect' : 'Repair'}
-            <Unseen>{` ${name}`}</Unseen>
-          </Press>
-        )}
-        {(status === 'configured' || status === 'partial') && (
-          <Press
-            off={isBusy}
-            onBlur={() => setIsAsked(false)}
-            act={() => {
-              setIsAsked(!isAsked);
-              if (isAsked) void disconnect(agent.id);
-            }}
-          >
-            {isAsked ? 'Confirm disconnect?' : 'Disconnect'}
-            <Unseen>{` ${name}`}</Unseen>
-          </Press>
-        )}
-      </Presses>
-    </li>
+    <Row name={name}>
+      {!(first && isOffered) && <span>{lackOf(agent) ?? 'Connected'}</span>}
+      {isOffered && (
+        <Press off={isBusy} act={() => void connect(agent.id)}>
+          {status === 'not-configured' ? 'Connect' : 'Repair'}
+          <Unseen>{` ${name}`}</Unseen>
+        </Press>
+      )}
+      {!first && (status === 'configured' || status === 'partial') && (
+        <Press
+          off={isBusy}
+          className={isAsked ? 'sp-btn is-bad' : 'sp-btn'}
+          onBlur={() => setIsAsked(false)}
+          act={() => {
+            setIsAsked(!isAsked);
+            if (isAsked) void disconnect(agent.id);
+          }}
+        >
+          {isAsked ? 'Confirm Disconnect' : 'Disconnect'}
+          <Unseen>{` ${name}`}</Unseen>
+        </Press>
+      )}
+    </Row>
   );
 }
 
-function Collection({ health, info }: { health: Health; info: DaemonInfo | undefined }) {
-  const set = useAppStore((state) => state.setCollection);
-  const read = useAppStore((state) => state.drainQueue);
-  const isBusy = useAppStore((state) => state.operationsPending !== undefined);
-  const isActive = health.collection.state === 'active';
-  const agents = info?.providers ?? [];
+/** Before the first session: whether what an agent does can be seen here, and the press for it. */
+export function ConnectAgents() {
+  useOverview(true);
+  const info = useAppStore((state) => state.collectionInfo);
+  const agents = info?.providers.filter(canConnect);
+  // Until they are known their place is kept, so that nothing above them moves.
+  if (agents?.length === 0) return null;
   return (
-    <Section title="Collection & agents">
-      <Presses>
-        <Press off={isBusy} act={() => void set(isActive ? 'pause' : 'resume')}>
-          {isActive ? 'Pause collection' : 'Resume collection'}
-        </Press>
-        <Press
-          off={isBusy || !isActive || health.queue.files === 0}
-          act={() => void read().catch(() => {})}
-        >
-          Read the waiting files now
-        </Press>
-      </Presses>
-      <p className="sp-note">
-        A pause lasts up to 24 hours. What is recorded already stays, and nothing new is recorded
-        until it ends.
-      </p>
-      {health.maintenance && <Maintenance at={health.maintenance} />}
-      {agents.length > 0 && (
-        <ul className="sp-each">
-          {agents.map((agent) => (
-            <AgentRow key={agent.id} agent={agent} />
-          ))}
-        </ul>
-      )}
-    </Section>
+    <div className="sp-agents" aria-busy={!agents}>
+      {agents?.map((agent) => (
+        <AgentRow key={agent.id} agent={agent} first />
+      ))}
+      <Doing />
+    </div>
+  );
+}
+
+/** Which agents report to Salidium as they work, and whose sessions it reads. */
+export function AgentsPage() {
+  const agents = useAppStore((state) => state.collectionInfo?.providers);
+  const config = useAppStore((state) => state.operations?.config);
+  return (
+    <>
+      <Doing />
+      {agents?.map((agent) => (
+        <AgentRow key={agent.id} agent={agent} />
+      ))}
+      {config && <ReadAgents config={config} />}
+    </>
   );
 }
 
 const stateOf = ({ state, severity }: LocalAlert): string | undefined => {
   if (state === 'recovered') return 'Resolved';
   if (state === 'acknowledged') return 'Dismissed';
-  return severity === 'critical' ? 'Action needed' : severity === 'warning' ? 'Warning' : undefined;
+  return severity === 'critical' ? 'Action Needed' : severity === 'warning' ? 'Warning' : undefined;
 };
 
 function Alert({ alert, times = 1 }: { alert: LocalAlert; times?: number }) {
@@ -366,25 +364,35 @@ function Alert({ alert, times = 1 }: { alert: LocalAlert; times?: number }) {
   const isOver = alert.state === 'recovered';
   const isOpen = alert.state === 'active';
   const isUrgent = isOpen && alert.severity === 'critical';
-  const state = stateOf(alert);
+  const state = [stateOf(alert), times > 1 && say.many(times, 'time')].filter(Boolean).join(', ');
   return (
     <li {...(isUrgent ? { 'aria-live': 'assertive', 'aria-atomic': true } : {})}>
-      <span>
-        <b>{isOver ? (alert.recoveryTitle ?? alert.title) : alert.title}</b>
-        {state && <small>{state}</small>}
-        {times > 1 && <small>{say.many(times, 'time')}</small>}
-        <span>{isOver ? (alert.recoveryDetail ?? alert.detail) : alert.detail}</span>
-      </span>
-      {isOpen && (
-        <Press off={pending !== undefined} act={() => void dismiss(alert.id).catch(() => {})}>
-          Dismiss
-        </Press>
-      )}
+      <Row
+        name={
+          <>
+            <b className={isUrgent ? 'sp-bad' : undefined}>
+              {isOver ? (alert.recoveryTitle ?? alert.title) : alert.title}
+            </b>
+            <span>{isOver ? (alert.recoveryDetail ?? alert.detail) : alert.detail}</span>
+          </>
+        }
+      >
+        {state && <span>{state}</span>}
+        {isOpen && (
+          <Press off={pending !== undefined} act={() => void dismiss(alert.id).catch(() => {})}>
+            Dismiss
+          </Press>
+        )}
+      </Row>
     </li>
   );
 }
 
-function Alerts({ alerts: { active, recent } }: { alerts: OperationsOverview['alerts'] }) {
+/** What went wrong with Salidium itself, and from when on it says so. */
+export function AlertsPage() {
+  const overview = useAppStore((state) => state.operations);
+  if (!overview) return <Doing />;
+  const { active, recent } = overview.alerts;
   const open = new Set(active.map(({ id }) => id));
   const over = recent.filter(({ id, state }) => state === 'recovered' && !open.has(id));
   // The same alert that came and went several times stands there once, with its number.
@@ -392,10 +400,13 @@ function Alerts({ alerts: { active, recent } }: { alerts: OperationsOverview['al
     `${one.recoveryTitle ?? one.title}\n${one.recoveryDetail ?? one.detail}`;
   const each = over.filter((one, at) => over.findIndex((it) => words(it) === words(one)) === at);
   return (
-    <Section title="Alerts">
+    <>
+      <Doing />
       <div aria-live="polite" aria-relevant="additions text">
         {active.length === 0 ? (
-          <p>No active alerts.</p>
+          <Row name="Open Alerts">
+            <span>None</span>
+          </Row>
         ) : (
           <ol className="sp-each">
             {active.map((alert) => (
@@ -403,27 +414,22 @@ function Alerts({ alerts: { active, recent } }: { alerts: OperationsOverview['al
             ))}
           </ol>
         )}
-        {over.length > 0 && (
-          <Fold
-            summary={
-              <>
-                Recently resolved <small>{over.length}</small>
-              </>
-            }
-          >
-            <ol className="sp-each">
-              {each.map((alert) => (
-                <Alert
-                  key={alert.id}
-                  alert={alert}
-                  times={over.filter((it) => words(it) === words(alert)).length}
-                />
-              ))}
-            </ol>
-          </Fold>
-        )}
       </div>
-    </Section>
+      <AlertLimits config={overview.config} />
+      {over.length > 0 && (
+        <Section title="Recently Resolved">
+          <ol className="sp-each">
+            {each.map((alert) => (
+              <Alert
+                key={alert.id}
+                alert={alert}
+                times={over.filter((it) => words(it) === words(alert)).length}
+              />
+            ))}
+          </ol>
+        </Section>
+      )}
+    </>
   );
 }
 
@@ -468,6 +474,7 @@ function lost({ reason, event, isOpen }: Gap): { title: string; left?: string } 
   };
 }
 
+/** What is not recorded, and why. */
 export function LedgerSection({ health, now }: { health: Health; now: number }) {
   const { activeEpisodes, recoveredEpisodes, omitted } = health.gaps;
   const gaps = [
@@ -477,26 +484,33 @@ export function LedgerSection({ health, now }: { health: Health; now: number }) 
       .reverse()
       .map((gap) => ({ ...gap, isOpen: false })),
   ];
+  if (gaps.length === 0)
+    return (
+      <Row name="Gaps">
+        <span>None</span>
+      </Row>
+    );
   return (
-    <Section title="Collection gaps">
-      {gaps.length === 0 ? (
-        <p>No gaps recorded.</p>
-      ) : (
-        <ol className="sp-each">
-          {keyed(gaps, (gap) => JSON.stringify(gap)).map(([key, gap]) => {
-            const { title, left } = GAP_WORDS[gap.reason] ?? lost(gap);
-            return (
-              <li key={key}>
-                <span>
-                  <b>{title}</b>
-                  {gap.firstDroppedAt && <small>{say.listed(gap.firstDroppedAt, now)}</small>}
-                  {left && <span>{left}.</span>}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-      )}
+    <Section title="Gaps">
+      <ol className="sp-each">
+        {keyed(gaps, (gap) => JSON.stringify(gap)).map(([key, gap]) => {
+          const { title, left } = GAP_WORDS[gap.reason] ?? lost(gap);
+          return (
+            <li key={key}>
+              <Row
+                name={
+                  <>
+                    <b>{title}</b>
+                    {left && <span>{left}.</span>}
+                  </>
+                }
+              >
+                {gap.firstDroppedAt && <span>{say.listed(gap.firstDroppedAt, now)}</span>}
+              </Row>
+            </li>
+          );
+        })}
+      </ol>
       {omitted > 0 && <p className="sp-note">and {omitted.toLocaleString()} older</p>}
     </Section>
   );
@@ -507,90 +521,46 @@ export function ToolsSection({ triad }: { triad: OperationsOverview['triad'] }) 
   const tools = connectedTools(triad);
   if (tools.length === 0) return null;
   return (
-    <Section title="Tools on this machine">
-      <Pairs>
-        {tools.map(({ name, detail }) => (
-          <Pair key={name} name={name}>
-            {detail}
-          </Pair>
-        ))}
-      </Pairs>
+    <Section title="Other Tools">
+      {tools.map(({ name, detail }) => (
+        <Row key={name} name={name}>
+          <span>{detail.replaceAll(' · ', ', ')}</span>
+        </Row>
+      ))}
     </Section>
   );
 }
 
-/** Something went wrong. The reason is what the program said, so it stands below in its own words. */
-function Failure({ why, children }: { why: string; children: ReactNode }) {
-  return (
-    <div role="alert">
-      <p>
-        {children}
-        {why.length <= 200 && ` ${asSentence(why)}`}
-      </p>
-      {why.length > 200 && (
-        <Fold summary="What Salidium reported">
-          <pre>{why}</pre>
-        </Fold>
-      )}
-    </div>
+/** What the sessions take on this computer. */
+export function StoragePage({ now }: { now: number }) {
+  const health = useAppStore((state) => state.operations?.health);
+  const limit = useAppStore(
+    (state) => state.operations?.config.values.alerts.databaseSizeBytes.value,
   );
-}
-
-export function IngestStorageContent() {
-  const api = useAppStore((state) => state.api);
-  const overview = useAppStore((state) => state.operations);
-  const info = useAppStore((state) => state.collectionInfo);
-  const isLoading = useAppStore((state) => state.collectionLoading);
-  const error = useAppStore((state) => state.collectionError);
-  const pending = useAppStore((state) => state.operationsPending);
-  const actionError = useAppStore((state) => state.operationsActionError);
-  const load = useAppStore((state) => state.loadCollection);
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (!api) return;
-    load();
-    const timer = setInterval(() => {
-      setNow(Date.now());
-      load();
-    }, 5_000);
-    return () => clearInterval(timer);
-  }, [api, load]);
-
-  const alerts = overview && <Alerts alerts={overview.alerts} />;
-  const hasAlerts = overview !== undefined && overview.alerts.active.length > 0;
+  const { store, estimates } = health ?? {};
+  const size = store?.totalBytes;
+  const perDay = perDayLabel(estimates?.storageGrowth ?? null);
   return (
     <>
-      {!overview && isLoading && <Loading label="Checking local service" block />}
-      {/* It stays in sight, since the press may stand far below. */}
-      <div className="sp-doing">
-        {error && (
-          <Failure why={error}>
-            {overview
-              ? 'The state could not be loaded again, so this is the last one that is known.'
-              : 'Could not reach the local service.'}
-          </Failure>
-        )}
-        {actionError === SILENT ? (
-          <p role="alert">Salidium did not answer, so it is not known whether this was done.</p>
-        ) : (
-          actionError && <Failure why={actionError}>Action could not be completed.</Failure>
-        )}
-        {pending && <Loading label={DOING[pending]} />}
-      </div>
-      {overview && (
-        <>
-          <Overview overview={overview} now={now} />
-          {hasAlerts && alerts}
-          <StorageCompositionView now={now} store={overview.health.store} />
-          <Collection health={overview.health} info={info} />
-          <Service health={overview.health} info={info} />
-          <ToolsSection triad={overview.triad} />
-          {!hasAlerts && alerts}
-          <RetentionSettings config={overview.config} />
-          <LedgerSection health={overview.health} now={now} />
-        </>
+      <Doing />
+      <Row
+        name="Size On Disk"
+        note={
+          typeof size === 'number' &&
+          limit !== undefined &&
+          size >= limit && (
+            <span className="sp-bad">{`More than ${formatBytes(limit).replace(/\.0+\b/, '')}, at which Salidium warns.`}</span>
+          )
+        }
+      >
+        <span>{typeof size === 'number' ? formatBytes(size) : UNKNOWN}</span>
+      </Row>
+      {perDay && (
+        <Row name="Growth">
+          <span>{perDay.replace(/^a/, 'A')}</span>
+        </Row>
       )}
+      <StorageCompositionView now={now} store={store} />
     </>
   );
 }

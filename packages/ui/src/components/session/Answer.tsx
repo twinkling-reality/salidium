@@ -2,91 +2,28 @@ import {
   type AnswerBlock,
   type AnswerPart,
   blocks,
-  change,
   contents,
   inOneLine,
   LABELS,
-  pairs,
   parts,
   plain,
 } from '@salidium/core/facts';
-import type { ChangedFile, Hunk, Said, SessionPage, Words } from '@salidium/protocol';
+import type { Said, Words } from '@salidium/protocol';
 import { Fragment, type ReactNode, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Lines } from './FileLines.tsx';
-import { Gap, Go, keyed, Path, Printed, placeOf, Recorded, say, useTitles } from './parts.tsx';
-import { Passage, Quoted, written } from './Quoted.tsx';
+import { Gap, Go, keyed, Printed, placeOf, say, useTitles } from './parts.tsx';
+import { Quoted, written } from './Quoted.tsx';
 
-/** The changed lines that belong under a passage: it names what was and what is now. */
-interface Under {
-  file: ChangedFile;
-  hunk: Hunk;
-  from: number;
-  to: number;
-}
-
-/** An answer, read: its parts, the way through them, and the lines that stand under a passage. */
+/** An answer, read: its parts and the way through them. */
 export interface Read {
   parts: AnswerPart[];
   titles: ReturnType<typeof contents>;
-  under: Map<AnswerBlock, Under>;
   gap: Words['gap'];
 }
 
-const isEmpty = (line = '') => !line.slice(1).trim();
-
-/** Each file and each change stand under one passage only, and not once more when the facts show it. */
-function linesUnder(list: readonly AnswerBlock[], page: SessionPage): Map<AnswerBlock, Under> {
-  const under = new Map<AnswerBlock, Under>();
-  const told = new Set(page.facts.numbers.map((one) => one.path));
-  for (const block of list) {
-    if (block.kind !== 'text' && block.kind !== 'item' && block.kind !== 'quote') continue;
-    const hit = pairs(
-      block.text,
-      page.files.list.filter((file) => !told.has(file.path)),
-    );
-    const swaps = hit?.hits.map((one) => {
-      const words = change(one.old, one.now).words[1];
-      return `${words?.old} ${words?.now}`;
-    });
-    if (!hit || swaps?.every((swap) => told.has(swap))) continue;
-    for (const one of [hit.file.path, ...(swaps ?? [])]) told.add(one);
-    // The lines around stay in sight: they show what was not changed.
-    const { lines } = hit.hunk;
-    const at = hit.hits.flatMap((one) => [one.at, one.to]);
-    let from = Math.max(0, Math.min(...at) - 1);
-    let to = Math.min(lines.length, Math.max(...at) + 4);
-    while (isEmpty(lines[from]) && from < to) from += 1;
-    while (isEmpty(lines[to - 1]) && to > from) to -= 1;
-    under.set(block, { file: hit.file, hunk: hit.hunk, from, to });
-  }
-  return under;
-}
-
-export function read(words: Words, page?: SessionPage): Read {
-  const list = blocks(words);
-  const all = parts(list);
-  return {
-    parts: all,
-    titles: contents(all),
-    under: page ? linesUnder(list, page) : new Map(),
-    gap: words.gap,
-  };
-}
-
-/**
- * So many parts stand over the recorded facts on a phone: the first, and more when that is only a
- * few words. A title or changed lines would push the facts off the first screen.
- */
-export function startOf({ parts: all, under }: Read): number {
-  let n = 1;
-  let words = all[0]?.words ?? 0;
-  for (const part of all.slice(1)) {
-    words += part.words;
-    if (part.head || words >= 45 || part.body.some((block) => under.has(block))) break;
-    n += 1;
-  }
-  return n;
+export function read(words: Words): Read {
+  const all = parts(blocks(words));
+  return { parts: all, titles: contents(all), gap: words.gap };
 }
 
 function Table({ block }: { block: Extract<AnswerBlock, { kind: 'table' }> }) {
@@ -210,7 +147,7 @@ function Block({ block, gap }: { block: AnswerBlock; gap: Words['gap'] }): React
     case 'text':
       return (
         <p {...written(block.text)}>
-          <Quoted text={block.text} />
+          <Quoted text={block.text} isAnswer />
         </p>
       );
     case 'item': {
@@ -220,7 +157,7 @@ function Block({ block, gap }: { block: AnswerBlock; gap: Words['gap'] }): React
         <div className={depth ? `sp-point is-${depth}` : 'sp-point'} {...written(block.text)}>
           <span className="sp-mark">{sign}</span>
           <p>
-            <Quoted text={block.text} />
+            <Quoted text={block.text} isAnswer />
           </p>
         </div>
       );
@@ -230,7 +167,7 @@ function Block({ block, gap }: { block: AnswerBlock; gap: Words['gap'] }): React
 
 /** Parts of an answer, whole, one behind the other. `named`: the line of titles leads to them. */
 export function Parts({
-  of: { parts: all, under, gap },
+  of: { parts: all, gap },
   from = 0,
   to = all.length,
   named = false,
@@ -241,31 +178,14 @@ export function Parts({
   named?: boolean;
 }) {
   const { inside: Title } = useTitles();
-  const print = (block: AnswerBlock): ReactNode => {
-    const lines = under.get(block);
-    return (
-      <>
-        <Passage>
-          <Block block={block} gap={gap} />
-        </Passage>
-        {lines && (
-          <Recorded className="sp-piece" of={lines.file.path}>
-            <p className="sp-piece-head">
-              <Path path={lines.file.path} />
-            </p>
-            <Lines {...lines} />
-          </Recorded>
-        )}
-      </>
-    );
-  };
+  const print = (block: AnswerBlock): ReactNode => <Block block={block} gap={gap} />;
   return all.slice(from, to).map((part, at) => {
     const n = from + at;
     return (
       <div className="sp-part" key={n} id={named ? placeOf.part(n) : undefined}>
         {part.head && (
           <Title {...written(part.head)}>
-            <Quoted text={part.head} />
+            <Quoted text={part.head} isAnswer />
           </Title>
         )}
         {rows(part.body).map((row, line) => (
@@ -279,24 +199,20 @@ export function Parts({
   });
 }
 
-/** So many titles stand over an answer. More of them would push its first words out of sight. */
-const TITLES = 6;
+/** Fewer titles are in sight anyway, and more of them would push the first words out of it. */
+const [FEW, TITLES] = [3, 6];
 
-/** The way through an answer, in the agent's own titles. Each takes one line at most. */
+/** The way through a long answer, in the agent's own titles. */
 export function Titles({ of: { titles }, text }: { of: Read; text: string }) {
   const [all, setAll] = useState(false);
-  if (!titles.length) return null;
+  if (titles.length < FEW) return null;
   const shown = all ? titles : titles.slice(0, TITLES);
   const more = say.andMore(titles.length - shown.length, 'title');
   return (
     <p className="sp-titles" dir={written(text).dir}>
-      {keyed(shown, (title) => title.text).map(([key, title], at) => (
+      {keyed(shown, (title) => title.text).map(([key, title]) => (
         <Fragment key={key}>
-          <span>
-            <Go to={placeOf.part(title.part)}>{inOneLine(plain(title.text))}</Go>
-            {/* It ends this title, so that no line begins with it. */}
-            {(at < shown.length - 1 || more) && <i aria-hidden="true">·</i>}
-          </span>{' '}
+          <Go to={placeOf.part(title.part)}>{inOneLine(plain(title.text))}</Go>{' '}
         </Fragment>
       ))}
       {more && (
@@ -318,6 +234,6 @@ export function Titles({ of: { titles }, text }: { of: Read; text: string }) {
 }
 
 /** Words of an agent as they stand, for a text that nothing leads into. */
-export function Told({ words, page }: { words: Said | Words; page?: SessionPage }) {
-  return <Parts of={read(words, page)} />;
+export function Told({ words }: { words: Said | Words }) {
+  return <Parts of={read(words)} />;
 }

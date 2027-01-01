@@ -296,19 +296,23 @@ export async function mountWithMiniDom(element: ReactElement) {
   doc.body.ownerDocument = doc;
 
   const keys = new Set<Listen>();
+  const moves = new Set<Listen>();
   const win = {
     document: doc,
     navigator: { userAgent: 'node' },
     location: { hash: '' },
     HTMLElement: MiniDomNode,
     HTMLIFrameElement: MiniIFrameElement,
-    /** Of all that reaches a window it hears only the keys. */
+    /** Of all that reaches a window it hears only the keys, and that the address changed. */
     keys,
+    moves,
     addEventListener(type: string, listen: Listen) {
       if (type === 'keydown') keys.add(listen);
+      if (type === 'hashchange') moves.add(listen);
     },
     removeEventListener(_: string, listen: Listen) {
       keys.delete(listen);
+      moves.delete(listen);
     },
   };
   doc.defaultView = win;
@@ -348,6 +352,13 @@ export async function mountWithMiniDom(element: ReactElement) {
     findList: () => doc.body.findAll((el) => el.tagName === 'SELECT')[0],
     findButtonByText: (text: string) =>
       doc.body.findAll((el) => el.tagName === 'BUTTON' && el.textContent.trim() === text)[0],
+    findAllByTag: (tag: string) => doc.body.findAll((el) => el.tagName === tag.toUpperCase()),
+    /** Draws it once more, with other values. */
+    update: async (next: ReactElement) => {
+      await act(async () => {
+        root.render(next);
+      });
+    },
     unmount: async () => {
       await act(async () => {
         root.unmount();

@@ -1,9 +1,10 @@
-import { LABELS } from '@salidium/core/facts';
 import type { StoredEvent } from '@salidium/protocol';
 import { useEffect, useReducer, useState } from 'react';
 import { type Fact, recordFacts } from '../lib/recordFacts.ts';
 import { useAppStore } from '../store/appStore.ts';
+import { Icon } from './Icon.tsx';
 import { Loading } from './Loading.tsx';
+import { NAMES } from './names.ts';
 import { Panel, PanelPresence } from './Panel.tsx';
 import { asSentence, Choice, Presses, Section } from './panelParts.tsx';
 import {
@@ -27,8 +28,8 @@ interface Raw {
 }
 
 const SIDES = [
-  { value: 'stored', label: 'As Salidium stored it' },
-  { value: 'written', label: 'As the agent wrote it' },
+  { value: 'stored', label: 'Stored By Salidium' },
+  { value: 'written', label: 'Written By Agent' },
 ] as const;
 
 /** Why there is no line of the agent's own, by what the daemon says. Any other reason stands as it came. */
@@ -131,27 +132,27 @@ function Entry({ session, entry }: { session: string; entry: string }) {
   }, [open, session, before, after]);
 
   /** It keeps the keyboard also when there is no further one, so it is not switched off. */
-  const step = (label: string, key: string, to: string | undefined) => (
+  const step = (label: string, key: string, way: string, to: string | undefined) => (
     <button
       type="button"
-      className="sp-press"
-      title={key}
+      className={`sp-icon ${way}`}
+      aria-label={label}
+      title={`${label} (${key})`}
       aria-disabled={!to || undefined}
       onClick={() => to && open(session, to)}
     >
-      {label}
-      <Unseen>{' entry'}</Unseen>
+      <Icon name="down" />
     </button>
   );
   return (
     <Panel
-      title={LABELS.raw}
-      modal
+      title={NAMES.rawRecord}
+      wide
       views={<Choice name="Side" value={side} options={SIDES} choose={setSide} />}
       acts={
         <>
-          {step('Previous', '←', before)}
-          {step(LABELS.next, '→', after)}
+          {step('Previous Entry', '←', 'sp-back-to', before)}
+          {step('Next Entry', '→', 'sp-on-to', after)}
         </>
       }
       onClose={close}
@@ -160,11 +161,11 @@ function Entry({ session, entry }: { session: string; entry: string }) {
         <section role="alert">
           <p>This entry was not loaded. {asSentence(error)}</p>
           <button type="button" className="sp-btn" onClick={again}>
-            Try again
+            {NAMES.tryAgain}
           </button>
         </section>
       )}
-      {!raw && error === undefined && <Loading label="Loading the entry" size="md" block />}
+      {!raw && error === undefined && <Loading label="Loading the entry" block />}
       {raw && (side === 'stored' ? <Stored raw={raw} /> : <Written raw={raw} />)}
     </Panel>
   );
@@ -187,14 +188,12 @@ function Head({ raw, text }: { raw: Raw; text: string }) {
   const { title, meta } = recordFacts(raw.event);
   return (
     <>
-      <h3>{title}</h3>
-      <p className="sp-note">{meta}</p>
+      <h3 className="sp-entry">{title}</h3>
+      <p className="sp-note">{meta.replace(' · ', ', ')}</p>
       <Presses>
-        <CopyPress className="sp-press" text={text}>
-          Copy the entry
-        </CopyPress>
-        <button type="button" className="sp-press" onClick={() => save(raw)}>
-          {LABELS.save}
+        <CopyPress text={text}>Copy Entry</CopyPress>
+        <button type="button" className="sp-btn" onClick={() => save(raw)}>
+          Save Entry
         </button>
       </Presses>
     </>
@@ -211,9 +210,9 @@ function Stored({ raw }: { raw: Raw }) {
         <Head raw={raw} text={all} />
         <Facts list={facts} />
       </section>
-      <Section title="How we know">
+      <Section title="How We Know">
         <Facts list={origin} />
-        <Fold className="sp-others" summary="Everything in this entry, as JSON">
+        <Fold className="sp-others" summary="Whole Entry">
           <Whole text={all} />
         </Fold>
       </Section>

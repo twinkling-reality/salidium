@@ -163,29 +163,6 @@ describe('the address', () => {
   });
 });
 
-describe('what a person of 0.9 finds again', () => {
-  it('is the order by project, when it was chosen there and not changed here', async () => {
-    const kept = new Map([['salidium:sidebar-group-mode', 'project']]);
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => kept.get(key) ?? null,
-      setItem: (key: string, value: string) => kept.set(key, value),
-    });
-    const isByProject = async (choose?: string) => {
-      const page = await open('#/', [passed]);
-      if (choose) await act(async () => page.findButtonByText(choose)?.dispatchClick());
-      const chosen = page.findButtonByText(LABELS.byProject)?.getAttribute('aria-pressed');
-      await page.unmount();
-      return chosen;
-    };
-    expect(await isByProject()).toBe('true');
-    expect(await isByProject(LABELS.waitsFirst)).toBe('false');
-    expect(await isByProject()).toBe('false');
-    kept.clear();
-    kept.set('salidium:sidebar-group-mode', 'recent');
-    expect(await isByProject()).toBe('false');
-  });
-});
-
 describe('Settings beside the page of a session', () => {
   it('name its model and what it used, and beside the list no session', async () => {
     const usage = {
@@ -218,19 +195,28 @@ describe('Settings beside the page of a session', () => {
     const settings = async (hash: string) => {
       const shown = await open(hash, [{ ...passed, page: { ...page, usage, model } }]);
       await act(async () => useAppStore.getState().openSettings('models'));
-      const html = shown.html();
+      const ofPanel = () => {
+        const html = shown.html();
+        return html.slice(html.indexOf('data-testid="settings-'));
+      };
+      const list = ofPanel();
+      await act(async () => shown.findByAttr('data-into', 'usage')?.dispatchClick());
+      const used = ofPanel();
       await shown.unmount();
       useAppStore.getState().closeSettings();
-      return html.slice(html.indexOf('data-testid="settings-models"'));
+      return { list, used };
     };
     const beside = await settings(pageOf(page.id));
-    expect(beside).toContain('<dt>Responses</dt><dd>7</dd>');
-    expect(beside).toContain('<dt>Input</dt><dd>1,234 tokens</dd>');
-    expect(beside).toContain(model);
+    expect(beside.used).toContain('This Session');
+    expect(beside.used).toContain('<th scope="row">Model Calls</th><td>7</td>');
+    expect(beside.used).toContain('<th scope="row">Input</th><td>1,234</td>');
+    // It is one of the models to choose from.
+    expect(beside.list).toContain(`value="claude ${model}"`);
     const alone = await settings('#/');
-    expect(alone).toContain('Usage');
-    expect(alone).not.toContain('<dt>Responses</dt>');
-    expect(alone).not.toContain(model);
+    expect(alone.used).toContain('Usage');
+    expect(alone.used).not.toContain('This Session');
+    expect(alone.used).not.toContain('Model Calls');
+    expect(alone.list).not.toContain(model);
   });
 });
 

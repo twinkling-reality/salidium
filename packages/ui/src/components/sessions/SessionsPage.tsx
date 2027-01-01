@@ -1,28 +1,22 @@
 import { LABELS } from '@salidium/core/facts';
-import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { keyboardIsIn, modalIsOpen, singleKeyMayAct } from '../../lib/shortcuts.ts';
 import { useAppStore } from '../../store/appStore.ts';
-import { storageGet, storageSet } from '../../store/storagePreferences.ts';
 import '../../styles/page.css';
 import '../../styles/list.css';
 import { BrandMark } from '../Brand.tsx';
 import { FirstRun } from '../FirstRun.tsx';
-import { Icon } from '../Icon.tsx';
 import { Loading } from '../Loading.tsx';
-import { Bar } from '../session/Bar.tsx';
-import { More } from '../session/More.tsx';
+import { Behind } from '../session/Behind.tsx';
 import { NoticeLine } from '../session/NoticeLine.tsx';
-import { closeLast, say, useAround } from '../session/parts.tsx';
-import { Find, FindFromHere, useFound, useSearch } from './Find.tsx';
+import { closeLast, say } from '../session/parts.tsx';
+import { Find, useFound, useSearch } from './Find.tsx';
 import { usePutAway } from './PutAway.tsx';
 import { Rows } from './Rows.tsx';
-import { type Group, rowIn, scrolled, useGroups, useList } from './useSessions.ts';
-
-const BY_PROJECT = 'salidium:list-by-project';
-const isByProject = () =>
-  (storageGet(BY_PROJECT) ??
-    (storageGet('salidium:sidebar-group-mode') === 'project' ? '1' : '')) === '1';
+import { needsNow } from './sections.ts';
+import { Top } from './Top.tsx';
+import { type Group, lastOf, rowIn, scrolled, useGroups, useList } from './useSessions.ts';
 
 function closeNearest(): void {
   if (closeLast()) return;
@@ -92,31 +86,6 @@ function useListKeys(main: RefObject<HTMLElement | null>, groups: readonly Group
   }, [main]);
 }
 
-function Keys() {
-  const on = useAppStore((s) => s.singleKeyShortcuts);
-  const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
-  if (!on) return null;
-  const keys = [
-    ['j k', LABELS.keyMove],
-    ['Enter', LABELS.keyOpen],
-    ...(paired ? [] : [['e', LABELS.keyAway]]),
-    ['/', LABELS.keyFind],
-    ['Esc', LABELS.keyEmpty],
-  ] as const;
-  return (
-    <p className="sp-keys">
-      {keys.map(([names, what]) => (
-        <span key={names}>
-          {names?.split(' ').map((key) => (
-            <kbd key={key}>{key}</kbd>
-          ))}{' '}
-          {what}
-        </span>
-      ))}
-    </p>
-  );
-}
-
 function useSamePlace(main: RefObject<HTMLElement | null>, isReady: boolean): void {
   useLayoutEffect(() => {
     const box = main.current;
@@ -131,24 +100,30 @@ function useSamePlace(main: RefObject<HTMLElement | null>, isReady: boolean): vo
   }, [main, isReady]);
 }
 
-function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> }) {
-  const groups = useGroups(now);
+/** The rows with what is known of the whole list and of the search. */
+function List({
+  now,
+  box,
+  groups,
+  current,
+  repo,
+}: {
+  now: number;
+  box: RefObject<HTMLElement | null>;
+  groups: readonly Group[];
+  current?: string;
+  repo?: string;
+}) {
   const { waiting, hidden, paused } = useList();
   const { answer, why, isRunning, isSlow, shown } = useFound();
   const listed = useAppStore((s) => s.sessionOrder.length);
-  const [byProject, setByProject] = useState(isByProject);
-  const choose = (to: boolean) => {
-    setByProject(to);
-    storageSet(BY_PROJECT, to ? '1' : '');
-  };
   useSearch();
-  useListKeys(main, groups);
   const of = shown?.of;
   const before = useRef(of);
   useLayoutEffect(() => {
-    if (before.current !== of && main.current) main.current.scrollTop = 0;
+    if (before.current !== of && box.current) box.current.scrollTop = 0;
     before.current = of;
-  }, [main, of]);
+  }, [box, of]);
   const all = listed + hidden;
   const known = answer ?? (isRunning && !isSlow ? shown?.all : undefined);
   const count = known
@@ -159,81 +134,95 @@ function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> 
         ? say.unfound(listed, all)
         : say.many(all, 'session');
   const isWhole = answer?.next === undefined;
+  const isNothing = answer?.hits.length === 0;
   const unsearched = answer && isWhole ? say.unsearched(answer) : undefined;
   const over = answer && !isWhole ? (why || isSlow) && say.searching(answer.of, all) : unsearched;
-  const isOver = !isWhole || answer?.hits.length === 0;
+  const isOver = !isWhole || isNothing;
   const notes = shown
     ? [say.andMore(shown.all.more ?? 0, 'session'), isOver ? undefined : unsearched]
     : [say.newest(listed, all), say.reading(waiting)];
   const today = say.shownAt({ at: new Date(now).toISOString() });
   return (
     <>
-      <div className="sp-list-head">
-        <h1>{LABELS.sessions}</h1>
-        <Find />
-      </div>
       {paused && <p className="sp-note">{say.paused({ paused }, today)}</p>}
-      <div className="sp-view">
-        <p role="status" aria-busy={isRunning}>
+      {/* How many there are is said to those who hear the page. The others see the rows. */}
+      <div className={`sp-view ${isSlow || why || isNothing ? '' : 'sr-only'}`.trim()}>
+        <p className="sp-note" role="status" aria-busy={isRunning}>
           {[why, count].filter(Boolean).join(' ')}
         </p>
-        {[false, true].map((one) => (
-          <button
-            key={String(one)}
-            type="button"
-            aria-pressed={byProject === one}
-            onClick={() => choose(one)}
-          >
-            {one ? LABELS.byProject : LABELS.waitsFirst}
-          </button>
-        ))}
       </div>
       {isOver && over && <p className="sp-note">{over}</p>}
       <Rows
-        box={main}
+        box={box}
         groups={groups}
         now={now}
-        byProject={byProject}
         found={shown?.all}
-        around={scrolled.session}
-        variant="index"
+        current={current}
+        around={current ?? scrolled.session}
+        repo={repo}
       />
       {notes.map(
         (note) =>
           note && (
-            <p className="sp-note sp-rest-of" key={note}>
+            <p className="sp-note" key={note}>
               {note}
             </p>
           ),
       )}
-      <Keys />
     </>
   );
 }
 
-/** Full-page Sessions index (#/). */
+/** What stands beside the list while no session is open. */
+function Start({ groups, now }: { groups?: readonly Group[]; now: number }) {
+  // Before they are known the sheet is there already, so that nothing jumps when they come.
+  if (!groups) return <div className="sp-pane sp-start" />;
+  const n = groups
+    .flatMap(({ name, list }) => list.map(({ session }) => needsNow(name, lastOf(session), now)))
+    .filter(Boolean).length;
+  return (
+    <div className="sp-pane sp-start">
+      <BrandMark size={30} decorative />
+      <p>
+        {n > 0 ? `${n} ${n === 1 ? 'session needs' : 'sessions need'} you` : 'Nothing needs you'}
+      </p>
+    </div>
+  );
+}
+
+/** All sessions, with nothing open. */
 export function SessionsPage({ now }: { now: number }) {
   const main = useRef<HTMLElement>(null);
   const isLoaded = useAppStore((s) => s.sessionsLoaded);
   const isFirst = useAppStore((s) => s.sessionsLoaded && s.sessionOrder.length === 0);
+  const groups = useGroups(now);
   useSamePlace(main, isLoaded && !isFirst);
+  useListKeys(main, groups);
   if (isFirst) return <FirstRun />;
   return (
-    <div className="sp sp-index-shell">
-      <Bar showBrand>
-        <More />
-      </Bar>
+    <div className="sp sp-shell is-list">
+      <div className="sp-nav">
+        <Top />
+        <Behind />
+        <Find />
+        <main
+          className="sp-main sp-list session-content"
+          tabIndex={-1}
+          ref={main}
+          onScroll={(event) => {
+            scrolled.page = event.currentTarget.scrollTop;
+          }}
+        >
+          <h1 className="sr-only">{LABELS.sessions}</h1>
+          {isLoaded ? (
+            <List now={now} box={main} groups={groups} />
+          ) : (
+            <Loading label={LABELS.loadingList} />
+          )}
+        </main>
+      </div>
       <NoticeLine />
-      <main
-        className="sp-main sp-list session-content"
-        tabIndex={-1}
-        ref={main}
-        onScroll={(event) => {
-          scrolled.page = event.currentTarget.scrollTop;
-        }}
-      >
-        {isLoaded ? <List now={now} main={main} /> : <Loading label={LABELS.loadingList} />}
-      </main>
+      <Start groups={isLoaded ? groups : undefined} now={now} />
     </div>
   );
 }
@@ -269,19 +258,26 @@ function bringIntoSight(list: HTMLElement, from: number): void {
   scrolled.put = list.scrollTop;
 }
 
-/** Full-height left sidebar starting at y=0 (Salidium v1 shell rhythm). */
-export function SessionsBeside({ current, now }: { current: string; now: number }) {
-  const { to } = useAround();
+/** The same list beside a session, or beside the code of a project. */
+export function SessionsBeside({
+  current,
+  repo,
+  now,
+}: {
+  current?: string;
+  /** The id of the project whose code is open. */
+  repo?: string;
+  now: number;
+}) {
   const open = useAppStore((s) => s.sidebarOpen);
   const toggleSidebar = useAppStore((s) => s.toggleSidebar);
   const isLoaded = useAppStore((s) => s.sessionsLoaded);
   const groups = useGroups(now);
-  const [byProject, setByProject] = useState(isByProject);
   const list = useRef<HTMLDivElement>(null);
   const isTheirs = useRef(false);
 
   useEffect(() => {
-    scrolled.session = current;
+    if (current) scrolled.session = current;
   }, [current]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset scroll anchoring on session change.
@@ -303,7 +299,7 @@ export function SessionsBeside({ current, now }: { current: string; now: number 
       isLeft = true;
       fonts?.removeEventListener('loading', onLoading);
     };
-  }, [open, isLoaded, current]);
+  }, [open, isLoaded, current, repo]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: keep active session visible when groups shift.
   useLayoutEffect(() => {
@@ -315,47 +311,9 @@ export function SessionsBeside({ current, now }: { current: string; now: number 
 
   if (!open) return null;
   return (
-    <nav className="sp-beside" aria-label={LABELS.sessions}>
-      <div className="sp-beside-brand">
-        <a className="sp-logo" href={to()}>
-          <BrandMark size={18} decorative />
-          <span>Salidium</span>
-        </a>
-        <button
-          type="button"
-          className="sp-top-btn is-icon"
-          onClick={toggleSidebar}
-          aria-label="Hide sessions"
-          title="Hide sessions"
-        >
-          <Icon name="panel" />
-        </button>
-      </div>
-      <div className="sp-beside-head">
-        <FindFromHere />
-        <div className="sp-filters">
-          <button
-            type="button"
-            aria-pressed={!byProject}
-            onClick={() => {
-              setByProject(false);
-              storageSet(BY_PROJECT, '');
-            }}
-          >
-            Status
-          </button>
-          <button
-            type="button"
-            aria-pressed={byProject}
-            onClick={() => {
-              setByProject(true);
-              storageSet(BY_PROJECT, '1');
-            }}
-          >
-            Projects
-          </button>
-        </div>
-      </div>
+    <nav className="sp-nav sp-beside" aria-label={LABELS.sessions}>
+      <Top fold={toggleSidebar} />
+      <Find />
       <div
         className="sp-beside-scroll"
         ref={list}
@@ -366,14 +324,7 @@ export function SessionsBeside({ current, now }: { current: string; now: number 
           if (scrollTop !== scrolled.put && !isMoved) isTheirs.current = true;
         }}
       >
-        <Rows
-          box={list}
-          groups={groups}
-          now={now}
-          byProject={byProject}
-          current={current}
-          variant="rail"
-        />
+        <List now={now} box={list} groups={groups} current={current} repo={repo} />
       </div>
     </nav>
   );

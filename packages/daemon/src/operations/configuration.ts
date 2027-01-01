@@ -36,7 +36,6 @@ export const DEFAULT_OPERATIONAL_CONFIG: OperationalConfigSettings = {
     cooldownMinutes: 30,
     nativeNotifications: false,
   },
-  ui: { operationsDetail: 'summary' },
 };
 
 export const OPERATIONAL_CONFIG_KEYS = [
@@ -54,7 +53,6 @@ export const OPERATIONAL_CONFIG_KEYS = [
   'alerts.databaseSizeBytes',
   'alerts.cooldownMinutes',
   'alerts.nativeNotifications',
-  'ui.operationsDetail',
 ] as const;
 export type OperationalConfigKey = (typeof OPERATIONAL_CONFIG_KEYS)[number];
 
@@ -120,9 +118,20 @@ function legacySettings(path: string): OperationalConfigPatch | undefined {
   return parsed.data;
 }
 
+/**
+ * Up to 0.10.3 a file could hold `ui`, which said how much of this the page shows. Nothing reads it
+ * any more, and the rest of the file counts as before.
+ */
+function withoutRetired(raw: unknown): unknown {
+  const { settings } = (raw ?? {}) as { settings?: unknown };
+  if (!settings || typeof settings !== 'object' || !('ui' in settings)) return raw;
+  const { ui: _, ...kept } = settings;
+  return { ...(raw as object), settings: kept };
+}
+
 /** Pure migration entrypoint so every supported historical shape is independently testable. */
 export function migrateOperationalConfig(raw: unknown, now = new Date()): StoredOperationalConfig {
-  const current = StoredOperationalConfigSchema.safeParse(raw);
+  const current = StoredOperationalConfigSchema.safeParse(withoutRetired(raw));
   if (current.success) return current.data;
   const legacy = raw as Record<string, unknown> | null;
   if (!legacy || typeof legacy !== 'object' || legacy.version !== 0)
@@ -332,12 +341,6 @@ export function resolveOperationalConfig(
         nativeNotifications: value(
           s.alerts?.nativeNotifications,
           DEFAULT_OPERATIONAL_CONFIG.alerts.nativeNotifications,
-        ),
-      },
-      ui: {
-        operationsDetail: value(
-          s.ui?.operationsDetail,
-          DEFAULT_OPERATIONAL_CONFIG.ui.operationsDetail,
         ),
       },
     },

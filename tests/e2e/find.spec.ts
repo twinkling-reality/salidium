@@ -40,7 +40,7 @@ test('the daemon finds a word, says that one is nowhere, and what it cannot sear
   await field(page).fill('scale is broken');
   daemon.record(SESSION, (agent) => agent.message('The scale is broken.'));
   await expect(page.locator('.sp-view')).toContainText('was not found in any of');
-  await expect(page.locator('.sp-note').first()).toContainText('not searchable yet');
+  await expect(page.locator('.sp-view + .sp-note')).toContainText('not searchable yet');
   daemon.record(SESSION, (agent) => agent.turnEnded('It weighs 3 kg.'));
   await findsLater('scale is broken', SESSION, 'The scale is broken.');
 });

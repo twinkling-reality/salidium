@@ -1,56 +1,56 @@
 {
   "gate": {
-    "width": 424,
-    "height": 321,
-    "light": "gate-light-68229135.png",
-    "dark": "gate-dark-c5ffde14.png"
+    "width": 508,
+    "height": 400,
+    "light": "gate-light-9da43d4d.png",
+    "dark": "gate-dark-8c427c43.png"
   },
   "sessions": {
-    "width": 900,
-    "height": 379,
-    "light": "sessions-light-cf886af6.png",
-    "dark": "sessions-dark-d9302b18.png"
+    "width": 296,
+    "height": 716,
+    "light": "sessions-light-41a9f3f4.png",
+    "dark": "sessions-dark-c1e3d160.png"
   },
   "session": {
     "width": 900,
-    "height": 1255,
-    "light": "session-light-2c05e87b.png",
-    "dark": "session-dark-2de8497c.png"
+    "height": 1299,
+    "light": "session-light-93e1cf4a.png",
+    "dark": "session-dark-d7739219.png"
   },
   "failed": {
-    "width": 876,
-    "height": 562,
-    "light": "failed-light-6dd9951b.png",
-    "dark": "failed-dark-13bd86aa.png"
+    "width": 500,
+    "height": 513,
+    "light": "failed-light-96d0417e.png",
+    "dark": "failed-dark-197736df.png"
   },
   "files": {
-    "width": 896,
-    "height": 925,
-    "light": "files-light-36b1b3bf.png",
-    "dark": "files-dark-3d1ac5c6.png"
+    "width": 568,
+    "height": 865,
+    "light": "files-light-7ca66ab7.png",
+    "dark": "files-dark-36cd6372.png"
   },
   "activity": {
-    "width": 896,
-    "height": 462,
-    "light": "activity-light-5c9e452e.png",
-    "dark": "activity-dark-62a13b6e.png"
+    "width": 538,
+    "height": 410,
+    "light": "activity-light-b881070e.png",
+    "dark": "activity-dark-ffecb149.png"
   },
   "explanation": {
-    "width": 896,
-    "height": 777,
-    "light": "explanation-light-fddc647f.png",
-    "dark": "explanation-dark-ceb81dc9.png"
+    "width": 512,
+    "height": 685,
+    "light": "explanation-light-a055fbe9.png",
+    "dark": "explanation-dark-59c281db.png"
   },
   "models-usage": {
-    "width": 440,
-    "height": 755,
-    "light": "models-usage-light-00526b23.png",
-    "dark": "models-usage-dark-4aa1d10d.png"
+    "width": 480,
+    "height": 581,
+    "light": "models-usage-light-d2de2845.png",
+    "dark": "models-usage-dark-2c3f567d.png"
   },
   "record": {
-    "width": 480,
-    "height": 639,
-    "light": "record-light-6246daf6.png",
-    "dark": "record-dark-f099cbe7.png"
+    "width": 760,
+    "height": 557,
+    "light": "record-light-8245e56e.png",
+    "dark": "record-dark-c85ec457.png"
   }
 }

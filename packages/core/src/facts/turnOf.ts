@@ -5,6 +5,7 @@ import { ownEntry } from '../state/keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn } from '../state/runState.ts';
 import { isOneMoment } from '../state/ways.ts';
 import { isElsewhere } from '../verification/folders.ts';
+import { askedIn, isNotice } from './asked.ts';
 import { addUp, timesChanged } from './changes.ts';
 import {
   type Around as AroundRuns,
@@ -98,11 +99,12 @@ export function requestsOf(
   for (const turn of shown) {
     const last = out.at(-1);
     const isRequest =
-      turn.prompt.trim() ||
+      (turn.prompt.trim() && !isNotice(turn.prompt)) ||
       turn.added?.length ||
       told.wordless?.has(turn.id) ||
       (provider === 'codex' && beganInPause(turn, told));
-    if (last?.turns.length && !isRequest) last.turns.push(turn);
+    const isJoined = last?.turns.length || (last && isNotice(turn.prompt));
+    if (isJoined && !isRequest) last.turns.push(turn);
     else if (isRequest || !isEmpty(turn) || turn === shown.at(-1))
       out.push({ id: turn.id, n: out.length + 1, turns: [turn] });
   }
@@ -356,14 +358,17 @@ export function turnOf(
     .map((one) => one?.at ?? '')
     .reduce((a, b) => (a > b ? a : b));
   const heard = around.heard?.get(id);
-  const added = most(first?.added ?? [], MOST);
+  // The program can have told the agent something meanwhile. Nobody asked for that.
+  const theirs = (first?.added ?? []).filter(({ text }) => !isNotice(text) || askedIn(text));
+  const added = most(theirs, MOST);
   const later = most(said, MOST);
   const checks = lastRuns(runs.filter(({ is }) => isOwn(is.turnId)));
   const commits = most(
     state.git.commits.filter(({ callId }) => isOwn(state.activities[callId ?? '']?.turnId)),
     MOST,
   );
-  const [at, asked] = [first?.startedAt ?? state.startedAt, first?.prompt.trim()];
+  const at = first?.startedAt ?? state.startedAt;
+  const [raw, asked] = [first?.prompt.trim() ?? '', askedIn(first?.prompt ?? '')];
   const ends: Pick<PageTurn, 'answer' | 'end' | 'spoke'> = answer
     ? { answer, ...brokenOff(state, turns, last, { ...(said.at(-1) ?? answer), at: over }, spoke) }
     : { end: endOf(last), ...(spoke ? { spoke } : {}) };
@@ -374,10 +379,10 @@ export function turnOf(
     id,
     n,
     ...(at ? { at } : {}),
-    ...(asked ? { asked: wordsOf(asked, cutAsked(around, asked, id)) } : {}),
+    ...(asked ? { asked: wordsOf(asked, cutAsked(around, raw, id)) } : {}),
     added: added.list.map(({ at, text }) => ({
       at,
-      ...wordsOf(text, cutAsked(around, text, id)),
+      ...wordsOf(askedIn(text), cutAsked(around, text, id)),
     })),
     ...ends,
     ...(paused ? { end: { how: 'silent', paused } } : {}),

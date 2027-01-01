@@ -21,7 +21,7 @@ documentation itself gives. The word that stayed was "diagrams", because at that
 the coverage of its checks, the session flow and a timeline whether or not a model was ever called.
 
 Version 0.10 replaced those drawings with one page of recorded facts, for the reasons in
-[ADR 0008](decisions/0008-one-page-for-a-session.md). "Evidence you can check" describes that page.
+[ADR 0009](decisions/0009-words-beside-the-record.md). "Evidence you can check" describes that page.
 "Diagrams" now describes only the project map and the Explorer. Changing the line is a separate
 decision. Until it is made, do not repeat the word "diagrams" in new text about the page of a session.
 
@@ -37,7 +37,7 @@ already looking at the product. Lifted into a sentence it becomes a noun phrase 
 and a reader who has never seen the group stops on it. The replacement was the product's own gloss of
 the same bucket, from the tooltip on the review badge of the report. The interface has since dropped
 the label, the badge and the verdict. The list groups sessions by what is recorded, such as "Waiting for
-you" and "A check failed".
+you" and "3 tests failed".
 
 Use this promise consistently in the README, website hero, npm description, GitHub description, and
 social metadata. Channel constraints may change the grammar, but not the product claim.

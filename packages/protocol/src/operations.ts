@@ -15,9 +15,6 @@ export const RetentionDaysSchema = z.union([
 ]);
 export type OperationsRetentionDays = z.infer<typeof RetentionDaysSchema>;
 
-export const OperationsDetailSchema = z.enum(['summary', 'expanded']);
-export type OperationsDetail = z.infer<typeof OperationsDetailSchema>;
-
 export const OperationalConfigSettingsSchema = z
   .object({
     history: z.object({ days: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).strict(),
@@ -46,7 +43,6 @@ export const OperationalConfigSettingsSchema = z
         nativeNotifications: z.boolean(),
       })
       .strict(),
-    ui: z.object({ operationsDetail: OperationsDetailSchema }).strict(),
   })
   .strict();
 export type OperationalConfigSettings = z.infer<typeof OperationalConfigSettingsSchema>;
@@ -103,7 +99,6 @@ export const StoredOperationalConfigSchema = z
           })
           .strict()
           .optional(),
-        ui: z.object({ operationsDetail: OperationsDetailSchema.optional() }).strict().optional(),
       })
       .strict(),
   })
@@ -129,7 +124,15 @@ function effective<T extends z.ZodType>(value: T) {
     .strict();
 }
 
-export const EffectiveOperationalConfigSchema = z
+/** A daemon up to 0.10.3 still sends `ui`, and it can run on for a while after an update. */
+function withoutRetired(raw: unknown): unknown {
+  const { values } = (raw ?? {}) as { values?: unknown };
+  if (!values || typeof values !== 'object' || !('ui' in values)) return raw;
+  const { ui: _, ...kept } = values;
+  return { ...(raw as object), values: kept };
+}
+
+const CurrentEffectiveConfigSchema = z
   .object({
     contractVersion: z.literal(OPERATIONS_CONTRACT_VERSION),
     schemaVersion: z.literal(OPERATIONS_CONFIG_SCHEMA_VERSION),
@@ -169,11 +172,15 @@ export const EffectiveOperationalConfigSchema = z
             nativeNotifications: effective(z.boolean()),
           })
           .strict(),
-        ui: z.object({ operationsDetail: effective(OperationsDetailSchema) }).strict(),
       })
       .strict(),
   })
   .strict();
+
+export const EffectiveOperationalConfigSchema = z.preprocess(
+  withoutRetired,
+  CurrentEffectiveConfigSchema,
+);
 export type EffectiveOperationalConfig = z.infer<typeof EffectiveOperationalConfigSchema>;
 
 export const MetricAvailabilitySchema = z.enum(['exact', 'unavailable']);

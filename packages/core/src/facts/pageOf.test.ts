@@ -77,6 +77,7 @@ describe('the name of a session', () => {
       undefined,
       undefined,
     ]);
+    expect(named('Background (from the session that started this one): The shop…')).toBeUndefined();
   });
 });
 
@@ -121,6 +122,52 @@ describe('a command that the program answers itself', () => {
     const alone = pageFrom((b) => [b.turnStarted('/model')], {}, soon);
     expect(alone).toMatchObject({ requests: 1, state: 'ended' });
     expect(alone.turns[0]?.asked?.text).toBe('/model');
+  });
+});
+
+describe('a notice that an older version stored as a request', () => {
+  const notice =
+    '<task-notification>\n<task-id>t1</task-id>\n<status>completed</status>\n</task-notification>';
+  const noticed: Tell = (b) => [
+    b.turnStarted(notice),
+    b.command('c9', 'npx vitest run', PASSED, { exitCode: 0 }),
+    b.turnEnded('The build is through.'),
+  ];
+
+  it('belongs to the request before it', () => {
+    const page = pageFrom((b) => [
+      b.turnStarted('Add a limit'),
+      b.turnEnded('I wait for the build.'),
+      ...noticed(b),
+      ...noticed(b),
+    ]);
+    expect(page).toMatchObject({ requests: 1, first: 'Add a limit' });
+    expect(page.turns[0]?.later.map(({ text }) => text)).toEqual(
+      Array(2).fill('The build is through.'),
+    );
+  });
+
+  it('has no words of a person where nothing stands before it', () => {
+    const page = pageFrom((b) => [...noticed(b), ...noticed(b), b.turnStarted('Now the limit')]);
+    expect(page).toMatchObject({ requests: 2, first: 'Now the limit' });
+    expect(page.turns.map(({ asked }) => asked?.text)).toEqual([undefined, 'Now the limit']);
+    // Then it is told by what the agent said.
+    expect(pageFrom(noticed)).toMatchObject({ name: 'The build is through.' });
+    expect(pageFrom(noticed).first).toBeUndefined();
+  });
+});
+
+describe('the name of a check', () => {
+  it('is that of its program where a long list of settings stands in front of it', () => {
+    const settings = Array.from(
+      { length: 9 },
+      (_, n) => `SETTING_${n}="/tmp/a folder/number ${n}"`,
+    );
+    const nameOf = (command: string) =>
+      pageFrom((b) => [b.turnStarted('Test it'), b.command('c1', command, PASSED, { exitCode: 0 })])
+        .facts.runs[0]?.check;
+    expect(nameOf(`${settings.join(' ')} npx vitest run`)).toBe('vitest run');
+    expect(nameOf('DB=test npx vitest run')).toBe('DB=test vitest run');
   });
 });
 
@@ -2458,6 +2505,14 @@ describe('requests', () => {
     ]);
   });
 
+  it('leave out what the program told the agent while it worked', () => {
+    const { page } = sessionFrom((b) => [
+      b.turnStarted('Build it'),
+      adding(b, '<ci-monitor-event>\nAll green.\n</ci-monitor-event>'),
+    ]);
+    expect(page.turns).toMatchObject([{ asked: { text: 'Build it' }, added: [] }]);
+  });
+
   it('say where the whole text of a cut request, addition and answer is', () => {
     const cut = `Begin${mark(1_200)}end`;
     const { page, events } = sessionFrom((b) => [
@@ -2990,6 +3045,7 @@ describe('the branch', () => {
     const state = stateOf(events, { id: b.sessionId, program: 'codex', cwd: '/repo/app' });
     const page = pageOf(state, Date.parse('2026-08-16T12:00:00.000Z'), toldIn(events));
     expect(page).toMatchObject({ branch: 'later', switched: true });
+    expect(rowOf(page).branch).toBe('later');
     expect(page.facts.runs.map(({ branch }) => branch)).toEqual(['main']);
   });
 

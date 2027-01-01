@@ -7,6 +7,7 @@ import type {
 } from '@salidium/project-map';
 import { shortHome } from '../lib/format.ts';
 import { isNoisePath } from '../lib/sessionHygiene.ts';
+import { NAMES } from './names.ts';
 import { Section } from './panelParts.tsx';
 import { RepoAccessCard } from './RepoAccessCard.tsx';
 import { Fold, Path, Recorded, Soft, Some, say } from './session/parts.tsx';
@@ -92,7 +93,7 @@ export function WhereItSits({
         const { root, status } = repository;
         return (
           <section key={root} aria-label={`Repository ${root}`}>
-            <h3>
+            <h3 className="is-place">
               <Path path={shortHome(root)} />
             </h3>
             {status === 'not-opted-in' ? (
@@ -106,29 +107,26 @@ export function WhereItSits({
             )}
             {repository.unavailable === 'busy' && (
               <button type="button" className="sp-btn" onClick={again}>
-                Try again
+                {NAMES.tryAgain}
               </button>
             )}
-            <Files list={filesOf('repository-not-mapped', root)} title="Changed files in it" />
+            <Files list={filesOf('repository-not-mapped', root)} title="Changed Files" />
           </section>
         );
       })}
       <Unplaced
-        title="Not in the commit that was read"
+        title="Not In Commit"
         note="Added after it, or never committed. Salidium does not guess by the name of a file."
         files={filesOf('not-in-map')}
       />
       <Unplaced
-        title="Repository not known"
+        title="Repository Not Known"
         note="It was not recorded for these files, as in sessions from before Salidium was connected."
         files={filesOf('repository-unknown')}
       />
-      <Unplaced
-        title="Outside a Git repository"
-        files={outside.filter(({ path }) => !isNoisePath(path))}
-      />
+      <Unplaced title="Outside Git" files={outside.filter(({ path }) => !isNoisePath(path))} />
       {scratch.length > 0 && (
-        <section aria-label="Scratch and memory files">
+        <section aria-label="Scratch Files">
           <Fold
             className="sp-others"
             summary={`${say.many(scratch.length, 'file')} for scratch or memory, outside a Git repository`}
@@ -137,7 +135,7 @@ export function WhereItSits({
           </Fold>
         </section>
       )}
-      <section aria-label="About this map" className="sp-notes">
+      <section aria-label="About This Map" className="sp-notes">
         {links.mapElementsWithheld > 0 && (
           <p className="sp-note">Some names are left out, because they look like secrets.</p>
         )}
@@ -210,7 +208,7 @@ function Mapped({
   );
   return (
     <section aria-label={`Repository ${root}`}>
-      <h3>
+      <h3 className="is-place">
         <Path path={shortHome(root)} />
       </h3>
       {commit && (
@@ -240,7 +238,7 @@ function Mapped({
       ))}
       {loose.length > 0 && (
         <div className="sp-module">
-          <h4>In no module</h4>
+          <h4>No Module</h4>
           <p className="sp-note">No package.json or similar file covers these files.</p>
           <Changed files={loose} />
         </div>
@@ -282,7 +280,7 @@ function Dependents({
 }
 
 const Changed = ({ files }: { files: FileLink[] }) => (
-  <Recorded className="sp-record">
+  <Recorded className="sp-ledger">
     {files.map((file) => (
       <ChangedFile key={file.path} file={file} />
     ))}
@@ -292,7 +290,7 @@ const Changed = ({ files }: { files: FileLink[] }) => (
 const FROM: ReadonlyArray<[Neighbour['nodeKind'], string]> = [
   ['module', 'Modules'],
   ['external-package', 'Packages'],
-  ['builtin', 'Built in'],
+  ['builtin', 'Built In'],
 ];
 
 /** A changed file. Closed, it says how many files it is linked to. */
@@ -332,7 +330,7 @@ function ChangedFile({ file }: { file: FileLink }) {
       )}
       {role && <p className="sp-note">Probably a test: {role.rule}</p>}
       <Neighbours title="Imports" list={imports} />
-      <Neighbours title="Imported by" list={importers} />
+      <Neighbours title="Imported By" list={importers} />
       {FROM.map(([kind, title]) => {
         const names = neighbours.filter((one) => one.nodeKind === kind);
         return (

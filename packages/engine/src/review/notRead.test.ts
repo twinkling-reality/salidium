@@ -106,7 +106,7 @@ describe('a review', () => {
     const constraints = exportConstraints(review);
     expect(constraints.notRead).toEqual(NEEDS_IT);
     expect(constraints.markdown).toMatch(/src\/a\.ts: not UTF-8 text/);
-    expect(constraints.markdown).not.toMatch(/No blocking/);
+    expect(constraints.markdown).not.toMatch(/need no rules/);
   });
 
   it('names the line on which code is hidden together with a secret', async () => {
@@ -137,7 +137,7 @@ describe('a review', () => {
     expect(review).toMatchObject({ dirty: false, notRead: [] });
     expect(formatChangeReviewMarkdown(review)).toMatch(/\(clean\)/);
     expect(formatChangeReviewSarif(review).runs[0].results).toEqual([]);
-    expect(exportConstraints(review).markdown).toMatch(/No blocking/);
+    expect(exportConstraints(review).markdown).toMatch(/need no rules/);
     expect(tests).toMatchObject({ notRead: [], summary: { reductionRatio: 1 } });
   });
 

@@ -1,7 +1,9 @@
 import { LABELS } from '@salidium/core/facts';
 import type { Found } from '@salidium/protocol';
-import { type FormEvent, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { PageClient } from '../../api/pageClient.ts';
+import { Icon } from '../Icon.tsx';
+import { NAMES } from '../names.ts';
 import { notDone, useAround } from '../session/parts.tsx';
 import { useList } from './useSessions.ts';
 
@@ -87,45 +89,20 @@ export function useFound() {
   };
 }
 
-function Field({ value, type }: { value: string; type(text: string): void }) {
-  return (
-    <input
-      type="search"
-      enterKeyHint="search"
-      placeholder={LABELS.find}
-      aria-label={LABELS.find}
-      value={value}
-      onChange={(event) => type(event.target.value)}
-      onKeyDown={(event) => {
-        if (event.key !== 'Escape') return;
-        // It only ends a word that is being put together, as in Japanese. Safari ends that word before
-        // the press, and tells it by this number alone.
-        if (event.nativeEvent.isComposing || event.keyCode === 229) {
-          event.stopPropagation();
-          return;
-        }
-        // The first press empties the field, the next one leaves it.
-        event.preventDefault();
-        if (value) type('');
-        else event.currentTarget.blur();
-      }}
-    />
-  );
-}
-
 /**
- * The search over the list, in the bar of its page. Enter opens the first session that was found. When
- * the answer is not there yet, it does so with the answer, as long as the keyboard stays here.
+ * The search over all sessions. What is found takes the place of the rows. Enter opens the first of
+ * it. When the answer is not there yet, it does so with the answer, as long as the keyboard stays.
  */
 export function Find() {
   const typed = useList((s) => s.word);
   const { word, answer, isRunning } = useFound();
   const [entered, setEntered] = useState<string>();
   const isThere = word === '' || (answer !== undefined && answer.hits.length > 0);
+  const type = (text: string) => useList.setState({ word: text });
   useEffect(() => {
     if (entered === undefined) return;
     if (entered === word) {
-      if (isThere) document.querySelector<HTMLElement>('.sp-list .sp-row a')?.click();
+      if (isThere) document.querySelector<HTMLElement>('.sp-nav .sp-row a')?.click();
       else if (isRunning) return;
     }
     setEntered(undefined);
@@ -139,35 +116,28 @@ export function Find() {
         }}
         onBlur={() => setEntered(undefined)}
       >
-        <Field value={typed} type={(text) => useList.setState({ word: text })} />
-      </form>
-    </search>
-  );
-}
-
-/**
- * The search beside a session. It leads to the page of the list, where there is room for what is
- * found. So nothing is searched while somebody types, and a press under the field says what does it.
- */
-export function FindFromHere() {
-  const { to } = useAround();
-  const [word, setWord] = useState('');
-  const go = (event: FormEvent) => {
-    event.preventDefault();
-    if (!wordOf(word)) return;
-    useList.setState({ word });
-    window.location.hash = to();
-  };
-  return (
-    <search className="sp-find">
-      <form onSubmit={go}>
-        <Field value={word} type={setWord} />
-        {wordOf(word) && (
-          // The field keeps the keyboard, because the press goes when nobody is in the search.
-          <button type="submit" onMouseDown={(event) => event.preventDefault()}>
-            {LABELS.find} <kbd>Enter</kbd>
-          </button>
-        )}
+        <Icon name="search" />
+        <input
+          type="search"
+          enterKeyHint="search"
+          placeholder={NAMES.search}
+          aria-label={LABELS.find}
+          value={typed}
+          onChange={(event) => type(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') return;
+            // It only ends a word that is being put together, as in Japanese. Safari ends that word
+            // before the press, and tells it by this number alone.
+            if (event.nativeEvent.isComposing || event.keyCode === 229) {
+              event.stopPropagation();
+              return;
+            }
+            // The first press empties the field, the next one leaves it.
+            event.preventDefault();
+            if (typed) type('');
+            else event.currentTarget.blur();
+          }}
+        />
       </form>
     </search>
   );

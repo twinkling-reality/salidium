@@ -292,6 +292,7 @@ function example({
     page,
     row: {
       v: ROW_VERSION,
+      ...(page.branch ? { branch: page.branch } : {}),
       requests,
       state: page.state,
       known: page.facts.known,

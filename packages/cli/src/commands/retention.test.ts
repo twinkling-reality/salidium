@@ -533,7 +533,6 @@ describe('a setting with a value it does not take', () => {
     ],
     ['alerts.cooldownMinutes', ['1', '10080'], ['0', '10081'], 'a whole number from 1 to 10080'],
     ['alerts.nativeNotifications', ['true', 'false'], ['on'], 'true or false'],
-    ['ui.operationsDetail', ['summary', 'expanded'], ['all'], 'summary or expanded'],
   ])('%s says what it takes', async (key, good, bad, takes) => {
     for (const value of good) expect(await refused(key, value), value).toBe('');
     const before = readOperationalConfig(home).stored;

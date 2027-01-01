@@ -1,5 +1,5 @@
 import { inOneLine, LABELS, type Mark, type NotDone, wordsIn } from '@salidium/core/facts';
-import type { Words } from '@salidium/protocol';
+import type { Run, Words } from '@salidium/protocol';
 import {
   createContext,
   Fragment,
@@ -9,12 +9,23 @@ import {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { create } from 'zustand';
 import { ApiError } from '../../api/client.ts';
 import type { PageClient } from '../../api/pageClient.ts';
 import { copyText } from '../../lib/copy.ts';
 import { useScrolls } from '../../lib/useScrolls.ts';
 import { useAppStore } from '../../store/appStore.ts';
+import { NAMES } from '../names.ts';
+import {
+  bringIntoSight,
+  isFold,
+  showLine,
+  steady,
+  turn,
+  useRecordFold,
+  wentInto,
+} from './moves.ts';
 
 /** All sentences of Salidium, with the times of this computer. No component writes one. */
 export const say = wordsIn(undefined, Date.now());
@@ -68,6 +79,10 @@ export function useAround(): Around {
   return around;
 }
 
+/** The address of a session, or of the list. The page of a project asks for it wherever it stands. */
+export const addressOf = (session?: string) =>
+  `#/${session ? `s/${encodeURIComponent(session)}` : ''}`;
+
 /** What is open and closes with Esc, the last one first. */
 const open: Array<() => void> = [];
 
@@ -95,26 +110,51 @@ export const placeOf = {
   part: (at: number) => `part-${at}`,
   file: (path: string) => `file-${encodeURIComponent(path)}`,
   step: (id: string) => `step-${encodeURIComponent(id)}`,
+  run: ({ at, check }: Run) => `run-${encodeURIComponent(`${at} ${check}`)}`,
   session: 'session',
   facts: 'recorded',
   earlier: 'earlier',
   changed: 'changed',
   way: 'way',
+  ask: 'ask',
+  asked: 'asked',
   notice: 'notice',
 };
 
-/** Opens everything around a place and goes there. False: it is not on the page. */
-export function goTo(place: string): boolean {
+/** All steps of the session, which the record holds folded away until the menu brings them. */
+export const allSteps = () =>
+  document.getElementById(placeOf.way)?.querySelector<HTMLDetailsElement>(':scope > details') ??
+  undefined;
+
+/**
+ * Opens everything around a place and goes there. False: it is not on the page. `from`: what was
+ * pressed for it, which stays where it is. With the mouse the keyboard stays there too.
+ */
+export function goTo(place: string, from?: { pressed: Element; stay: boolean }): boolean {
   const target = document.getElementById(place);
   if (!target) return false;
-  const inside = target.querySelector<HTMLElement>(':scope > details') ?? target;
-  for (let at: HTMLElement | null = inside; at; at = at.parentElement)
-    if (at instanceof HTMLDetailsElement) at.open = true;
-  const fold = target instanceof HTMLDetailsElement;
-  target.scrollIntoView({ block: fold ? 'center' : 'start' });
-  const stop = fold ? target.querySelector('summary') : target;
+  if (target.closest('.sp-track[hidden]')) flushSync(() => useRecordFold.setState({ open: true }));
+  // All steps stand in the place of the other lines, so they go for the one that is sought.
+  const steps = allSteps();
+  if (steps?.open && !steps.parentElement?.contains(target) && target.closest('.sp-track'))
+    steady(() => {
+      steps.open = false;
+    }, from?.pressed);
+  const fold = isFold(target) ? target : undefined;
+  const inside = fold ?? target.querySelector<HTMLDetailsElement>(':scope > details');
+  if (inside) turn(inside, true, from?.pressed);
+  else
+    steady(() => {
+      for (let at = target.parentElement; at; at = at.parentElement) if (isFold(at)) at.open = true;
+    }, from?.pressed);
+  if (fold) showLine(fold);
+  else if (place === placeOf.asked) bringIntoSight(target);
+  else target.scrollIntoView({ block: 'start' });
+  if (from?.stay) return true;
+  const stop = fold ? fold.querySelector('summary') : target;
   if (stop && stop.tabIndex < 0) stop.tabIndex = -1;
   stop?.focus({ preventScroll: true });
+  if (fold && from) wentInto(fold, from.pressed);
   return true;
 }
 
@@ -139,8 +179,8 @@ function endingOf(place: string): string {
 export const useSought = create<{ place?: string }>(() => ({}));
 
 /** Goes to a place, and to one that is not there yet as far as it can. */
-function lead(to: string): void {
-  if (goTo(to) || !isFile(to)) return;
+export function lead(to: string, from?: Parameters<typeof goTo>[1]): void {
+  if (goTo(to, from) || !isFile(to)) return;
   goTo(placeOf.changed);
   useSought.setState({ place: to });
 }
@@ -171,7 +211,7 @@ export function Raw({ id }: { id?: string }) {
   if (!id || !session) return null;
   return (
     <button type="button" className="sp-press" onClick={() => openRaw(session, id)}>
-      {LABELS.raw}
+      {NAMES.rawRecord}
     </button>
   );
 }

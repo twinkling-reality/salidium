@@ -30,7 +30,7 @@ describe('the terms that a person once saved', () => {
       },
     });
     const page = await mountWithMiniDom(<SavedTerms />);
-    const button = () => page.findButtonByText('Delete saved terms');
+    const button = () => page.findButtonByText('Delete Saved Terms');
     return { page, button, press: () => act(async () => button()?.dispatchClick()) };
   };
 
@@ -76,34 +76,33 @@ describe('an arrow key in Settings', () => {
     },
   } as unknown as ExplainerSettings;
 
-  it.each([
-    ['when summaries are written', 'When done'],
-    ['who writes them', 'Codex'],
-    ['the part that is shown', 'Models'],
-  ])('is left to scrolling and never chooses %s', async (_, chosen) => {
-    const store = vi.fn();
-    const show = vi.fn();
-    useAppStore.setState({
-      explainer,
-      setExplainerSettings: store,
-      openSettings: show,
-      settingsOpen: true,
-      settingsTab: 'models',
-    });
-    const page = await mountWithMiniDom(<SettingsPanel />);
-    const press = page.findButtonByText(chosen);
-    expect(press?.getAttribute('aria-pressed')).toBe('true');
-    for (const key of ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft']) {
-      let isTaken = true;
-      await act(async () => {
-        isTaken = press?.dispatchKey(key) ?? true;
+  it.each([['when summaries are written', 'When Done']])(
+    'is left to scrolling and never chooses %s',
+    async (_, chosen) => {
+      const store = vi.fn();
+      const show = vi.fn();
+      useAppStore.setState({
+        explainer,
+        setExplainerSettings: store,
+        openSettings: show,
+        settingsOpen: true,
+        settingsTab: 'models',
       });
-      expect(isTaken, key).toBe(false);
-    }
-    expect(store).not.toHaveBeenCalled();
-    expect(show).not.toHaveBeenCalled();
-    await page.unmount();
-  });
+      const page = await mountWithMiniDom(<SettingsPanel />);
+      const press = page.findButtonByText(chosen);
+      expect(press?.getAttribute('aria-pressed')).toBe('true');
+      for (const key of ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft']) {
+        let isTaken = true;
+        await act(async () => {
+          isTaken = press?.dispatchKey(key) ?? true;
+        });
+        expect(isTaken, key).toBe(false);
+      }
+      expect(store).not.toHaveBeenCalled();
+      expect(show).not.toHaveBeenCalled();
+      await page.unmount();
+    },
+  );
 
   it('shows an alert when saving model settings fails', async () => {
     useAppStore.setState({

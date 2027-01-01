@@ -13,7 +13,7 @@ const repo = (files: Files): TestRepo => {
   roots.push(made);
   return made;
 };
-const leftOut = (snapshot: OpenSnapshot, prefixes?: string[]): LeftOut | undefined =>
+const overviewOf = (snapshot: OpenSnapshot, prefixes?: string[]) =>
   graphOverview(
     buildUnderstandingGraph({
       sourceId: REPO_ID,
@@ -21,7 +21,9 @@ const leftOut = (snapshot: OpenSnapshot, prefixes?: string[]): LeftOut | undefin
       symbols: SymbolIndex.build(snapshot),
       ...(prefixes ? { prefixes } : {}),
     }),
-  ).leftOut;
+  );
+const leftOut = (...of: Parameters<typeof overviewOf>): LeftOut | undefined =>
+  overviewOf(...of).leftOut;
 
 const CODE = { 'src/core/a.ts': 'export const a = 1;\n', 'src/ui/b.ts': 'export const b = 1;\n' };
 const BIG = `export const big = 1;\n// ${'x'.repeat(1_100_000)}\n`;
@@ -52,6 +54,17 @@ describe('the overview', () => {
 
   it('says nothing when everything was read', async () => {
     expect(leftOut(await repo(CODE).snapshot())).toBeUndefined();
+  });
+
+  it('counts the parts that it does not give, and none when it gives all', async () => {
+    const parts = Array.from({ length: 30 }, (_, at) => `packages/p${at}/src/a.ts`);
+    const snapshot = await repo(
+      Object.fromEntries(parts.map((path) => [path, 'export const a = 1;\n'])),
+    ).snapshot();
+    const given = overviewOf(snapshot);
+    expect(given.subsystems.length + (given.moreSubsystems ?? 0)).toBe(30);
+    expect(given.moreSubsystems).toBeGreaterThan(0);
+    expect(overviewOf(await repo(CODE).snapshot()).moreSubsystems).toBeUndefined();
   });
 
   it('names no file outside the folders that were asked for', async () => {

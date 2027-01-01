@@ -1,5 +1,5 @@
 import { blocks, LABELS, near, plain } from '@salidium/core/facts';
-import { type ExamplePage, examplePages } from '@salidium/core/testing/examplePages';
+import { EXAMPLE_NOW, type ExamplePage, examplePages } from '@salidium/core/testing/examplePages';
 import type {
   ChangedFile,
   Hunk,
@@ -12,17 +12,24 @@ import type {
   WayStep,
 } from '@salidium/protocol';
 import { act, useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ApiError } from '../../api/client.ts';
 import type { PageClient } from '../../api/pageClient.ts';
 import { usePageMemory } from '../../lib/pageMemory.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { mountWithMiniDom } from '../../testing/miniDom.ts';
-import { Below } from './Below.tsx';
+import { NAMES } from '../names.ts';
+import { Details } from './Details.tsx';
+import { Drawing } from './Drawing.tsx';
+import { EarlierFold, useRequests } from './Earlier.tsx';
+import { ExplainedWords } from './ExplainedWords.tsx';
+import { useOpened } from './moves.ts';
 import { AroundPages, OfSession, placeOf, say } from './parts.tsx';
 import { Quoting, quotesOf } from './Quoted.tsx';
-import { titleOf } from './Step.tsx';
+import { Record as Recorded } from './Record.tsx';
+import { timeOf, titleOf } from './Step.tsx';
 import { openStep } from './Way.tsx';
+import { NoneWritten } from './Written.tsx';
 
 const all = Object.entries(examplePages);
 const { failed, long, named, newRequest, numbers, passed, requests, withheld } = examplePages;
@@ -35,6 +42,13 @@ const bare = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, '');
 
 /** A part of the document as the small one gives it. */
 type Found = ReturnType<Awaited<ReturnType<typeof mountWithMiniDom>>['findByAttr']>;
+
+/** Whether a part of the page stands inside of one with this class. */
+const isIn = (node: Found, name: string): boolean => {
+  for (let at = node; at; at = at.parentNode as Found)
+    if (` ${at.getAttribute?.('class') ?? ''} `.includes(` ${name} `)) return true;
+  return false;
+};
 
 /** The browser does this on a press on the line of a fold: it opens or closes, and says so. */
 function toggle(fold: Found) {
@@ -61,6 +75,26 @@ const wholeOf = (page: SessionPage, id: string) => {
 };
 
 let close: (() => Promise<void>) | undefined;
+
+const NOW = Date.parse(EXAMPLE_NOW);
+
+/** The drawing, the earlier requests, the words explained, and what was recorded beside them. */
+function Lower({ page }: { page: SessionPage }) {
+  const requests = useRequests(page);
+  return (
+    <>
+      <div id="words">
+        <Drawing page={page} />
+        <EarlierFold page={page} requests={requests} />
+        <ExplainedWords page={page} />
+        <NoneWritten page={page} />
+      </div>
+      <Recorded page={page} now={NOW} requests={requests} narrow={false}>
+        <Details id={page.id} page={page} isAway={false} />
+      </Recorded>
+    </>
+  );
+}
 
 /** The lower half of the page of an example, in front of a daemon that a test plays. */
 async function open({ page: first, ways, more }: ExamplePage) {
@@ -126,7 +160,7 @@ async function open({ page: first, ways, more }: ExamplePage) {
         <OfSession value={page.id}>
           <Quoting value={quotesOf(page)}>
             <main id="root">
-              <Below page={page} now={0} />
+              <Lower page={page} />
             </main>
           </Quoting>
         </OfSession>
@@ -190,10 +224,17 @@ describe.each(all)('below the answer of the example %s', (_, example) => {
       const why = say.withheld(file) ?? say.noLines(file);
       if (why) expect(text).toContain(bare(why));
     }
-    for (const path of files.perhaps) expect(shown.place(placeOf.file(path))).toBeDefined();
+    for (const path of files.perhaps) expect(bare(shown.text())).toContain(bare(near(path, page)));
     const labels = [
       files.perhaps.length ? say.perhaps(files.perhaps, false) : undefined,
-      say.wrote(files.wrote, false),
+      // Commands alone are named by their line, and by a sentence only where files stand beside them.
+      files.perhaps.length + (files.shared?.length ?? 0)
+        ? say.wrote(files.wrote, false)
+        : files.wrote.length
+          ? page.facts.runs.length
+            ? say.maybe(files)
+            : 'may have changed files'
+          : undefined,
       say.outside(files),
       say.andMore(files.more, 'file'),
     ];
@@ -217,7 +258,7 @@ describe.each(all)('below the answer of the example %s', (_, example) => {
         for (const mark of say.seen(step)) expect(text).toContain(mark.text);
         const how = say.how(step, page.state === 'works');
         if (how) expect(text).toContain(how);
-        expect(row?.findAll((node) => node.textContent === LABELS.raw)).toHaveLength(1);
+        expect(row?.findAll((node) => node.textContent === NAMES.rawRecord)).toHaveLength(1);
         const edited = page.files.list.find((file) => file.step === step.id);
         for (const { lines } of (!step.command && edited?.hunks) || [])
           for (const line of lines) expect(bare(text)).toContain(bare(line.slice(1)));
@@ -276,21 +317,36 @@ describe.each(all)('below the answer of the example %s', (_, example) => {
     ])
       if (sentence) expect(shown.text()).toContain(sentence);
     const { state } = page.written;
-    expect(shown.text().includes(LABELS.why)).toBe(['ready', 'writing', 'failed'].includes(state));
+    const drawn = shown.findByAttr('aria-label', NAMES.explanation);
+    expect(drawn !== undefined).toBe(['ready', 'writing', 'failed'].includes(state));
     const missing = say.writing(page);
-    if (missing) expect(shown.text().includes(missing)).toBe(state !== 'not-here');
+    if (missing) expect(shown.text().includes(missing)).toBe(['writing', 'failed'].includes(state));
   });
 });
 
 describe('where explanations are turned off', () => {
-  it('one line at the end says that there could be one, and leads to the models', async () => {
-    const off = Object.values(examplePages).find(({ page }) => page.written.state === 'off');
-    if (!off) throw new Error('no example has them turned off');
+  const off = Object.values(examplePages).find(({ page }) => page.written.state === 'off');
+  if (!off) throw new Error('no example has them turned off');
+
+  it('one press at the end leads to where they are turned on, until somebody followed it', async () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => kept.set(key, value),
+    });
     const shown = await open(off);
-    expect(shown.text()).toMatch(new RegExp(`${say.writing(off.page)}$`));
-    await act(async () => shown.findButtonByText(LABELS.settings)?.dispatchClick());
+    expect(shown.place('words')?.textContent).toMatch(new RegExp(`${NAMES.turnOnExplanations}$`));
+    await shown.press(NAMES.turnOnExplanations);
     expect(useAppStore.getState()).toMatchObject({ settingsOpen: true, settingsTab: 'models' });
     useAppStore.getState().closeSettings();
+    await close?.();
+    const later = await open(off);
+    expect(later.findButtonByText(NAMES.turnOnExplanations)).toBeUndefined();
+  });
+
+  it.each(['waits', 'works'] as const)('nothing offers them while the agent %s', async (state) => {
+    const shown = await open({ ...off, page: { ...off.page, state } });
+    expect(shown.findButtonByText(NAMES.turnOnExplanations)).toBeUndefined();
   });
 });
 
@@ -299,6 +355,26 @@ const isClosedRequest = (node: NonNullable<Found>) =>
   /sp-turn/.test(node.getAttribute('class') ?? '') &&
   node.tagName === 'DETAILS' &&
   !node.hasAttribute('open');
+
+describe('the times of a session in its menu', () => {
+  const at = (day: number, hour: number) => new Date(2026, 7, day, hour).toISOString();
+  const { page } = examplePages.named;
+
+  it.each([
+    ['are left out on one day, which the head names', at(3, 9), at(3, 11), 'answered', false],
+    [
+      'stand there over several days, of which the head names no hour',
+      at(3, 9),
+      at(4, 11),
+      'answered',
+      true,
+    ],
+    ['stand there while the agent works, with what it does', at(3, 9), at(3, 11), 'works', true],
+  ] as const)('%s', async (_, from, to, state, isThere) => {
+    const shown = await open({ ...examplePages.named, page: { ...page, from, to, state } });
+    expect(shown.html().includes(`<dt>${NAMES.time}</dt>`)).toBe(isThere);
+  });
+});
 
 describe('changed files', () => {
   const { list, more } = long.page.files;
@@ -313,9 +389,14 @@ describe('changed files', () => {
       files: ranked.slice(skip, skip + SOME),
       more: Math.max(0, ranked.length - skip - SOME),
     });
-    const further = shown
-      .place('changed')
-      ?.findAll((node) => node.getAttribute('class')?.includes('sp-further') ?? false)[0];
+    // The small document finds nothing around a part by itself.
+    const [any] = shown.place('changed')?.findAll(({ tagName }) => tagName === 'DETAILS') ?? [];
+    const parts = Object.getPrototypeOf(any);
+    const { closest } = parts;
+    onTestFinished(() => void Object.assign(parts, { closest }));
+    parts.closest = function (this: Found, name: string) {
+      return isIn(this, name.slice(1)) ? this : null;
+    };
     /** How many files stand there, and whether one stands there twice. */
     const there = () => {
       const isFile = (id: string | null) => id?.startsWith(placeOf.file('')) ?? false;
@@ -325,12 +406,12 @@ describe('changed files', () => {
       return { files, isTwice: found.length !== files };
     };
     const left = (n: number) => say.andMore(more - n, 'file') ?? '';
-    return { shown, further, there, left };
+    return { shown, there, left };
   }
 
   it('that were left out come on a press, with how many are still missing', async () => {
-    const { shown, further, there, left } = await openFurther();
-    await shown.toggle(further);
+    const { shown, there, left } = await openFurther();
+    await shown.press(left(0));
     expect(shown.daemon.asked).toEqual([`files after ${list.length}`]);
     expect(there()).toEqual({ files: list.length + SOME, isTwice: false });
     await shown.press(left(SOME));
@@ -340,8 +421,8 @@ describe('changed files', () => {
   });
 
   it('that did not come are said to be missing, and come on the next press', async () => {
-    const { shown, further, there, left } = await openFurther();
-    await shown.toggle(further);
+    const { shown, there, left } = await openFurther();
+    await shown.press(left(0));
     shown.daemon.broken = true;
     await shown.press(left(SOME));
     expect(shown.daemon.told).toEqual([say.notDone('part', 'error')]);
@@ -362,8 +443,8 @@ describe('changed files', () => {
   }
 
   it('that are open stay open when the agent changes others, and none stands there twice', async () => {
-    const { shown, further, there } = await openFurther();
-    await shown.toggle(further);
+    const { shown, there, left } = await openFurther();
+    await shown.press(left(0));
     const opened = [list.at(-1), ranked[list.length + 1]].map((file) => file?.path ?? '');
     for (const path of opened) await shown.toggle(shown.place(placeOf.file(path)));
     const places = opened.map((path) => shown.place(placeOf.file(path)));
@@ -373,6 +454,26 @@ describe('changed files', () => {
     expect(opened.map(isSame)).toEqual([true, true]);
     expect(there()).toEqual({ files: list.length + SOME, isTwice: false });
     ranked.splice(0, 3);
+  });
+
+  it('that no check missed stand in a fold and are loaded as soon as it opens', async () => {
+    const { facts, files } = long.page;
+    const of = { ...long.page, facts: { ...facts, runs: [], after: [] }, files };
+    const shown = await open({ ...long, page: of });
+    shown.daemon.filesAfter = (skip) => ({ files: ranked.slice(skip, skip + SOME), more: 0 });
+    const fold = () =>
+      shown
+        .place('changed')
+        ?.findAll(
+          (node) => node.tagName === 'DETAILS' && isIn(node.parentNode as Found, 'sp-further'),
+        )[0];
+    const before = fold();
+    await shown.toggle(before);
+    expect(shown.daemon.asked).toEqual([`files after ${list.length}`]);
+    expect(fold() === before && before?.hasAttribute('open')).toBe(true);
+    await shown.toggle(before);
+    await shown.toggle(before);
+    expect(shown.daemon.asked).toHaveLength(1);
   });
 
   it('that are open stay also when no further ones were loaded', async () => {
@@ -412,15 +513,30 @@ describe('changed files', () => {
     );
     const files = { ...requests.page.files, list };
     const shown = await open({ ...requests, page: { ...requests.page, turns, files } });
-    await shown.press('locales/*.json');
-    const earlier = shown.place(placeOf.earlier);
-    const ways = earlier?.findAll(
-      ({ tagName, textContent }) => tagName === 'BUTTON' && textContent.includes('.json locales'),
-    );
-    expect(ways?.map(({ textContent }) => textContent)).toEqual([
-      `de.json locales, ${LABELS.toFile}`,
-      `fr.json locales, ${LABELS.toFile}`,
-    ]);
+    const [de, fr] = list.map(({ path }) => placeOf.file(path));
+    const name = shown.findButtonByText(`locales/*.json, ${LABELS.toFile}`);
+    // It lights up both, and each press leads to the next of them.
+    expect(name?.getAttribute('data-of')).toBe(`${de} ${fr}`);
+    const led: string[] = [];
+    const byId = vi.spyOn(document, 'getElementById').mockImplementation((id) => {
+      led.push(id);
+      return null;
+    });
+    const press = async () => {
+      led.length = 0;
+      await act(async () => name?.dispatchClick());
+      return led[0];
+    };
+    expect(await press()).toBe(de);
+    for (const [open, next] of [
+      [de, fr],
+      [fr, de],
+    ] as const) {
+      await act(async () => useOpened.setState({ places: new Set([open ?? '']) }));
+      expect(await press()).toBe(next);
+    }
+    byId.mockRestore();
+    useOpened.setState({ places: new Set() });
   });
 
   it('that a later step changed again are named in the step before, which has no lines', async () => {
@@ -467,7 +583,9 @@ describe('changed files', () => {
     });
     await shown.toggle(wayFold(shown));
     const raw = () =>
-      shown.place(placeOf.step(step.id))?.findAll((node) => node.textContent === LABELS.raw)[0];
+      shown
+        .place(placeOf.step(step.id))
+        ?.findAll((node) => node.textContent === NAMES.rawRecord)[0];
     const before = raw();
     expect(before).toBeDefined();
     await shown.change(files([{ ...file, step: step.id }]));
@@ -495,10 +613,14 @@ describe('changed files', () => {
       ...numbers,
       page: { ...numbers.page, files: { ...numbers.page.files, list } },
     });
-    const batch = shown.findByAttr('class', 'sp-fold sp-file sp-batch');
-    const summary = batch?.findAll((node) => node.tagName === 'SUMMARY')[0];
-    expect(summary?.textContent).toContain(say.batch(4));
-    expect(summary?.textContent).not.toContain('/');
+    // The line names the project, because these files lie in no folder of it.
+    const [summary] = (
+      shown.place(placeOf.changed)?.findAll((node) => node.tagName === 'SUMMARY') ?? []
+    )
+      .map(({ textContent }) => textContent)
+      .filter((text) => text.includes(say.many(4, 'file')));
+    expect(summary).toContain(`${numbers.page.project}/`);
+    expect(summary).not.toContain(' /');
   });
 
   it('of one folder and one command keep apart what they changed differently', async () => {
@@ -529,7 +651,10 @@ describe('changed files', () => {
 
   it('keep their place in the list while they are open', async () => {
     const shown = await open(long);
-    const [first] = long.page.files.list;
+    // One that stands in sight, and not in the fold of the earlier ones.
+    const first = long.page.files.list.find(
+      ({ path }) => !isIn(shown.place(placeOf.file(path)), 'sp-further'),
+    );
     if (!first) throw new Error('no file');
     await shown.toggle(shown.place(placeOf.file(first.path)));
     const before = shown.place(placeOf.file(first.path));
@@ -550,7 +675,7 @@ describe('changed files', () => {
 });
 
 describe('files that changed after two runs of one name', () => {
-  it('stand under the folder of each run once', async () => {
+  it('say each which of them did not see it, by its folder', async () => {
     const [run] = passed.page.facts.runs;
     const [file] = named.page.files.list;
     if (!run || !file) throw new Error('no run or no file');
@@ -577,7 +702,7 @@ describe('files that changed after two runs of one name', () => {
     for (const one of list.slice(0, 2)) {
       const title = bare(say.late(one) ?? '');
       expect(title).not.toBe('');
-      expect(text.split(title), title).toHaveLength(2);
+      expect(text.split(title), title).toHaveLength(3);
     }
   });
 });
@@ -952,7 +1077,10 @@ describe('earlier requests', () => {
         ({ tagName, textContent }) => [tagName, textContent],
       );
     const [over, ...inside] = titles(placeOf.earlier);
-    expect(over).toEqual(['H2', LABELS.earlier]);
+    expect(over).toEqual([
+      'H2',
+      `${turns.length - 1 + (requests.page.requests - turns.length)} Earlier`,
+    ]);
     expect(inside.filter(([tag]) => tag === 'H3')).toHaveLength(turns.length - 1);
     expect(inside.filter(([tag]) => tag === 'H4').map(([, words]) => words)).toEqual([
       'The first half',
@@ -1032,7 +1160,7 @@ describe('the terms', () => {
       .find(({ page }) => (say.words(page)?.list.length ?? 0) > 0);
     if (!example) throw new Error('no example explains a word');
     const shown = await open(example);
-    await shown.press(`${LABELS.close}, ${LABELS.ofWords}`);
+    await shown.press(`${NAMES.hideTerms}, ${LABELS.ofWords}`);
     expect(shown.text()).not.toContain(say.words(example.page)?.title);
   });
 });
@@ -1072,6 +1200,17 @@ describe('text of a person, an agent or a program', () => {
     expect(called({ command: "python3 - <<'E'\nprint(1)\nE" })).toBe(LABELS.script);
     expect(called({ path: 'web/a.ts' })).toBe('web/a.ts');
     expect(called({ title: 'Build it', command: 'npm run build' })).toBe('Build it');
+  });
+
+  it('gives an edit the time at which it was made, as the record does, and a command its start', () => {
+    const step = failed.ways.flatMap(({ entries }) => entries).find((one) => one.is === 'step');
+    if (step?.is !== 'step') throw new Error('no step');
+    const [at, end] = ['2026-08-16T09:50:10.000Z', '2026-08-16T09:51:40.000Z'];
+    const edit = { ...step, at, end, command: undefined, path: 'web/a.ts', files: 1 };
+    expect(timeOf(edit)).toBe(end);
+    expect(timeOf({ ...edit, end: undefined })).toBe(at);
+    expect(timeOf({ ...edit, files: 0 })).toBe(at);
+    expect(timeOf({ ...edit, command: 'npm run build' })).toBe(at);
   });
 
   it('breaks a long name at its joints', async () => {

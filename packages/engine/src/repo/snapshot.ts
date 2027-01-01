@@ -147,19 +147,20 @@ export type SnapshotErrorCode =
   | 'copy-gone';
 
 const MESSAGES: Record<SnapshotErrorCode, string> = {
-  'invalid-repo-id': 'the repository id is malformed',
-  'invalid-commit': 'the commit must be 7 to 40 lowercase hex characters',
-  'not-a-repository': 'the folder is not the top of a git repository, or its .git points elsewhere',
-  'no-commit': 'the repository has no such commit',
+  'invalid-repo-id': 'The id of the repository is not valid.',
+  'invalid-commit': 'A commit is named by 7 to 40 lowercase hex characters.',
+  'not-a-repository':
+    'This is not the top folder of a git repository, or its .git points elsewhere.',
+  'no-commit': 'The repository has no such commit.',
   'no-commit-yet':
-    'the repository has no commit on its current branch yet. Make a first commit, then ask again',
+    'The repository has no commit on its current branch yet. Make a first commit, then try again.',
   'partial-clone':
-    'partial clones are not supported: git would fetch missing objects over the network',
-  'too-many-files': 'the repository has more files than a snapshot allows',
-  'too-large': 'the repository is larger than a snapshot allows',
-  'git-failed': 'git could not read the repository',
+    'This is a partial clone. Git would have to load the missing parts over the network.',
+  'too-many-files': 'This project has too many files to be read.',
+  'too-large': 'This project is too large to be read.',
+  'git-failed': 'Git could not read the repository.',
   'copy-gone':
-    'the stored copy of this repository was deleted, or lost a file, while it was read. Ask again to make a new one',
+    'The stored copy of this repository was deleted, or lost a file, while it was read. Try again to make a new one.',
 };
 
 /** A refusal whose message is safe to show: no path, no git output. */

@@ -1,25 +1,21 @@
-import { LABELS } from '@salidium/core/facts';
 import { useEffect, useRef } from 'react';
 import { modalIsOpen, singleKeyMayAct } from '../../lib/shortcuts.ts';
+import { closeFold } from './moves.ts';
 import { closeLast } from './parts.tsx';
 
-/** The keys of the page, as they stand at its end. */
-export const KEYS: ReadonlyArray<[keys: string, what: string]> = [
-  ['j k', LABELS.keyMove],
-  ['l', LABELS.keyList],
-  ['e', LABELS.keyAway],
-  ['a', LABELS.keyOpenAll],
-  ['/', LABELS.keyFind],
-  ['Esc', LABELS.keyClose],
+/** The keys that act by themselves, as Settings list them. */
+export const KEYS: ReadonlyArray<readonly [key: string, what: string]> = [
+  ['j', 'Next Session'],
+  ['k', 'Previous Session'],
+  ['l', 'Session List'],
+  ['/', 'Search'],
+  ['a', 'Expand All'],
+  ['e', 'Archive'],
 ];
 
 /** Esc closes what is open, the nearest first, and never leaves the page. */
 function closeNearest(): void {
-  if (closeLast()) return;
-  const fold = document.activeElement?.closest<HTMLDetailsElement>('.sp-main details[open]');
-  if (!fold) return;
-  fold.open = false;
-  fold.querySelector('summary')?.focus({ preventScroll: true });
+  if (!closeLast()) closeFold();
 }
 
 /** Runs what belongs to a key. Esc and the keys with Cmd or Ctrl cannot be switched off. */

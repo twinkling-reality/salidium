@@ -1,328 +1,209 @@
 /*
- * Secondary workbench tabs: Files, Checks, Activity, Turns, and Written explanation.
- * Flat hairline rows aligned directly on the primary canvas (--bg). No card nesting.
+ * What is read when somebody asks for more: earlier requests over the last one, the steps of the
+ * agent in the record, the question to another agent and the words explained below the answer.
  */
-
-.sp-below section {
-  margin-top: 28px;
-}
-
-.sp-below section:first-child {
-  margin-top: 0;
-}
-
-.sp-below > .sp-unwritten {
-  margin-top: 24px;
-}
-
-.sp-below section > h2,
-.sp-way > summary > h2 {
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.012em;
-  line-height: 22px;
-  color: var(--text);
-}
-
-/* File filter strip inside Files tab */
-.sp-file-filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 14px;
-  margin-bottom: 12px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--border);
-  font-size: 12.5px;
-}
-
-.sp-file-filters button {
-  color: var(--text-tertiary);
-  font-weight: 500;
-  transition: color var(--motion-fast) var(--ease);
-}
-
-.sp-file-filters button:hover {
-  color: var(--text-secondary);
-}
-
-.sp-file-filters button[aria-pressed="true"] {
-  color: var(--text);
-  text-decoration: underline 2px var(--accent);
-  text-underline-offset: 6px;
-}
-
-/* Words explained */
-.sp-words {
-  margin-top: 24px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  line-height: 19px;
-}
-
-.sp-words dl > div {
+.sp-before {
   margin-top: 4px;
 }
 
-.sp-words :is(dt, dd) {
-  display: inline;
+.sp-before > details > summary {
+  width: max-content;
+  padding: 0 10px;
+  border-radius: var(--r-small);
+  background: var(--wash);
+  color: var(--ink-2);
+  font-size: var(--text-s);
+  line-height: 26px;
+  list-style: none;
+  cursor: default;
+  transition:
+    background-color var(--fast),
+    color var(--fast);
 }
 
-.sp-words dt {
-  margin-right: 6px;
-  color: var(--text);
-  font-weight: 500;
+.sp-before > details > summary::-webkit-details-marker {
+  display: none;
 }
 
-.sp-words .sp-press {
-  margin-top: 6px;
+.sp-before > details > summary:hover {
+  background: var(--wash-2);
+  color: var(--ink);
 }
 
-.sp-below .sp-press + .sp-press {
-  margin-left: 16px;
+.sp-before h2 {
+  font-weight: 400;
 }
 
-/* Earlier requests (Turns tab) */
+.sp-before + .sp-asked,
+.sp-before + .sp-who + .sp-asked {
+  margin-top: 12px;
+}
+
 .sp-earlier {
-  padding: 20px 0;
-  border-top: 1px solid var(--border);
+  padding-bottom: 28px;
 }
 
-.sp-earlier:first-of-type {
-  border-top: 0;
+.sp-earlier + .sp-earlier {
   padding-top: 4px;
 }
 
-.sp-earlier .sp-request {
-  font-size: 14.5px;
-  line-height: 22px;
+.sp-earlier .sp-asked {
+  margin: 6px 0 16px;
 }
 
-.sp-earlier .sp-who {
-  font-size: 12px;
-  color: var(--text-tertiary);
-  margin-bottom: 4px;
-}
-
-.sp-earlier .sp-part {
-  color: var(--text-secondary);
+.sp-earlier > .sp-who {
+  margin-top: 12px;
 }
 
 .sp-answer {
   margin-top: 12px;
+  font-size: var(--text-l);
+  line-height: 24px;
+  overflow-wrap: anywhere;
 }
 
 .sp-whole-answer {
-  margin-top: 8px;
-  color: var(--text-secondary);
-}
-
-.sp-whole-answer > summary {
-  font-size: 12.5px;
-  line-height: 19px;
-  padding-left: 14px;
-}
-
-.sp-whole-answer > summary::before {
-  left: 0;
-}
-
-.sp-whole-answer[open],
-.sp-whole-answer[open] .sp-part {
-  color: var(--text);
-}
-
-.sp-done {
-  display: inline-block;
-  max-width: 100%;
-  margin-top: 12px;
-  padding: 5px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 18px;
-}
-
-.sp-done code {
-  font-size: inherit;
-}
-
-.sp-older > summary {
-  color: var(--text-secondary);
-  padding: 6px 0 6px 14px;
-}
-
-.sp-older > summary::before {
-  left: 0;
-  top: 13px;
-}
-
-.sp-older > .sp-older > .sp-earlier {
-  margin: 4px 0 12px;
-}
-
-/* Explanation lanes */
-.sp-why {
-  margin-top: 26px;
-  padding-top: 20px;
-  border-top: 1px solid var(--border);
-}
-
-.sp-why > p {
   margin-top: 10px;
 }
 
-.sp-why > h2 + p,
-.sp-why > .sp-note + p {
-  margin-top: 4px;
+.sp-whole-answer > summary {
+  width: max-content;
+  max-width: 100%;
+  padding: 0 9px;
+  border-radius: var(--r-small);
+  background: var(--wash);
+  color: var(--ink-2);
+  font-size: var(--text-s);
+  line-height: 24px;
+  transition:
+    background-color var(--fast),
+    color var(--fast);
 }
 
-.sp-lanes {
-  --sp-between: 28px;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0 var(--sp-between);
-  margin-top: 12px;
+.sp-whole-answer > summary:hover {
+  background: var(--wash-2);
+  color: var(--ink);
 }
 
-.sp-lanes > div,
-.sp-chain {
-  position: relative;
-  padding: 0 0 14px 20px;
-  font-size: 13.5px;
+.sp-whole-answer > summary + * {
+  margin-top: 14px;
+}
+
+.sp-done {
+  margin-top: 14px;
+  color: var(--ink-3);
+  line-height: 19px;
+}
+
+.sp-done > p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+}
+
+.sp-older > summary {
+  margin: 0 -10px;
+  padding: 5px 10px;
+  border-radius: var(--r-ctrl);
+  color: var(--ink-2);
   line-height: 20px;
+  transition:
+    background-color var(--fast),
+    color var(--fast);
 }
 
-.sp-chain {
-  padding-bottom: 0;
-}
-
-.sp-lanes > div::before,
-.sp-chain::before {
-  position: absolute;
-  top: 10px;
-  bottom: 0;
-  left: 3px;
-  border-left: 1px solid var(--border-strong);
-  content: "";
-}
-
-.sp-lanes li,
-.sp-chain li {
-  position: relative;
-  padding-top: 5px;
-}
-
-.sp-lanes li::before,
-.sp-chain li::before {
-  position: absolute;
-  top: 12px;
-  left: -20px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--text);
-  content: "";
-}
-
-.sp-lanes.is-joined > div:last-child::after {
-  position: absolute;
-  right: calc(100% - 4px);
-  bottom: 0;
-  left: calc(3px - 100% - var(--sp-between));
-  height: 12px;
-  border: solid var(--border-strong);
-  border-width: 0 1px 1px 0;
-  border-radius: 0 0 10px;
-  content: "";
-}
-
-.sp-lanes.is-joined > div:last-child::before {
-  bottom: 10px;
-}
-
-.sp-lanes + .sp-chain::before {
-  top: 0;
-}
-
-.sp-chain::before {
-  bottom: 11px;
-}
-
-.sp-lanes.is-ways {
-  margin-top: 20px;
-}
-
-.sp-lanes .is-off,
-.sp-lanes .is-off b {
-  color: var(--text-secondary);
-}
-
-.sp-lanes .is-off li::before {
-  background: var(--border-strong);
-}
-
-/* Flat hairline ledger for Files & Activity */
-.sp-record {
+.sp-before > details > .sp-older > summary {
   margin-top: 8px;
-  padding: 0;
-  border: 0;
-  background: transparent;
 }
 
-.sp-record :is(.sp-fold, .sp-file) + :is(.sp-fold, .sp-file) {
-  border-top: 1px solid var(--border);
+.sp-older > summary:hover {
+  background: var(--wash);
+  color: var(--ink);
 }
 
-.sp-record .sp-label {
-  margin: 18px 0 6px;
-  color: var(--text-tertiary);
-  font-size: 11.5px;
+.sp-older > .sp-older {
+  margin-left: 14px;
+}
+
+/* The steps, in the record */
+.sp-way h2 {
+  font-size: inherit;
+}
+
+.sp-steps {
+  padding: 4px 8px 14px;
+}
+
+.sp-inside.sp-steps > .sp-note {
+  margin: 0 0 6px;
+  padding: 0 0 0 42px;
+  color: var(--ink-3);
+}
+
+.sp-steps > .sp-press,
+.sp-turn > .sp-press {
+  margin-top: 6px;
+}
+
+.sp-steps .sp-day {
+  margin-top: 10px;
+}
+
+:is(.sp-step, .sp-turn) > summary {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
+  align-items: baseline;
+  margin: 0 -8px;
+  padding: 6px 8px;
+  border-radius: var(--r-ctrl);
+  color: var(--ink-2);
+  line-height: 20px;
+  transition:
+    background-color var(--fast),
+    color var(--fast);
+}
+
+:is(.sp-step, .sp-turn) > summary:hover,
+:is(.sp-step, .sp-turn)[open] > summary {
+  background: var(--wash);
+  color: var(--ink);
+}
+
+:is(.sp-step, .sp-said, .sp-turn) time {
+  color: var(--ink-3);
+  font-size: var(--text-s);
+}
+
+.sp-turn {
+  margin-top: 10px;
+}
+
+.sp-turn > summary {
+  color: var(--ink);
   font-weight: 500;
 }
 
-.sp-record > .sp-label:first-child,
-.sp-further > summary + .sp-label {
-  margin-top: 4px;
+.sp-turn > summary > :is(time, .sp-is) {
+  font-weight: 400;
 }
 
-.sp-record .sp-fold > summary {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 4px 9px 18px;
-  border-radius: 5px;
-  transition: background-color var(--motion-fast) var(--ease);
-}
-
-.sp-record .sp-fold > summary:hover {
-  background: var(--hover-row-bg);
-}
-
-.sp-record .sp-fold > summary::before {
-  top: 15px;
-  left: 4px;
-}
-
-.sp-record .sp-fold[open] > :last-child {
-  margin-bottom: 12px;
-}
-
-:is(.sp-record, .sp-turn) :is(.sp-path, .sp-what) {
-  flex: 1;
+.sp-what {
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A path or a flag stays in one piece, unless it is longer than the line. */
+.sp-what .sp-whole {
+  display: inline-block;
+  max-width: 100%;
+  white-space: normal;
 }
 
 .sp-is {
-  flex: none;
-  max-width: 45%;
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 18px;
+  max-width: 220px;
+  padding-left: 12px;
+  color: var(--ink-3);
+  font-size: var(--text-s);
   text-align: end;
 }
 
@@ -330,208 +211,148 @@
   display: none;
 }
 
-.sp-file .sp-path,
-p.sp-file code {
-  font-size: 12.5px;
-  line-height: 19px;
-}
-
-.sp-file .sp-count {
-  flex: none;
-  min-width: 72px;
-  text-align: end;
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
-.sp-diff-add {
-  color: var(--ok);
-}
-
-.sp-diff-del {
-  color: var(--danger);
-}
-
-p.sp-file {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 4px 8px 18px;
-}
-
-p.sp-file .sp-go {
-  flex: 1;
-}
-
-.sp-file .sp-note {
-  margin-top: 4px;
-}
-
-.sp-batch > summary .sp-path > span {
-  font-family: var(--font-sans);
-}
-
-.sp-batch > .sp-file {
-  margin-left: 16px;
-}
-
-.sp-further > summary,
-.sp-outside > summary {
-  color: var(--text-secondary);
-  font-size: 12.5px;
-}
-
-/* Activity timeline */
-.sp-way > summary {
-  padding-left: 16px;
-}
-
-.sp-way > summary::before {
-  left: 0;
-  top: 8px;
-}
-
-.sp-way > summary > :is(h2, .sp-note) {
-  display: inline;
-}
-
-.sp-way > summary > .sp-note {
-  margin-left: 6px;
-}
-
-.sp-way > .sp-note {
-  margin-top: 6px;
-}
-
-.sp-way .sp-day {
-  margin-top: 20px;
-  color: var(--text-tertiary);
-  font-size: 11.5px;
-  font-weight: 500;
-}
-
-.sp-step > summary {
-  font-size: 13px;
-  line-height: 19px;
-}
-
-:is(.sp-step, .sp-said, .sp-turn) time {
-  flex: none;
-  width: 40px;
-  color: var(--text-tertiary);
-  font-size: 12px;
-  font-weight: 400;
-}
-
-.sp-quiet > summary .sp-what {
-  color: var(--text-secondary);
+.sp-quiet:not([open]) > summary > .sp-what {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.sp-quiet[open] > summary .sp-what {
-  white-space: normal;
+.sp-quiet:not([open]) > summary .sp-whole {
+  display: inline;
+  white-space: nowrap;
 }
 
-.sp-step > pre {
-  max-height: 320px;
-  margin-top: 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-subtle);
-  overflow: auto;
+.sp-step > :not(summary, .sp-step) {
+  margin: 6px 0 0 42px;
 }
 
-.sp-step > .sp-out-text {
-  margin-top: 6px;
-  color: var(--text-secondary);
+.sp-step[open] {
+  padding-bottom: 10px;
 }
 
 .sp-step > .sp-step {
-  margin-left: 18px;
-  border-left: 1px solid var(--border);
-  padding-left: 10px;
+  margin-left: 24px;
+}
+
+.sp-step > pre,
+.sp-step > .sp-diff,
+.sp-report {
+  max-height: 320px;
+  padding: 9px 12px;
+  border-radius: var(--r-inner);
+  background: var(--sheet);
+  box-shadow: var(--rim);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.sp-step > .sp-diff {
+  padding-right: 0;
+  padding-left: 0;
 }
 
 .sp-report {
-  margin: 6px 0 10px 18px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-subtle);
-  font-size: 13px;
   line-height: 20px;
 }
 
-.sp-report > .sp-part:first-child {
-  margin-top: 0;
-}
-
 .sp-said {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  align-items: baseline;
+  margin: 8px 0;
+  color: var(--ink);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+/* The question to another agent, and what it answered */
+.sp-ask {
+  margin-top: 28px;
+  padding: 15px 16px 16px;
+  border-radius: var(--r-inner);
+  box-shadow: inset 0 0 0 1px var(--seam-2);
+}
+
+.sp-ask .sp-state {
   display: flex;
-  gap: 12px;
-  margin: 14px 0;
-  padding-left: 4px;
-}
-
-.sp-said > div {
-  flex: 1;
-  min-width: 0;
-}
-
-.sp-said .sp-part:first-child {
-  margin-top: 0;
-}
-
-.sp-turn {
-  margin-top: 16px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-
-.sp-turn > summary {
-  display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 10px;
-  padding-left: 16px;
-  font-weight: 500;
 }
 
-.sp-turn > summary::before {
-  left: 0;
-  top: 7px;
+.sp-ask .sp-state + .sp-note {
+  margin-top: 10px;
 }
 
-.sp-turn .sp-is {
+.sp-ask .sp-limit {
+  margin-top: 2px;
+}
+
+.sp-heard {
+  margin-top: 12px;
+  font-size: var(--text-l);
+  line-height: 24px;
+  overflow-wrap: anywhere;
+}
+
+/* Words that not everybody knows */
+.sp-words {
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--seam);
+  color: var(--ink-2);
+  line-height: 19px;
+}
+
+.sp-words h2 {
   font-weight: 400;
 }
 
+.sp-words dl > div {
+  margin-top: 6px;
+}
+
+.sp-words :is(dt, dd) {
+  display: inline;
+}
+
+.sp-words dt {
+  margin-right: 4px;
+  color: var(--ink);
+}
+
+.sp-words .sp-press {
+  margin-top: 10px;
+}
+
+.sp-unwritten {
+  margin-top: 28px;
+  color: var(--ink-3);
+}
+
 @media (max-width: 899px) {
-  .sp-below .sp-press + .sp-press {
-    margin-left: 0;
+  .sp-before > details > summary,
+  .sp-whole-answer > summary {
+    line-height: 36px;
   }
 
-  :is(.sp-record .sp-step, .sp-turn) > summary {
-    display: grid;
-    grid-template-columns: 40px minmax(0, 1fr);
-    gap: 2px 10px;
+  .sp-older > summary {
+    padding: 8px 10px;
   }
 
-  :is(.sp-step, .sp-turn) > summary > .sp-is {
-    grid-column: 2;
-    max-width: none;
-    text-align: start;
+  :is(.sp-step, .sp-turn) > summary {
+    padding: 8px;
   }
 
-  :is(.sp-batch > .sp-file, .sp-step > .sp-step) {
-    margin-left: 8px;
+  .sp-is {
+    max-width: 130px;
   }
 }
 
-@media (max-width: 479px) {
-  .sp-lanes:not(.is-joined) {
-    grid-template-columns: 1fr;
+@media (forced-colors: active) {
+  .sp-ask,
+  .sp-report,
+  .sp-step > pre {
+    border: 1px solid;
   }
 }

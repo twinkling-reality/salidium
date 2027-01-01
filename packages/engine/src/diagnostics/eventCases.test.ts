@@ -29,7 +29,7 @@ it('a case beside events that are sent is named when nobody sends it', async () 
   const send = `export function all(bus: { emit(name: string, data: unknown): void }): void {\n${sent.map((n) => `  bus.emit('${n}', {});\n`).join('')}}\n`;
   expect(
     await unmatched({ 'src/bus.ts': send, 'src/orders.ts': cases([...sent, 'order_payed']) }),
-  ).toEqual(['Unmatched bridge consumer: event:order_payed']);
+  ).toEqual(['Called but not found (bridge): event:order_payed']);
 });
 
 it('a class of code with a `prototype` is no gRPC client', async () => {

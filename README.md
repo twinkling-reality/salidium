@@ -13,7 +13,7 @@ npx salidium
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="apps/site/public/walkthrough-dark.gif">
-  <img src="apps/site/public/walkthrough-light.gif" alt="Salidium in use, in four pictures: the page of a session with the request, the agent's answer and a shaded box that says 118 tests passed and stripe.ts changed after them; the changed lines of that file; the output of the test run; and another session, in which 3 tests failed.">
+  <img src="apps/site/public/walkthrough-light.gif" alt="Salidium in use, in four pictures: the page of a session with a drawing of why and how the work was done, and beside it the record, which says that 2 files changed after the tests passed; the changed lines of one of these files; the test run that came before; and another session, in which 3 of 211 tests failed.">
 </picture>
 
 Salidium is [MIT-licensed](LICENSE), open source, and local-first. The event store and the interface
@@ -22,7 +22,7 @@ explanation of why and how the work was done. This is off until you turn it on, 
 asks. It sends a bounded, redacted excerpt through your installed agent CLI, which may contact its
 provider.
 
-Salidium does not decide whether the work is complete or correct. For that, **Ask another agent** on
+Salidium does not decide whether the work is complete or correct. For that, **Ask Another Agent** on
 the page of a session starts a second agent in your own Claude Code. It compares the files with your
 request and can change nothing. It starts only when you press the button, sends the conversation and
 the files it reads to Anthropic, and counts toward your usage. The button is there for sessions of
@@ -40,7 +40,7 @@ adding telemetry or a cloud dependency.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="apps/site/public/report-dark.png">
-  <img src="apps/site/public/report-light.png" alt="The page of one session: the request at the top, below it the agent's answer, a written explanation and the changed files, and beside them a shaded box with what Salidium recorded: 118 tests passed, two files changed after that run, the branch and the commit.">
+  <img src="apps/site/public/report-light.png" alt="The page of one session: a generated explanation with a drawing of why and how at the top, below it the request and the agent's answer, and beside them what Salidium recorded, by time: two files changed, 118 tests passed, two more files changed after that run, and the commit.">
 </picture>
 
 Supported agents: Claude Code and Codex. Node.js 24 or newer is required. On first run Salidium
@@ -56,7 +56,7 @@ selection, and coding-agent guardrails:
 
 | Command | Purpose |
 | --- | --- |
-| `salidium explore .` | Open the interactive `#/explore` layered architecture canvas (`Cmd+K` / `/` search and live watch). |
+| `salidium explore .` | Open the project in the interface, as a map of its parts that stays current while you edit. |
 | `salidium review . --base=HEAD~1 --format=sarif` | Run structural change review over working-tree edits or commit ranges with SARIF 2.1.0 output. |
 | `salidium verify . --base=HEAD~1 --fail-on-invariant --fail-on-dataflow` | Unified verification combining `ChangeReview`, `InvariantRegistry`, the search for data flows, and `AffectedTests` (add `--run-tests` to run `provedTests` only via a strict runner allowlist). Exit code 3 means that an edit, a rule or a test was left out. |
 | `salidium diagnostics .` | List what is worth a look: extension points, contracts, soundness, churn, test gaps, exports that nothing seems to use, and data flows from a request to a dangerous call. A search by name, not a proof. |
@@ -70,10 +70,10 @@ selection, and coding-agent guardrails:
   around it. It can miss a call that is made in another way, and it says so. The compiler index for
   TypeScript and JavaScript is not part of the npm package yet. `--precise` uses a SCIP index when
   you built one, and says when there is nothing better than names.
-- **Interactive `#/explore` web interface:** Depth 0..3 layered architecture canvas with `Cmd+K` / `/`
-  Jump Palette, data flows step by step (`sql`, `shell`, `fs-path`, `raw-html`,
-  `ssrf`, `dynamic-exec`, `open-redirect`) with one-click Depth 3 `context.pack` pinning, Affected Tests & Export bar,
-  and bidirectional Session <-> Architecture cross-navigation in Drift Studio.
+- **A project in the interface (`#/explore`):** a map of its parts, each above what it uses, what your
+  uncommitted edits can reach and which tests they affect, findings, data flows step by step (`sql`,
+  `shell`, `fs-path`, `raw-html`, `ssrf`, `dynamic-exec`, `open-redirect`), and which recorded sessions
+  changed which parts. `Cmd+K` finds a part, a file or a function.
 - **Read-only local MCP server (`salidium mcp`):** exposes 13 path-scrubbed, `TrustZone`-isolated
   engine tools (`graph_overview`, `graph_expand`, `graph_trace`, `context_pack`, `change_review`,
   `check_patch`, `verify_change`, `export_constraints`, `repo_diagnostics`, `affected_tests`,

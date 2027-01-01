@@ -9,6 +9,7 @@
  * - Depth 3: Exact code slices via reusable `context.pack`.
  * - Stateless `ComprehensionLens`: audience/reference/plain framing with mandatory 1:1 dual-label binding.
  */
+
 import { performance } from 'node:perf_hooks';
 import {
   type ArchitectureView,
@@ -37,6 +38,7 @@ import { firstNames, unreadNames } from '../precise/notes.ts';
 import type { OpenSnapshot } from '../repo/snapshot.ts';
 import { isOverlaidSnapshot } from '../repo/working-tree.ts';
 import type { Decl, SymbolIndex } from '../symbols/symbols.ts';
+import { counted } from '../util/counted.ts';
 import {
   analyzeTransitiveImpact,
   type ImpactDirection,
@@ -194,6 +196,8 @@ export interface GraphOverviewResult {
   edges: readonly GraphEdge[];
   projected?: DualBoundLabel[];
   architectureView?: ArchitectureView;
+  /** So many smaller parts of the repository are not among `subsystems`. */
+  moreSubsystems?: number;
   leftOut?: LeftOut;
   elapsedMs: number;
 }
@@ -472,14 +476,12 @@ function leftOutOf(
   const code = [...unreadIn({ files: [], dropped: gone }), ...unreadEdits(edits)];
   const otherFiles = gone.length + edits.length - code.length;
   if (code.length + otherFiles === 0) return undefined;
-  const count = (n: number, one: string): string =>
-    `${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : 's'}`;
   const parts = [
     ...(code.length > 0
-      ? [`${count(code.length, 'file')} that may hold code (${unreadNames(code)})`]
+      ? [`${counted(code.length, 'file')} that may hold code (${unreadNames(code)})`]
       : []),
     ...(otherFiles > 0
-      ? [`${count(otherFiles, 'other file')}, such as pictures and settings`]
+      ? [`${counted(otherFiles, 'other file')}, such as pictures and settings`]
       : []),
   ];
   return {
@@ -1037,6 +1039,7 @@ export function graphOverview(
         }
       : undefined;
 
+  const more = graph.archMap.totalModules - graph.archMap.modules.length;
   return {
     sourceId: graph.sourceId,
     commit: graph.commit,
@@ -1046,6 +1049,7 @@ export function graphOverview(
     edges: graph.edges,
     ...(projected ? { projected } : {}),
     ...(architectureView ? { architectureView } : {}),
+    ...(more > 0 ? { moreSubsystems: more } : {}),
     ...(graph.leftOut ? { leftOut: graph.leftOut } : {}),
     elapsedMs: Math.round((performance.now() - started) * 100) / 100,
   };

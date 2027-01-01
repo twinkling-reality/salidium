@@ -1,8 +1,8 @@
-import { LABELS } from '../../packages/core/dist/facts/index.js';
 import {
   listCompanionCredentials,
   revokeCompanionCredential,
 } from '../../packages/daemon/dist/index.js';
+import { NAMES } from '../../packages/ui/src/components/names.ts';
 import { expect, openAddress, test } from './fixtures.ts';
 import { pairDevice } from './pairedDevice.ts';
 
@@ -31,8 +31,9 @@ test('a paired tablet reads the list and a session at every size, and changes no
     await expect(row).toBeVisible();
     // The key goes out of the address.
     expect(new URL(page.url()).hash).toBe('#/');
-    const badge = page.getByTestId('companion-realm-badge');
-    await expect(badge).toHaveText(LABELS.readOnly);
+    // The list says it, and a page beside which no list stands.
+    const badge = page.getByTestId('companion-realm-badge').filter({ visible: true });
+    await expect(badge).toHaveText(NAMES.readOnly);
 
     await row.tap();
     const hero = page.locator('main .sp-hero');
@@ -44,34 +45,43 @@ test('a paired tablet reads the list and a session at every size, and changes no
       [320, 568],
     ] as const) {
       await page.setViewportSize({ width, height });
-      await expect(badge).toBeVisible();
+      // While the window changes its size there are two for a moment.
+      await expect(badge).toHaveCount(1);
       await expect(hero).toBeVisible();
       await expect(title).toHaveText('Improve checkout safeguards');
-      await expect(page.getByRole('button', { name: LABELS.putAway, exact: true })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: NAMES.archive, exact: true })).toHaveCount(0);
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
       ).toBeLessThanOrEqual(0);
       const bar = await page
-        .locator('.sp-topbar-row')
-        .first()
+        .locator('.sp-top:visible')
+        .last()
         .evaluate((el) => ({
           scrollWidth: el.scrollWidth,
           clientWidth: el.clientWidth,
         }));
       expect(bar.scrollWidth, `bar overflow at ${width}px`).toBeLessThanOrEqual(bar.clientWidth);
     }
-    await page.getByRole('tab', { name: /Checks/ }).tap();
-    await expect(page.locator('main .sp-facts')).toBeVisible();
+    await page.locator('.sp-record .sp-finding').tap();
+    await expect(page.locator('.sp-record .sp-track')).toBeVisible();
+
+    const details = page.getByRole('button', { name: NAMES.details, exact: true });
+    await details.tap();
+    await expect(page.getByRole('button', { name: NAMES.copySummary, exact: true })).toBeVisible();
+    for (const name of [NAMES.archive, NAMES.delete, NAMES.askAnother])
+      await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
 
     // The Explorer reads the folders of this computer. No way leads there, also not its address.
-    const more = page.getByRole('button', { name: LABELS.more, exact: true });
-    await more.tap();
-    await expect(page.getByRole('menuitem', { name: LABELS.settings })).toBeVisible();
-    for (const name of [LABELS.explorer, LABELS.delete])
-      await expect(page.getByRole('menuitem', { name })).toHaveCount(0);
-    await page.getByRole('menuitem', { name: LABELS.settings }).tap();
+    await expect(page.locator(`[title="${NAMES.openCode}"]`)).toHaveCount(0);
+    await page.getByRole('link', { name: NAMES.showList, exact: true }).tap();
+    await expect(row).toBeVisible();
+    await expect(page.locator(`[title="${NAMES.openCode}"]`)).toHaveCount(0);
+    await page.getByRole('button', { name: NAMES.settings, exact: true }).tap();
     await expect(page.locator('.sp-panel')).toContainText('Appearance');
-    await expect(page.getByRole('button', { name: 'Storage', exact: true })).toHaveCount(0);
+    // What Salidium does on that computer is not changed from here.
+    for (const place of ['recording', 'agents', 'storage', 'alerts', 'usage'])
+      await expect(page.locator(`[data-into="${place}"]`)).toHaveCount(0);
     await page.keyboard.press('Escape');
     await page.evaluate(() => {
       window.location.hash = '#/explore';

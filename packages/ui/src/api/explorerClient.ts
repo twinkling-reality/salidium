@@ -87,6 +87,8 @@ export interface GraphOverviewDto {
   subsystems: GraphSubsystemDto[];
   edges: GraphEdgeDto[];
   projected?: DualBoundLabelDto[];
+  /** So many smaller parts are not among `subsystems`. */
+  moreSubsystems?: number;
   /** Files that no number of the overview counts. */
   leftOut?: { codeFiles: number; otherFiles: number; text: string };
   elapsedMs: number;
@@ -546,17 +548,6 @@ export interface RepoDiagnosticsDto {
     unprovedCount: number;
     items: UnreferencedExportItemDto[];
   };
-}
-
-/** These say what the code is like. They are no fault, however many there are. */
-const DESCRIBES_CODE = ['complexity-churn-hub', 'unreferenced-export', 'extension-point'];
-
-/** How many findings a person should look at: all but those that only describe the code. */
-export function findingsToLookAt({ summary }: Pick<RepoDiagnosticsDto, 'summary'>): number {
-  return DESCRIBES_CODE.reduce(
-    (left, category) => left - (summary.byCategory[category] ?? 0),
-    summary.totalFindings,
-  );
 }
 
 export interface DriftSnapshotDto {
@@ -1101,10 +1092,4 @@ export class ExplorerClient {
       controller.abort();
     };
   }
-}
-
-export function formatLocShort(loc: Loc): string {
-  return loc.startLine === loc.endLine
-    ? `${loc.path}:${loc.startLine}`
-    : `${loc.path}:${loc.startLine}-${loc.endLine}`;
 }

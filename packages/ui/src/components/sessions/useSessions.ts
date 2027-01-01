@@ -1,5 +1,5 @@
 import { isOwnSummary } from '@salidium/core';
-import { ROW_GROUPS, type RowGroup, rowGroup } from '@salidium/core/facts';
+import { projectFolder, ROW_GROUPS, type RowGroup, rowGroup } from '@salidium/core/facts';
 import {
   type Found,
   ROW_VERSION,
@@ -307,30 +307,8 @@ export function projectOf({ worktree, repoRoot, cwd }: SessionSummary): {
   name: string;
   root: string;
 } {
-  const root = worktree?.mainRoot ?? repoRoot ?? cwd;
+  const root = worktree?.mainRoot ?? projectFolder(repoRoot ?? cwd);
   return { name: root.slice(root.lastIndexOf('/') + 1), root };
-}
-
-/**
- * How these projects are called in one list: by the name of their folder, and where several have the
- * same one, with as much of the path before it as tells them apart. Editors name their tabs so.
- */
-export function namesOf(roots: ReadonlySet<string>): ReadonlyMap<string, string> {
-  const same = new Map<string, string[]>();
-  for (const root of roots) {
-    const name = root.slice(root.lastIndexOf('/') + 1);
-    same.set(name, [...(same.get(name) ?? []), root]);
-  }
-  const names = new Map<string, string>();
-  for (const all of same.values())
-    for (const root of all) {
-      let at = root.lastIndexOf('/');
-      const isShared = () =>
-        all.some((one) => one !== root && `/${one}`.endsWith(`/${root.slice(at + 1)}`));
-      while (at >= 0 && isShared()) at = at > 0 ? root.lastIndexOf('/', at - 1) : -1;
-      names.set(root, root.slice(at + 1));
-    }
-  return names;
 }
 
 /** When something last happened in a session. */
@@ -448,10 +426,4 @@ export function useGroups(now: number): Group[] {
     known = { from, groups: arrange(list, pressed, now, held) };
   }
   return known?.groups ?? [];
-}
-
-/** The sessions in the order in which the list shows them. Those that were put away come last. */
-export function useSessions(): SessionSummary[] {
-  const now = (known?.from[3] as number | undefined) ?? Date.now();
-  return useGroups(now).flatMap(({ list }) => list.map(({ session }) => session));
 }

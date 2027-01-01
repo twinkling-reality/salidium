@@ -44,6 +44,9 @@ function madeIn(path: string): Tree | undefined {
   return root && main ? { root, main } : undefined;
 }
 
+/** The folder of the project, also of a copy of it that an agent made and whose main one is not recorded. */
+export const projectFolder = (path: string): string => madeIn(path)?.main ?? path;
+
 /**
  * Whether something took place outside of the working tree of which the page tells. `other`: its root,
  * when that is another one than the session took place in.

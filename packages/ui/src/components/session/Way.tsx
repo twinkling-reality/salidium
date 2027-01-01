@@ -1,4 +1,4 @@
-import { LABELS, near, opening, plain } from '@salidium/core/facts';
+import { near, opening, plain } from '@salidium/core/facts';
 import type {
   PageTurn,
   SessionPage,
@@ -10,11 +10,21 @@ import type {
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { useAppStore } from '../../store/appStore.ts';
+import { Icon } from '../Icon.tsx';
+import { NAMES } from '../names.ts';
 import { Told } from './Answer.tsx';
 import type { Requests } from './Earlier.tsx';
-import { Fold, goTo, notDone, placeOf, Recorded, Soft, say, Time, useAround } from './parts.tsx';
+import { goTo, notDone, placeOf, Recorded, Soft, say, Time, Unseen, useAround } from './parts.tsx';
 import { written } from './Quoted.tsx';
 import { Helper, isGone, isOpen, marksOf, Quiet, Step } from './Step.tsx';
+
+/** The press that opens the menu in which all steps are asked for. */
+const DETAILS = '.sp-details > button';
+/** The keyboard is in no part of the page that can be seen. */
+const isNowhere = () => {
+  const at = document.activeElement;
+  return !at || at === document.body || at.closest(`#${placeOf.way}`) !== null;
+};
 
 /** A step to which a press leads. */
 export const useWanted = create<{ step?: string; turn?: string; helper?: WayHelper }>(() => ({}));
@@ -199,7 +209,7 @@ function Items({
   sought?: WayHelper;
 }) {
   return (
-    <Recorded className="sp-record">
+    <Recorded className="sp-ledger">
       {items.map((item) => {
         if (Array.isArray(item))
           return <Quiet key={`${item[0]?.id} on`} page={page} steps={item} working={working} />;
@@ -360,18 +370,13 @@ function Request({
   );
 }
 
-/** The way from the request to the answer, by request. */
-export function Way({
-  page,
-  requests,
-  autoOpen = false,
-}: {
-  page: SessionPage;
-  requests: Requests;
-  autoOpen?: boolean;
-}) {
+/**
+ * The way from the request to the answer, by request. It stands in the record once somebody asked
+ * for it, and goes again when it is closed.
+ */
+export function Way({ page, requests }: { page: SessionPage; requests: Requests }) {
   const { client } = useAround();
-  const [opened, setOpened] = useState(autoOpen ? 1 : 0);
+  const [opened, setOpened] = useState(0);
   const { step, turn } = useWanted();
   const { turns, older, load } = requests;
 
@@ -438,28 +443,26 @@ export function Way({
       )}
     </>
   );
-  if (autoOpen) {
-    return (
-      <section id={placeOf.way} className="sp-way">
-        <h2>{LABELS.way}</h2>
-        <p className="sp-note">{what}</p>
-        {body}
-      </section>
-    );
-  }
   return (
-    <section id={placeOf.way}>
-      <Fold
-        className="sp-way"
-        onOpen={() => setOpened((n) => n + 1)}
-        summary={
-          <>
-            <h2>{LABELS.way}</h2> <span className="sp-note">{what}</span>
-          </>
-        }
+    <section id={placeOf.way} className="sp-all" aria-label={NAMES.allSteps}>
+      <details
+        className="sp-ln-of is-wide sp-way"
+        onToggle={({ currentTarget: steps }) => {
+          if (steps.open) setOpened((n) => n + 1);
+          // Closed it is gone, so the keyboard goes back to where it was asked for.
+          else if (isNowhere())
+            steps.closest('.sp-record')?.querySelector<HTMLElement>(DETAILS)?.focus();
+        }}
       >
-        {body}
-      </Fold>
+        <summary className="sp-ln is-text">
+          <span className="sp-ln-time" /> <h2 className="sp-ln-name">{NAMES.allSteps}</h2>
+          <Icon name="close" />
+        </summary>
+        <div className="sp-inside sp-steps">
+          <Unseen>{`${what}. `}</Unseen>
+          {body}
+        </div>
+      </details>
     </section>
   );
 }
