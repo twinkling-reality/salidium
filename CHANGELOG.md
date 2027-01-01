@@ -37,6 +37,8 @@ sessions this can take half an hour, and the pages answer meanwhile.
   **History** and **Compare**. The map shows each part above what it uses.
 - The map says how many smaller parts it leaves out.
 - When a project cannot be read, the page says why and what to do.
+- On a Mac the list of projects answers in less than half the time, because Salidium starts Git itself and
+  not the program of Apple that looks for it first.
 - Findings, rules for an agent and the topics of a comparison are written in plainer words.
   `salidium diagnostics`, `salidium review` and the tools for agents print the same ones.
 

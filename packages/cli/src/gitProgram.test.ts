@@ -1,4 +1,5 @@
 /** The engine cannot use the rule of adapter-kit, so it has its own. The two must agree. */
+import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   chownSync,
@@ -12,7 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { resolveTrustedExecutable } from '@salidium/adapter-kit';
-import { findGit } from '@salidium/engine';
+import { findGit, gitOfTools } from '@salidium/engine';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const made: string[] = [];
@@ -129,5 +130,40 @@ describe.skipIf(process.platform === 'win32')('the git that the engine starts', 
     expect(chosen(at, [join(at.home, 'nothing')])).toEqual({
       why: 'Salidium needs git, and there is none in the PATH. Install git with the package manager of your system or from git-scm.com, and run this again.',
     });
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('the git of the developer tools on a Mac', () => {
+  const mine = process.getuid?.() ?? 0;
+
+  it('is the one that was chosen, and the first usual one when none was', () => {
+    const at = place();
+    const [chosen, usual] = [join(at.home, 'chosen'), join(at.home, 'usual')];
+    const own = git(join(usual, 'usr', 'bin'));
+    expect(gitOfTools([chosen, usual], mine)).toBe(own);
+    // Nothing else is taken when git is missing in the tools that were chosen.
+    mkdirSync(chosen);
+    expect(gitOfTools([chosen, usual], mine)).toBeUndefined();
+    expect(gitOfTools([join(chosen, 'no')], mine)).toBeUndefined();
+  });
+
+  it('is not started when somebody else can change it', () => {
+    const at = place();
+    const tools = join(at.home, 'tools');
+    const own = git(join(tools, 'usr', 'bin'));
+    expect(gitOfTools([tools], mine + 1)).toBeUndefined();
+    chmodSync(own, 0o775);
+    expect(gitOfTools([tools], mine)).toBeUndefined();
+    chmodSync(own, 0o755);
+    chmodSync(join(tools, 'usr', 'bin'), 0o777);
+    expect(gitOfTools([tools], mine)).toBeUndefined();
+  });
+
+  it.skipIf(process.platform !== 'darwin')('is the same program that /usr/bin/git starts', () => {
+    const [direct, asked] = [gitOfTools(), '/usr/bin/git'];
+    if (!direct) return;
+    const at = (program: string) =>
+      execFileSync(program, ['--exec-path'], { env: {}, encoding: 'utf8' });
+    expect(at(direct)).toBe(at(asked));
   });
 });
