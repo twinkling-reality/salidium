@@ -754,11 +754,6 @@
   box-shadow: var(--cta-primary-shadow-hover);
 }
 
-.cta-apple-icon {
-  margin-top: -1px;
-  flex-shrink: 0;
-}
-
 .cta-pill--cli {
   gap: 8px;
   padding: 0 6px 0 15px;
