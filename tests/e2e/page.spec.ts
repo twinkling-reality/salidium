@@ -45,6 +45,8 @@ const inDetails = (page: Page, name: string) => press(details(page), name);
 
 /** On a narrow window the record is one line over the words. A press brings out the rest. */
 async function bringOut(page: Page) {
+  // A new browser asks first whether the setup is due, and the page comes after the answer.
+  await expect(record(page)).toBeAttached();
   const line = page.locator('.sp-finding[aria-expanded="false"]');
   if (await line.isVisible()) await line.click();
 }
