@@ -7,7 +7,7 @@ export const COMING_PAGES: RawPage[] = [
     title: "Salidium Live",
     summary: "A floating window for macOS. It is not released, so there is nothing to download yet.",
     blocks: [
-      note("Not in 0.11. Salidium Live is being built, and no command or download exists for it yet."),
+      note("Not in 0.12. Salidium Live is being built, and no command or download exists for it yet."),
       p(
         "Salidium Live is a floating window for macOS. You ask a question about your code, and the answer appears in that window.",
       ),
@@ -19,7 +19,7 @@ export const COMING_PAGES: RawPage[] = [
       ),
       h("What you can do today"),
       p(
-        "Version 0.11 has nothing like Live. It does something different: it shows the work of a coding agent on a page in your browser. [The session page](/docs/session-reports) explains how.",
+        "Version 0.12 has nothing like Live. It does something different: it shows the work of a coding agent on a page in your browser. [The session page](/docs/session-reports) explains how.",
       ),
     ],
   },

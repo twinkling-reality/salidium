@@ -64,8 +64,8 @@ export const START_PAGES: RawPage[] = [
           command: "npx salidium",
         },
         {
-          title: "Answer two questions",
-          body: "Salidium lists the agents it found and the settings files it wants to change, then asks if it may connect to them. Press y for yes. Next it asks whether a model may write explanations. Local only, which makes no model calls, is the default.",
+          title: "Go through the setup",
+          body: "It opens in your browser and asks one thing on each screen. Press Enter to take what is chosen, or an arrow key to choose something else.",
         },
         {
           title: "Trust the hooks in Codex",
@@ -73,9 +73,31 @@ export const START_PAGES: RawPage[] = [
         },
         {
           title: "Open a session",
-          body: "Your browser opens. Sessions from the last seven days are read in, and a new session appears when your agent starts working. Choose one in the list to open its page.",
+          body: "After the setup you see the list. Sessions from the last seven days are read in, and a new session appears when your agent starts working. Choose one to open its page.",
         },
       ]),
+      h("What the setup asks"),
+      shot(
+        "setup",
+        "The setup of Salidium at the question which agents to connect, with the settings files that get hooks.",
+      ),
+      table(
+        ["Screen", "Choice", "At first"],
+        [
+          ["Look", "Light, dark, or the same as your system.", "System"],
+          ["Agents", "Which agents Salidium connects.", "All it found"],
+          ["Background", "Whether Salidium starts when you log in.", "Start At Login"],
+          ["History", "How long sessions are kept.", "Forever"],
+          ["Explanations", "Whether a model writes why and how the work was done.", "Off"],
+        ],
+      ),
+      p("Start At Login is there only on a Mac with Apple's Command Line Tools."),
+      p(
+        "The first time, only the look changes before you press Start on the last screen. Skip Setup on the first screen connects nothing. To open the setup again, choose Setup under Help in Settings.",
+      ),
+      p(
+        "Where no browser can open, as over SSH, the terminal asks about the agents and the explanations instead. With `npx salidium --yes` nothing is asked: Salidium connects the agents it finds and keeps explanations off.",
+      ),
       h("What it changes"),
       p(
         "A hook is a command your agent runs when something happens, such as the end of a reply. Salidium uses hooks to hear about it at once.",
@@ -83,6 +105,7 @@ export const START_PAGES: RawPage[] = [
       terms([
         ["`~/.claude/settings.json`", "Gets the hook entries for Claude Code."],
         ["`~/.codex/hooks.json`", "Gets the hook entries for Codex."],
+        ["`~/Library/LaunchAgents`", "Gets two files if you choose Start At Login on a Mac."],
         ["`~/.salidium`", "A new folder for what Salidium keeps, including the small script the hooks call."],
       ]),
       p(
@@ -114,7 +137,7 @@ export const START_PAGES: RawPage[] = [
       h("Update it"),
       command("npx salidium@latest"),
       p(
-        "It takes the place of the running version and keeps your sessions, your settings and the connection to your agents. If you used version 0.9.0, read [Update from 0.9.0](/docs/update) first. Much of the interface has changed.",
+        "It takes the place of the running version, also of one that starts at login, and keeps your sessions, your settings and the connection to your agents. If you used version 0.9.0, read [Update from 0.9.0](/docs/update) first. Much of the interface has changed.",
       ),
       h("Remove it"),
       steps([
