@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { EventBuilder } from '@salidium/core/testing';
 import {
   type SetupChoices,
@@ -12,6 +13,7 @@ import {
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { type DaemonHandle, type StartDaemonOptions, startDaemon } from '../daemon.ts';
 import { storeFileSizes } from '../operations/files.ts';
+import { SqliteStore } from '../storage/sqliteStore.ts';
 import { finishSetup, setupComesUp } from './firstStart.ts';
 import { bytesPerDay } from './pace.ts';
 
@@ -178,18 +180,50 @@ it('tells what a day takes from the last seven, and nothing where nothing happen
   expect(perDay * 7).toBeLessThan(sizes?.totalBytes ?? 0);
 });
 
-it('lets others have their turn while it adds up a large store', async () => {
+it('measures a large session in places, close to all of it', async () => {
+  await start();
+  const agent = new EventBuilder('claude-code:large', new Date().toISOString());
+  const answers = Array.from({ length: 4_000 }, (_, n) =>
+    agent.message(`${n} ${'word '.repeat(20 + (n % 90) + n / 40)}`),
+  );
+  running?.registry.ingest(agent.sessionId, [agent.sessionStarted('/repo'), ...answers], {
+    cwd: '/repo',
+  });
+  running?.registry.flush(agent.sessionId);
+  const path = join(home(), 'salidium.db');
+  const store = new SqliteStore(path, { readOnly: true });
+  const parts = [...store.bytesSince(agent.sessionId, '2000')];
+  store.close();
+  const db = new DatabaseSync(path, { readOnly: true });
+  const { bytes } = db
+    .prepare(
+      `SELECT (SELECT sum(octet_length(json)) FROM events) +
+              (SELECT ifnull(sum(octet_length(json)), 0) FROM changes) +
+              (SELECT ifnull(sum(octet_length(state_json)), 0) FROM checkpoints) AS bytes`,
+    )
+    .get() as { bytes: number };
+  db.close();
+  // 20 places, the checkpoints and what was made for the pages.
+  expect(parts).toHaveLength(22);
+  const ratio = parts.reduce((sum, part) => sum + part, 0) / bytes;
+  expect(ratio).toBeGreaterThan(0.95);
+  expect(ratio).toBeLessThan(1.05);
+});
+
+it('lets others have their turn while it adds up a large session', async () => {
   let asked = 0;
   let others = 0;
   const beside = setInterval(() => {
     others += 1;
   }, 1);
   const total = await bytesPerDay({
-    sessionsSince: () => Array.from({ length: 40 }, (_, n) => `${n}`),
-    bytesSince: () => {
-      asked += 1;
-      for (const until = performance.now() + 4; performance.now() < until; );
-      return 7;
+    sessionsSince: () => ['a large one'],
+    *bytesSince() {
+      for (let part = 0; part < 40; part++) {
+        asked += 1;
+        for (const until = performance.now() + 4; performance.now() < until; );
+        yield 7;
+      }
     },
   });
   clearInterval(beside);

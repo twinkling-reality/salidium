@@ -167,6 +167,12 @@ const OWN_ZONE = '+00:00';
 const ownTime = (time: string) => time.replace(/Z$/, OWN_ZONE);
 const HASHES_TIDY_KEY = 'hashes_tidy';
 const TIDY_ROWS = 200;
+/**
+ * So many events of a session are measured at once, and in so many places. Twenty come within four
+ * percent of all of them on a real week of 545,000 events, which takes a minute to add up in turns.
+ */
+const BYTES_STEP = 50;
+const BYTES_PLACES = 20;
 const WIPE_TABLE = 'wipe_free_pages';
 const WIPE_SLICE_BYTES = 8 * 1024 * 1024;
 /** How large the write log gets before SQLite moves it into the database file and starts it again. */
@@ -728,11 +734,13 @@ export class SqliteStore implements SalidiumStore {
       sessionsSince: this.db.prepare('SELECT id FROM sessions WHERE last_event_at >= ?'),
       bytesSince: this.db.prepare(
         `SELECT (SELECT ifnull(sum(octet_length(json)), 0) FROM events
-                  WHERE session_id = ?1 AND ts >= ?2) +
+                  WHERE session_id = ?1 AND seq >= ?3 AND seq < ?4 AND ts >= ?2) +
                 (SELECT ifnull(sum(octet_length(json)), 0) FROM changes
-                  WHERE session_id = ?1 AND ts >= ?2) +
-                (SELECT ifnull(sum(octet_length(state_json)), 0) FROM checkpoints
-                  WHERE session_id = ?1 AND created_at >= ?2) AS bytes`,
+                  WHERE session_id = ?1 AND seq >= ?3 AND seq < ?4 AND ts >= ?2) AS bytes`,
+      ),
+      checkpointBytesSince: this.db.prepare(
+        `SELECT ifnull(sum(octet_length(state_json)), 0) AS bytes FROM checkpoints
+          WHERE session_id = ?1 AND created_at >= ?2`,
       ),
       retentionSources: this.db.prepare(
         `SELECT s.id, src.path, src.inode, src.byte_offset
@@ -1980,9 +1988,19 @@ export class SqliteStore implements SalidiumStore {
     return (this.stmts.sessionsSince.all(since) as { id: string }[]).map(({ id }) => id);
   }
 
-  bytesSince(sessionId: string, since: string): number {
-    const { bytes } = this.stmts.bytesSince.get(sessionId, since) as { bytes: number };
-    return bytes + this.pages.bytesOf(sessionId);
+  *bytesSince(sessionId: string, since: string): Iterable<number> {
+    const { s: latest } = this.stmts.latestSeq.get(sessionId) as { s: number | null };
+    const steps = Math.ceil(((latest ?? -1) + 1) / BYTES_STEP);
+    const places = Math.min(steps, BYTES_PLACES);
+    for (let place = 0; place < places; place++) {
+      const seq = Math.floor(((place + 0.5) * steps) / places) * BYTES_STEP;
+      const { bytes } = this.stmts.bytesSince.get(sessionId, since, seq, seq + BYTES_STEP) as {
+        bytes: number;
+      };
+      yield (bytes * steps) / places;
+    }
+    yield (this.stmts.checkpointBytesSince.get(sessionId, since) as { bytes: number }).bytes;
+    yield this.pages.bytesOf(sessionId);
   }
 
   previewStorageDeletion(

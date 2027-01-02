@@ -332,8 +332,22 @@ test('nothing is deleted by a key that is held, by a hurried one, or by a choice
     await page.keyboard.press('ArrowUp');
     await expect(setup(page)).toContainText('The older sessions could not be counted.');
     await page.unroute('**/storage/preview');
+    // A large store needs seconds for it, and the button says so.
+    let go = () => {};
+    const wait = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    await page.route('**/storage/preview', async (route) => {
+      await wait;
+      await route.continue();
+    });
     await page.getByRole('button', { name: 'Count Again' }).click();
+    await expect(page.getByRole('button', { name: 'Counting' })).toBeVisible();
+    await page.keyboard.press('Enter');
+    await at(page, 'History', '1 Year');
+    go();
     await expect(remove).toBeVisible();
+    await page.unroute('**/storage/preview');
     await at(page, 'History', '1 Year');
   });
   await step('Enter is held down', async () => {

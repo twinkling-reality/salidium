@@ -19,11 +19,12 @@ export async function bytesPerDay(
   const since = new Date(now - DAYS * DAY_MS).toISOString();
   let bytes = 0;
   let rested = performance.now();
-  for (const session of store.sessionsSince(since)) {
-    bytes += store.bytesSince(session, since);
-    if (performance.now() - rested < SLICE_MS) continue;
-    await new Promise((resolve) => setImmediate(resolve));
-    rested = performance.now();
-  }
+  for (const session of store.sessionsSince(since))
+    for (const part of store.bytesSince(session, since)) {
+      bytes += part;
+      if (performance.now() - rested < SLICE_MS) continue;
+      await new Promise((resolve) => setImmediate(resolve));
+      rested = performance.now();
+    }
   return bytes > 0 ? Math.round((bytes * FILE_PER_CONTENT) / DAYS) : null;
 }
