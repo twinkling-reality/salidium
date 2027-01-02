@@ -6,6 +6,9 @@
  *
  * With a folder, the tours go there and the site keeps the ones it has.
  *
+ * `tour-light.gif` and `tour-dark.gif` beside them are older and stay: on npm, the READMEs of 0.2.1 to
+ * 0.9.0 load them from `main`.
+ *
  * The GIF is put together by ffmpeg, which is not a part of this repository. The one that Playwright
  * brings along has no GIF in it. `SALIDIUM_FFMPEG` names another one than that of the system.
  */
