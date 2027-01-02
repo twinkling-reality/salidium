@@ -45,7 +45,7 @@ export default function DocsIndex() {
         <div className="doc-start-card">
           <div className="doc-start-card-head">
             <h2>Sessions</h2>
-            <span className="doc-badge">Version 0.11</span>
+            <span className="doc-badge">Version 0.12</span>
           </div>
           <p>
             Open any session of Claude Code or Codex on one page: what you asked, what the agent

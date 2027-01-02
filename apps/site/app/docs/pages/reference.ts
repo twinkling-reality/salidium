@@ -154,7 +154,7 @@ export const REFERENCE_PAGES: RawPage[] = [
     group: "reference",
     slug: "cli",
     title: "Commands",
-    summary: "The everyday commands of version 0.11, and the environment variables.",
+    summary: "The everyday commands of version 0.12, and the environment variables.",
     blocks: [
       p(
         "Run `npx salidium help` to see all commands in your terminal. Add `--help` to one of them to see only its own lines.",
