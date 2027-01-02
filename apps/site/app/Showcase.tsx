@@ -121,7 +121,7 @@ export function Showcase() {
                 <source type="image/webp" srcSet="/tour-light.webp" />
                 <img
                   className="shot shot-light hero-window-img"
-                  src="/tour-light.gif"
+                  src="/walkthrough-light.gif"
                   alt={TOUR_ALT}
                   width={1440}
                   height={920}
@@ -132,7 +132,7 @@ export function Showcase() {
                 <source type="image/webp" srcSet="/tour-dark.webp" />
                 <img
                   className="shot shot-dark hero-window-img"
-                  src="/tour-dark.gif"
+                  src="/walkthrough-dark.gif"
                   alt={TOUR_ALT}
                   width={1440}
                   height={920}

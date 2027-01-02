@@ -4,7 +4,8 @@
  * session with a failed check.
  *
  * Each scene begins with a press on something that is in sight then, the first one with none. `there`
- * is on the page once the press has worked. `look` is what the film goes closer to.
+ * is on the page once the press has worked. `look` is what the film goes closer to, from the first of
+ * these to the last. Without it the camera stays where it is.
  */
 import { facts, fold, list, main } from './capture-context.mjs';
 
@@ -12,25 +13,25 @@ export const SCENES = [
   {
     name: 'session',
     there: (page) => facts(page).getByText('118 tests passed'),
-    look: (page) => main(page),
   },
   {
     name: 'changed-after',
     press: (page) => fold(facts(page), 'stripe.ts'),
     there: (page) => facts(page).getByText('created.set(key, charge)'),
-    look: (page) => facts(page),
+    look: (page) => [
+      fold(facts(page), '118 tests passed'),
+      fold(facts(page), 'stripe.ts').locator('..'),
+    ],
   },
   {
     name: 'run',
     press: (page) => fold(facts(page), '118 tests passed'),
     there: (page) => facts(page).getByText('pnpm vitest run'),
-    look: (page) => facts(page),
   },
   {
     name: 'failed',
     press: (page) => list(page).getByRole('link', { name: /Move product images to the CDN/ }),
     there: (page) => facts(page).getByText('3 tests failed'),
-    look: (page) => main(page),
   },
 ];
 
