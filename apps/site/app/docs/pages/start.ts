@@ -82,15 +82,16 @@ export const START_PAGES: RawPage[] = [
         "The setup of Salidium at the question which agents to connect, with the settings files that get hooks.",
       ),
       table(
-        ["Screen", "What you choose", "Chosen at first"],
+        ["Screen", "Choice", "At first"],
         [
-          ["Look", "Light, dark, or as your computer is set.", "As your computer"],
+          ["Look", "Light, dark, or the same as your system.", "System"],
           ["Agents", "Which agents Salidium connects.", "All it found"],
-          ["Background", "Whether Salidium starts when you log in. Only on a Mac with Apple's Command Line Tools.", "Start At Login"],
+          ["Background", "Whether Salidium starts when you log in.", "Start At Login"],
           ["History", "How long sessions are kept.", "Forever"],
           ["Explanations", "Whether a model writes why and how the work was done.", "Off"],
         ],
       ),
+      p("Start At Login is there only on a Mac with Apple's Command Line Tools."),
       p(
         "The first time, only the look changes before you press Start on the last screen. Skip Setup on the first screen connects nothing. To open the setup again, choose Setup under Help in Settings.",
       ),
