@@ -126,13 +126,14 @@ export const REFERENCE_PAGES: RawPage[] = [
         "What your agents do during a pause is never recorded, also not later. The pause ends after 24 hours at the latest, or when you choose Resume. Closing the tab, stopping or restarting Salidium does not end it.",
       ),
       h("Start at login on a Mac"),
+      p("Turn on Start At Login under Recording in Settings, or run this:"),
       command("npx salidium service install"),
       p(
         "Salidium then starts at login, comes back after a crash, and has a control in the menu bar. It works in macOS only and needs the Command Line Tools of Xcode, because the menu bar control is built on your Mac.",
       ),
       list(
         "If you stop it, it stays stopped until you start it or log in again.",
-        "It runs its own copy of Salidium. After an update, run `npx salidium@latest service install`.",
+        "It runs its own copy of Salidium. `npx salidium@latest` updates that copy as well.",
         "It uses the Node you installed it with. If you remove that version of Node, run the same command again.",
         "`npx salidium service disable` turns it off, and `npx salidium service uninstall` removes it. Both keep your sessions.",
       ),
@@ -167,7 +168,7 @@ export const REFERENCE_PAGES: RawPage[] = [
       table(
         ["Command", "What it does"],
         [
-          ["`npx salidium`", "Starts Salidium and opens the page. The first time, it also offers to connect your agents."],
+          ["`npx salidium`", "Starts Salidium and opens the page. The first time, the [setup](/docs/quickstart) comes first."],
           ["`npx salidium start`", "Starts it in the background without opening the page."],
           ["`npx salidium setup`", "Connects the agents it finds and starts Salidium, after a yes. Add `--companion` to pair a phone or tablet as well."],
           ["`npx salidium open`", "Opens the page with the current token, and starts Salidium if needed. Add `--no-open` to print the address."],
@@ -226,7 +227,7 @@ export const REFERENCE_PAGES: RawPage[] = [
         ],
       ),
       p(
-        "The service runs its own copy of Salidium, so update it with `npx salidium@latest service install`. See [Settings and storage](/docs/settings).",
+        "The service runs its own copy of Salidium. `npx salidium@latest` updates that copy as well. See [Settings and storage](/docs/settings).",
       ),
       h("Another device"),
       table(

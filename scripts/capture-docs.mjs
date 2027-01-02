@@ -40,6 +40,23 @@ const NARROW = { width: 900, height: 1300 };
 /** The narrowest one in which a text gets its full width. */
 const FULL = { width: 1200, height: 1300 };
 
+/** The setup as it comes the first time. The demo finds no agent, so that it starts none. */
+async function firstStart(page) {
+  await page.route('**/api/setup', (route) => route.fulfill({ json: { pending: true } }));
+  await page.route('**/api/setup/choices', (route) =>
+    route.fulfill({
+      json: {
+        agents: [
+          { id: 'claude-code', found: true, settingsPath: '/Users/you/.claude/settings.json' },
+          { id: 'codex', found: true, settingsPath: '/Users/you/.codex/hooks.json' },
+        ],
+        login: { state: 'off', lacks: null },
+      },
+    }),
+  );
+  await page.reload({ waitUntil: 'domcontentloaded' });
+}
+
 /**
  * `from`: the address. `take`: makes the page ready and says what the picture is of, how much of
  * the page there is around it, and `before` what it ends when that is not all of it.
@@ -49,6 +66,21 @@ const PICTURES = [
     name: 'gate',
     from: (demo) => demo.withoutKey,
     take: async (page) => ({ of: page.getByRole('heading', { level: 1 }).locator('..'), pad: 40 }),
+  },
+  {
+    name: 'setup',
+    from: (demo) => demo.list,
+    window: { width: 900, height: 620 },
+    take: async (page) => {
+      await firstStart(page);
+      await page.getByText('Press Any Key').waitFor();
+      for (const name of ['Look', 'Agents']) {
+        await steady(page);
+        await page.keyboard.press('Enter');
+        await page.getByRole('radiogroup', { name, exact: true }).waitFor();
+      }
+      return { of: page.getByRole('dialog', { name: NAMES.setup }) };
+    },
   },
   {
     name: 'sessions',

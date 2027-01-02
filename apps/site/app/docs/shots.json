@@ -5,6 +5,12 @@
     "light": "gate-light-9da43d4d.png",
     "dark": "gate-dark-8c427c43.png"
   },
+  "setup": {
+    "width": 900,
+    "height": 619,
+    "light": "setup-light-051e6e38.png",
+    "dark": "setup-dark-ff8d4d00.png"
+  },
   "sessions": {
     "width": 296,
     "height": 716,
