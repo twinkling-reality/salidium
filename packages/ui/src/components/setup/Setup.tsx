@@ -185,9 +185,19 @@ function useDeleting(facts: SetupFacts, { history: wanted }: Picks, isHere: bool
   const [failed, setFailed] = useState<Picks['history']>();
   const count = isShorter ? (preview?.sessions ?? 0) : 0;
   const hasFailed = isHere && isShorter && older.hasFailed;
+  // In a large store it takes seconds. In a small one the word would only flash up.
+  const [isSlow, setIsSlow] = useState(false);
+  useEffect(() => {
+    setIsSlow(false);
+    if (!older.isCounting) return;
+    const timer = setTimeout(() => setIsSlow(true), 400);
+    return () => clearTimeout(timer);
+  }, [older.isCounting]);
   return {
     /** What would go is not known, so nothing leads on. */
     isUnknown: isHere && isShorter && !preview,
+    /** It is being found out, and that takes longer than a blink. */
+    isCounting: isSlow && older.isCounting,
     /** It could not be found out. */
     hasFailed,
     countAgain,
@@ -530,13 +540,15 @@ export function Setup({ facts }: { facts: SetupFacts }) {
   const cut = isWiped ? (isDark ? '0%' : '100%') : CUT[picks.look];
   const nextLabel = deleting.isBusy
     ? 'Deleting'
-    : deleting.hasFailed
-      ? 'Count Again'
-      : step?.id === 'history' && deleting.count > 0
-        ? `Delete ${many(deleting.count, 'Session')}`
-        : isLast
-          ? 'Start'
-          : 'Continue';
+    : deleting.isCounting
+      ? 'Counting'
+      : deleting.hasFailed
+        ? 'Count Again'
+        : step?.id === 'history' && deleting.count > 0
+          ? `Delete ${many(deleting.count, 'Session')}`
+          : isLast
+            ? 'Start'
+            : 'Continue';
   const isMarkAway = step?.id === 'background' && (phase === 'off' || picks.background === 'hand');
 
   return (

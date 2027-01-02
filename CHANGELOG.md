@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 - 2027-01-01
+
+The first start is a setup that fills the screen, with five choices and a picture of what each one does.
+
+**To update,** run `npx salidium@latest` once, also if Salidium starts when you log in to your Mac. Your
+sessions, settings and connected agents stay.
 
 - The first time, `npx salidium` opens a setup in your browser and asks nothing in the terminal. Five
   screens ask about the look, your agents, the start at login, the history and the explanations, and each

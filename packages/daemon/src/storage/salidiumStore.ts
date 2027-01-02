@@ -393,8 +393,8 @@ export interface SalidiumStore {
   eraseForgotten?(options?: { sliceMs?: number; sessionId?: string }): boolean;
   /** The sessions in which something happened since then. */
   sessionsSince?(since: string): string[];
-  /** What is kept of a session from since then, in bytes. */
-  bytesSince?(sessionId: string, since: string): number;
+  /** About what is kept of a session from since then, in bytes and in parts. One alone can be large. */
+  bytesSince?(sessionId: string, since: string): Iterable<number>;
   previewStorageDeletion?(
     scope: StorageDeletionScope,
     now?: Date,
