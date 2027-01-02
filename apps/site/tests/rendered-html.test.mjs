@@ -69,8 +69,8 @@ test("server-renders the Salidium landing page", async () => {
   assert.doesNotMatch(html, /pnpm dlx/);
 
   // Real Salidium visuals render in both themes with intrinsic dimensions.
-  assert.match(html, /class="shot shot-light[^"]*" src="\/tour-light\.gif"/);
-  assert.match(html, /class="shot shot-dark[^"]*" src="\/tour-dark\.gif"/);
+  assert.match(html, /class="shot shot-light[^"]*" src="\/walkthrough-light\.gif"/);
+  assert.match(html, /class="shot shot-dark[^"]*" src="\/walkthrough-dark\.gif"/);
   assert.match(html, /alt="The Salidium interface[^"]+"/);
   for (const shot of ["shot-light", "shot-dark"]) {
     assert.match(
